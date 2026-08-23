@@ -38,6 +38,14 @@ export interface RegisterOptions {
 }
 
 /**
+ * How much of a page reaches the model in one tool result.
+ *
+ * ~10k tokens. Above this a single fetch crowds out the conversation it was
+ * meant to inform, and cheap models cannot take it at all.
+ */
+const PAGE_TEXT_LIMIT = 40_000;
+
+/**
  * Confines a path to the workspace.
  *
  * Validates rather than clamps: silently rewriting `../../Windows` into something
@@ -149,8 +157,13 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
     tier: 2,
     input: z.object({
       command: z.string().min(1).max(4000),
-      /** Shown to the owner on the approval card. Cleopatra's words, not a page's. */
-      why: z.string().max(400).optional(),
+      /**
+       * Shown to the owner on the approval card. Required, not optional: an
+       * earlier version made it optional and a live run produced a cartouche
+       * reading "Why: No reason given", which is the one line on the card the
+       * owner actually needs in order to decide.
+       */
+      why: z.string().min(1).max(400).describe('Why you want to run this, in one line. The owner reads this.'),
     }),
     run: async ({ command, why }, ctx) => {
       // A grant the owner already gave for this exact command, redeemed once.
@@ -174,7 +187,7 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
           tool: 'host_exec',
           // The exact payload (D-11). Never a description of it.
           payload: { command },
-          rationale: why ?? 'No reason given.',
+          rationale: why,
         });
         onApprovalRaised(approval.id);
 
@@ -259,11 +272,27 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
           return { ...page.extract, text: null, note: 'This profile receives metadata only.' };
         }
 
+        /**
+         * Capped at something a model can actually read in one turn.
+         *
+         * Found by running it: a Wikipedia article came back as ~120k characters
+         * in one tool result — roughly 30k tokens — and the run reported,
+         * correctly and uselessly, that it could not read the page it had just
+         * fetched. Truncation is stated rather than silent, so an answer can say
+         * what it did not see instead of quietly answering from memory.
+         */
+        const full = page.untrustedText;
+        const clipped = full.length > PAGE_TEXT_LIMIT;
+
         return {
           ...page.extract,
+          truncated: clipped,
+          ...(clipped
+            ? { note: `Showing the first ${PAGE_TEXT_LIMIT} of ${full.length} characters.` }
+            : {}),
           // Delimited and labelled. Mitigation, not prevention (Concerns §2) —
           // the tool restrictions of this profile are what make it survivable.
-          text: `<untrusted-page-content url="${page.extract.url}">\n${page.untrustedText}\n</untrusted-page-content>`,
+          text: `<untrusted-page-content url="${page.extract.url}">\n${full.slice(0, PAGE_TEXT_LIMIT)}\n</untrusted-page-content>`,
         };
       } catch (err) {
         if (err instanceof SandboxUnavailable) {

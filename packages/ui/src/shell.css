@@ -347,3 +347,19 @@
 /* Equal weight, both of them. Deny is never quieter than Approve. */
 .cartouche-btn { flex: 1; max-width: 200px; background: var(--bg-raised); color: var(--text-primary); border: 1px solid var(--gold-600); box-shadow: none; }
 .cartouche-btn:hover { border-color: var(--gold-400); box-shadow: var(--glow-gold); }
+
+/* ── section headings and quiet copy ───────────────────────────── */
+
+/* Used where a view holds two lists that answer different questions — the
+   schedule and the trackers, the namespaces of memory. Small caps in gold so a
+   heading reads as structure rather than as another row of content. */
+.section-title {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--gold-400);
+  margin: 0 0 var(--space-3);
+}
+
+.muted { color: var(--text-secondary); margin: 0 0 var(--space-4); }

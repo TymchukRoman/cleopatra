@@ -57,6 +57,17 @@ export interface TurnRequest {
   source: string;
   /** Sessions are per surface: chat continues, jobs start fresh (Blueprint §4). */
   sessionKey: string;
+  /**
+   * Continue THIS claude session, whatever the session key says.
+   *
+   * The approval flow needs it. An approved run has to pick up the conversation
+   * that raised the request — it is the only place the model knows what it was
+   * about to do. Resuming by session key instead produced a run that had been
+   * told "the owner approved your request" and had no idea what the request was:
+   * it went hunting through the workspace, found nothing, and reported success
+   * without doing anything (D-32).
+   */
+  resumeSessionId?: string | null;
   /** Drives sub-agent selection and the context budget. Null for open chat. */
   jobProfile: string | null;
   taskId: string;
@@ -198,7 +209,8 @@ export class Agent {
     // means it has to be built. Re-sending it every turn would spend the budget
     // on something the model can already see.
     const session = deps.sessions.open(req.sessionKey);
-    const resuming = session.claudeSessionId !== null;
+    const resumeId = req.resumeSessionId ?? session.claudeSessionId;
+    const resuming = resumeId !== null;
 
     let prompt: string;
     if (resuming) {
@@ -248,7 +260,7 @@ export class Agent {
         settingsPath: deps.runnerSettings,
         mcpConfigPath,
         cwd: WORKSPACE_DIR,
-        ...(session.claudeSessionId ? { resumeSessionId: session.claudeSessionId } : {}),
+        ...(resumeId ? { resumeSessionId: resumeId } : {}),
         onDelta: (text) => {
           steerable.recordPartial(steerable.partialOutput() + text);
           req.onDelta?.(text);

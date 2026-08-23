@@ -90,3 +90,50 @@ describe('escapesWorkspace', () => {
     expect(escapesWorkspace('C:\\Windows\\System32\\config', WS)).toBe(true);
   });
 });
+
+describe('installing software is tier 3 wherever it lands', () => {
+  /**
+   * Found by running the app, not by reading it.
+   *
+   * The rule was `npm install ... -g`, so a LOCAL `npm install left-pad` fell
+   * through to tier 2 and ran with no approval. That made the rule about where
+   * packages land when the danger is what they execute: an install runs arbitrary
+   * postinstall scripts from a public registry, on the host, as the owner —
+   * "downloads and executes remote code" by any honest reading, and precisely the
+   * supply-chain path Concerns §14 exists for. `--prefix` or a different cwd moves
+   * the files; it does not move the execution.
+   */
+  const WORKSPACE = 'C:\workspace';
+
+  for (const command of [
+    'npm install left-pad',
+    'npm i left-pad',
+    'npm install -g typescript',
+    'npm ci',
+    'npm exec cowsay',
+    'npx cowsay hello',
+    'yarn add lodash',
+    'pnpm add lodash',
+    'pip install requests',
+    'pip3 install requests',
+    'cargo install ripgrep',
+    'gem install rails',
+    'go install example.com/tool@latest',
+    'dotnet add package Newtonsoft.Json',
+  ]) {
+    it(`refuses "${command}" without approval`, () => {
+      expect(classifyCommand(command, WORKSPACE).tier).toBe(3);
+    });
+  }
+
+  it('still lets a plain build through', () => {
+    // `npm run build` executes the project's OWN scripts, which the owner wrote.
+    // Treating that as tier 3 would make the tier meaningless by firing on
+    // everything.
+    expect(classifyCommand('npm run build', WORKSPACE).tier).not.toBe(3);
+  });
+
+  it('still lets a version check through', () => {
+    expect(classifyCommand('npm --version', WORKSPACE).tier).toBe(1);
+  });
+});

@@ -46,11 +46,28 @@ const SYSTEM_MUTATION = [
   /\bbcdedit\b/i, /\bdiskpart\b/i,
 ];
 
-/** Installing software is installing someone else's code. */
+/**
+ * Installing software is installing someone else's code.
+ *
+ * Found by running the app rather than reading it: the npm rule used to require
+ * `-g`, so a plain `npm install left-pad` fell through to tier 2 and executed
+ * with no approval at all. That made the rule about where packages LAND when the
+ * danger is what they RUN — an install executes arbitrary postinstall scripts
+ * from a public registry, on the host, as the owner. `--prefix` moves the files;
+ * it does not move the execution.
+ *
+ * So scope is irrelevant here, and every ecosystem is listed: a rule that covers
+ * npm and misses cargo is a rule that is routed around by picking another
+ * language (Concerns §14).
+ */
 const INSTALLERS = [
   /\bwinget\s+(install|uninstall|upgrade)\b/i, /\bchoco\s+(install|uninstall)\b/i,
-  /\bnpm\s+(install|i)\s+-g\b/i, /\bpip\s+install\b/i, /msiexec/i,
-  /install-module/i, /install-package/i,
+  /\bnpm\s+(install|i|ci|exec|add)\b/i, /\bnpx\b/i,
+  /\b(yarn|pnpm|bun)\s+(install|add|dlx|create)\b/i,
+  /\bpip3?\s+install\b/i, /\buv\s+(pip|add|tool)\b/i, /\bpoetry\s+add\b/i,
+  /\bcargo\s+install\b/i, /\bgem\s+install\b/i, /\bgo\s+(install|get)\b/i,
+  /\bdotnet\s+(add|tool)\b/i, /\bapt(-get)?\s+install\b/i, /\bbrew\s+install\b/i,
+  /msiexec/i, /install-module/i, /install-package/i,
 ];
 
 /** Fetch-and-execute, in every idiom people write it. */

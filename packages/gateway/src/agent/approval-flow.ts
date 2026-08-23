@@ -112,9 +112,22 @@ export class ApprovalFlow {
     }
 
     const outcome = this.deps.approvals.resumePayload(approval.id);
+
+    /**
+     * The payload is restated, not merely referred to.
+     *
+     * Resuming the session usually means the model still remembers what it asked
+     * for — but "usually" is not a guarantee across a restart, and a resumed run
+     * that has forgotten the request will go hunting and then report success
+     * without doing anything, which is exactly what happened before this line
+     * existed. Restating it is safe because the grant is keyed on the byte-exact
+     * payload: the model cannot use this to run something adjacent.
+     */
     const instruction = outcome.approved
-      ? `The owner approved your request to run ${approval.tool}. Carry out exactly what was approved — ` +
-        `the same payload, nothing added — then tell them what happened.`
+      ? `The owner approved your request to run ${approval.tool}. Carry it out now, exactly as approved:\n\n` +
+        `${JSON.stringify(outcome.payload, null, 2)}\n\n` +
+        `Call ${approval.tool} with precisely those arguments — nothing added, nothing adjusted — ` +
+        `then tell them what happened.`
       : `The owner declined your request to run ${approval.tool}. Reason: ${outcome.reason} ` +
         `Do not attempt it again or work around it. Tell them where that leaves the task.`;
 
@@ -122,8 +135,10 @@ export class ApprovalFlow {
     const result = await this.deps.agent.turn({
       prompt: instruction,
       source: 'approval-resume',
-      // The same session key the original turn used, so --resume finds it.
       sessionKey: `task:${approval.taskId}`,
+      // The conversation that raised the request, by its claude session id. The
+      // session KEY is bookkeeping; this is what --resume actually needs.
+      resumeSessionId: approval.claudeSessionId,
       jobProfile: null,
       taskId,
       profile: 'host-work',

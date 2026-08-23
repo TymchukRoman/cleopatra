@@ -66,3 +66,38 @@ export const api = {
   setSecret: (name: string, value: string) =>
     json<{ ok: true }>('/api/secrets', { method: 'POST', body: JSON.stringify({ name, value }) }),
 };
+
+export interface ScheduledJob {
+  name: string; description: string; expression: string; nextRun: string | null;
+}
+
+export interface Tracker {
+  id: string; kind: 'reminder' | 'follow-up' | 'watch'; what: string; dueAt: string | null;
+}
+
+export interface MemoryDocument {
+  name: string; ok: boolean; content: string | null; reason: string | null;
+}
+
+export interface MemoryNamespace {
+  name: 'profile' | 'preferences' | 'episodic';
+  documents: MemoryDocument[];
+}
+
+export interface Proposal {
+  id: string; namespace: string; name: string; diff: string; rationale: string;
+}
+
+export interface RevertHandle {
+  id: string; describes: string; state: string; createdAt: string;
+}
+
+export const agenda = {
+  jobs: () => json<{ jobs: ScheduledJob[]; paused: boolean; trackers: Tracker[] }>('/api/jobs'),
+  memory: () => json<{ namespaces: MemoryNamespace[]; quarantined: number }>('/api/memory'),
+  proposals: () => json<{ proposals: Proposal[] }>('/api/proposals'),
+  decideProposal: (id: string, decision: 'approve' | 'reject') =>
+    json<{ ok: true }>(`/api/proposals/${id}/${decision}`, { method: 'POST', body: JSON.stringify({}) }),
+  reverts: () => json<{ reverts: RevertHandle[] }>('/api/reverts'),
+  revert: (id: string) => json<{ ok: true }>(`/api/reverts/${id}`, { method: 'POST', body: JSON.stringify({}) }),
+};

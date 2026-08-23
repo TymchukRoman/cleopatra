@@ -71,7 +71,7 @@ describe('a tier-3 command becomes an approval the owner can grant', () => {
   });
 
   it('tells the delivery side there is a card to send', async () => {
-    await registry.invoke('host_exec', { command: DANGEROUS }, ctx());
+    await registry.invoke('host_exec', { command: DANGEROUS, why: 'testing' }, ctx());
     // Without this callback the approval exists and nobody is ever shown it,
     // which is the same as not having one.
     expect(raised).toHaveLength(1);
@@ -86,8 +86,17 @@ describe('a tier-3 command becomes an approval the owner can grant', () => {
     expect(approval.rationale).toBe('tidying up');
   });
 
+  it('refuses to raise an approval with no reason on it', async () => {
+    // `why` is what the owner reads to decide. An earlier version made it
+    // optional and a live run produced a card reading "Why: No reason given",
+    // which is a cartouche missing the one line that makes it useful.
+    await expect(registry.invoke('host_exec', { command: DANGEROUS }, ctx()))
+      .rejects.toThrow(/invalid input/i);
+    expect(approvals.pending()).toHaveLength(0);
+  });
+
   it('records the request in the ledger before anything is decided', async () => {
-    await registry.invoke('host_exec', { command: DANGEROUS }, ctx());
+    await registry.invoke('host_exec', { command: DANGEROUS, why: 'testing' }, ctx());
     expect(store.readAudit(20).map((e) => e.action)).toContain('tier3.requested');
   });
 });
@@ -98,13 +107,13 @@ describe('approving carries out exactly what was approved, once', () => {
 
   it('runs the approved command when it is retried', async () => {
     // A redirect writes to disk, so it is not a read-only tier-1 command.
-    const first = await registry.invoke('host_exec', { command: REACHABLE }, ctx()) as {
+    const first = await registry.invoke('host_exec', { command: REACHABLE, why: 'testing' }, ctx()) as {
       ran: boolean; needsApproval?: boolean;
     };
 
     if (first.needsApproval) {
       approvals.approve(approvals.pending()[0]!.id);
-      const second = await registry.invoke('host_exec', { command: REACHABLE }, ctx()) as { ran: boolean };
+      const second = await registry.invoke('host_exec', { command: REACHABLE, why: 'testing' }, ctx()) as { ran: boolean };
       expect(second.ran).toBe(true);
     } else {
       // The classifier put it below tier 3, which is also a valid outcome for
@@ -115,7 +124,7 @@ describe('approving carries out exactly what was approved, once', () => {
   });
 
   it('grants for the exact payload and nothing else', async () => {
-    await registry.invoke('host_exec', { command: DANGEROUS }, ctx());
+    await registry.invoke('host_exec', { command: DANGEROUS, why: 'testing' }, ctx());
     approvals.approve(approvals.pending()[0]!.id);
 
     // A different command must not ride in on a decision about the first one.
@@ -124,7 +133,7 @@ describe('approving carries out exactly what was approved, once', () => {
   });
 
   it('spends the grant once, so a retry loop cannot run it twice', async () => {
-    await registry.invoke('host_exec', { command: DANGEROUS }, ctx());
+    await registry.invoke('host_exec', { command: DANGEROUS, why: 'testing' }, ctx());
     approvals.approve(approvals.pending()[0]!.id);
 
     expect(approvals.consumeGrant('host_exec', { command: DANGEROUS })).not.toBeNull();
@@ -132,7 +141,7 @@ describe('approving carries out exactly what was approved, once', () => {
   });
 
   it('never grants anything when the owner denies', async () => {
-    await registry.invoke('host_exec', { command: DANGEROUS }, ctx());
+    await registry.invoke('host_exec', { command: DANGEROUS, why: 'testing' }, ctx());
     approvals.deny(approvals.pending()[0]!.id, 'no');
 
     expect(approvals.consumeGrant('host_exec', { command: DANGEROUS })).toBeNull();
@@ -160,7 +169,7 @@ describe('approving carries out exactly what was approved, once', () => {
 
 describe('the run can be resumed after a decision (D-32)', () => {
   it('attaches the session the approval belongs to', async () => {
-    await registry.invoke('host_exec', { command: DANGEROUS }, ctx());
+    await registry.invoke('host_exec', { command: DANGEROUS, why: 'testing' }, ctx());
     const approval = approvals.pending()[0]!;
     expect(approval.claudeSessionId).toBeNull();
 
@@ -171,7 +180,7 @@ describe('the run can be resumed after a decision (D-32)', () => {
   });
 
   it('hands a resumed run the outcome and the reason', async () => {
-    await registry.invoke('host_exec', { command: DANGEROUS }, ctx());
+    await registry.invoke('host_exec', { command: DANGEROUS, why: 'testing' }, ctx());
     const id = approvals.pending()[0]!.id;
     approvals.deny(id, 'Not that directory.');
 

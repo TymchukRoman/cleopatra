@@ -84,6 +84,15 @@ execution layer" as blanket rules; both now apply per-profile.
 
 ### D-03 — The danger zone, enumerated **[resolved]**
 
+> **Amended 2026-08-24, found by running the app.** The installer rule required
+> `-g`, so a plain `npm install left-pad` classified as tier 2 and executed with
+> no approval. That made the rule about where packages *land* when the danger is
+> what they *run*: an install executes arbitrary postinstall scripts from a
+> public registry, on the host, as the owner. Scope is now irrelevant, and every
+> ecosystem is listed (npm/npx/yarn/pnpm/bun, pip/uv/poetry, cargo, gem, go,
+> dotnet, apt, brew) — a rule that covers npm and misses cargo is one an agent
+> routes around by choosing another language.
+
 **Decision.** With host execution allowed, "restricted in the danger zone" needs a
 list rather than a vibe. Tier 3 (blocked until the owner approves the exact payload)
 is exactly:
@@ -163,6 +172,15 @@ migration path is Postgres and the schema is written to survive it.
 > **Amended by D-40: the repository is now OPTIONAL.** Everything below describes
 > what happens *when one is configured*. The default is local-only, and Cleopatra is
 > fully functional without any GitHub account at all.
+
+> **Amended 2026-08-24: `age` replaced by AES-256-GCM from Node core.** `age` is
+> a binary that has to be installed, which contradicts D-36 — a fresh clone must
+> reach a working install with nothing else on the machine — and left the
+> encrypted tier silently non-functional on the owner's own machine, where no
+> `age` exists. The format is now scrypt (N=2^15) + AES-256-GCM with a
+> self-describing `CLEOSNAP1` header, all from `node:crypto`. The key-management
+> cost in this decision is unchanged: the passphrase must live somewhere the
+> repository does not. The secret is named `storage.backupKey`.
 
 **Decision.** When configured, a private GitHub repository holds:
 

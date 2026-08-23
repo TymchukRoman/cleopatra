@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { api, Unauthorized, type CapabilityReport, type TaskRow, type AuditEntry } from './api.js';
+import { api, agenda, Unauthorized, type CapabilityReport, type TaskRow, type AuditEntry } from './api.js';
 
 /**
  * The Inspect views (Design §8).
@@ -148,21 +148,184 @@ export function LogsView(): ReactElement {
   );
 }
 
+function when(iso: string | null): string {
+  if (!iso) return 'never';
+  return new Date(iso).toLocaleString('en-GB', {
+    weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
+
+/**
+ * Jobs — what runs on its own, and what is waiting to.
+ *
+ * Two lists rather than one, because they answer different questions. The
+ * schedule answers "what does she do without me"; the trackers answer "what is
+ * she holding for me". Merging them would bury a reminder among five crons.
+ */
 export function JobsView(): ReactElement {
+  const { data, error, loading } = useResource(() => agenda.jobs());
+
+  if (loading) return <Loading />;
+  if (error) return <Failed reason={error} />;
+  if (!data) return <Failed reason="No answer from the gateway." />;
+
   return (
-    <Empty title="No scheduled jobs yet">
-      Create one by telling me what to do and when — “every Monday at 08:00,
-      summarise my feeds”. I will confirm it back as a job you can pause or edit.
-    </Empty>
+    <>
+      {data.paused && (
+        <div className="state state-error" style={{ marginBottom: 'var(--space-4)' }}>
+          <div className="state-title">Background work is paused</div>
+          <div>Nothing scheduled will run until you say resume.</div>
+        </div>
+      )}
+
+      <h3 className="section-title">Schedule</h3>
+      {data.jobs.length === 0 ? (
+        <Empty title="Nothing is scheduled">
+          The clock is not running. That is a bug rather than a setting — Cleopatra
+          schedules her own upkeep at boot.
+        </Empty>
+      ) : (
+        <table className="rows">
+          <thead>
+            <tr><th>Job</th><th>What it does</th><th>Next</th></tr>
+          </thead>
+          <tbody>
+            {data.jobs.map((j) => (
+              <tr key={j.name}>
+                <td className="mono">{j.name}</td>
+                <td>{j.description}</td>
+                <td className="mono">{when(j.nextRun)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <h3 className="section-title" style={{ marginTop: 'var(--space-6)' }}>Waiting on</h3>
+      {data.trackers.length === 0 ? (
+        <Empty title="Nothing outstanding">
+          Ask me to remind you about something, follow up if you have not heard back,
+          or watch a page for changes.
+        </Empty>
+      ) : (
+        <table className="rows">
+          <thead>
+            <tr><th>Kind</th><th>What</th><th>Due</th></tr>
+          </thead>
+          <tbody>
+            {data.trackers.map((t) => (
+              <tr key={t.id}>
+                <td><span className="pill" data-state={t.kind}>{t.kind}</span></td>
+                <td>{t.what}</td>
+                <td className="mono">{when(t.dueAt)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
   );
 }
 
+const NAMESPACE_NOTE: Record<string, string> = {
+  profile: 'Yours to write. Cleopatra reads this and cannot edit it.',
+  preferences: 'Things she worked out and you approved.',
+  episodic: 'What happened, kept so she can look it up.',
+};
+
+/**
+ * Memory (Blueprint §4, Concerns §2).
+ *
+ * The quarantine namespace is counted and never rendered. It holds text derived
+ * from pages Cleopatra did not author, and displaying it here would give a
+ * hostile page a second audience — the owner, in their own dashboard, reading it
+ * as though Cleopatra had said it.
+ */
 export function MemoryView({ caps }: { caps: CapabilityReport[] }): ReactElement {
   void caps;
+  const memory = useResource(() => agenda.memory());
+  const proposals = useResource(() => agenda.proposals());
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function decide(id: string, decision: 'approve' | 'reject'): Promise<void> {
+    setBusy(id);
+    try {
+      await agenda.decideProposal(id, decision);
+      proposals.reload();
+      memory.reload();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (memory.loading) return <Loading />;
+  if (memory.error) return <Failed reason={memory.error} />;
+  if (!memory.data) return <Failed reason="No answer from the gateway." />;
+
+  const documents = memory.data.namespaces.flatMap((n) => n.documents);
+  const pending = proposals.data?.proposals ?? [];
+
   return (
-    <Empty title="Nothing remembered yet">
-      Your standing profile is yours to write; anything I learn about you I propose
-      first and only keep once you have approved the diff.
-    </Empty>
+    <>
+      {pending.length > 0 && (
+        <>
+          <h3 className="section-title">Waiting on your review</h3>
+          {pending.map((p) => (
+            <div className="cartouche" key={p.id}>
+              <div className="cartouche-title">
+                She wants to remember something in <span className="mono">{p.namespace}/{p.name}</span>
+              </div>
+              <pre className="cartouche-payload">{p.diff}</pre>
+              <details>
+                <summary>Why</summary>
+                <p>{p.rationale}</p>
+              </details>
+              <div className="cartouche-actions">
+                {/* Equal weight, like the tier-3 card. Keeping is not the default. */}
+                <button className="cartouche-btn" type="button" disabled={busy === p.id}
+                  onClick={() => void decide(p.id, 'approve')}>
+                  Keep it
+                </button>
+                <button className="cartouche-btn" type="button" disabled={busy === p.id}
+                  onClick={() => void decide(p.id, 'reject')}>
+                  Discard
+                </button>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+
+      {documents.length === 0 && pending.length === 0 ? (
+        <Empty title="Nothing remembered yet">
+          Your standing profile is yours to write; anything she learns about you she
+          proposes first and only keeps once you have approved the diff.
+        </Empty>
+      ) : (
+        memory.data.namespaces.map((ns) => (
+          <section key={ns.name} style={{ marginBottom: 'var(--space-6)' }}>
+            <h3 className="section-title">{ns.name}</h3>
+            <p className="muted">{NAMESPACE_NOTE[ns.name]}</p>
+            {ns.documents.length === 0
+              ? <p className="muted">Empty.</p>
+              : ns.documents.map((doc) => (
+                <details key={doc.name}>
+                  <summary className="mono">{doc.name}</summary>
+                  {doc.ok
+                    ? <pre className="cartouche-payload">{doc.content}</pre>
+                    : <p className="state-error">{doc.reason}</p>}
+                </details>
+              ))}
+          </section>
+        ))
+      )}
+
+      {memory.data.quarantined > 0 && (
+        <p className="muted">
+          {memory.data.quarantined} quarantined note{memory.data.quarantined === 1 ? '' : 's'} —
+          derived from pages she did not write, kept apart and never shown here.
+        </p>
+      )}
+    </>
   );
 }

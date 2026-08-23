@@ -1,17 +1,24 @@
 #!/usr/bin/env node
 /**
- * Feature audit — exercises the live app rather than asking whether tests pass.
+ * Feature audit — asks whether the running app calls the code, not whether the
+ * code passes its tests.
  *
- * The distinction matters and has already bitten twice: the channel adapters and
- * the scheduler were both fully built, fully tested, and never started. A unit
- * test proves a module behaves; only running the app proves anything calls it.
+ * The distinction has bitten three times: the channel adapters, the scheduler,
+ * and tier-3 approvals were each fully built, fully tested, and unreachable from
+ * `cleo start`. A unit test proves a module behaves; only the composition root
+ * proves anything calls it.
  *
  * Three verdicts, and the middle one is the point:
  *
- *   WORKS    exercised end to end against the running gateway
+ *   WORKS    reachable from the gateway entrypoint, and probed live where it can be
  *   UNWIRED  the code exists and passes its tests, but nothing in the running
  *            app calls it — so the feature does not exist for a user
- *   SKIPPED  deliberately not set up (Discord, Calendar)
+ *   SKIPPED  deliberately not set up (needs an account, a file, or elapsed time)
+ *
+ * Reachability alone is not enough and is the trap this file fell into once
+ * already: `sched/schedule.ts` looked wired because `tiers/approvals.ts` imports
+ * `inQuietHours` from it, while no `Cron` existed anywhere. Where the honest
+ * question is "does anything CONSTRUCT this", it is asked directly.
  *
  * Usage: node scripts/audit.mjs [port]
  */
@@ -44,14 +51,20 @@ const REACHABLE = (() => {
   return seen;
 })();
 
+/** Source of every file the app reaches — for "does anything actually call X" checks. */
+const REACHABLE_SRC = [...REACHABLE].map(read).join('\n');
+const calls = (pattern) => new RegExp(pattern).test(REACHABLE_SRC);
+
 const results = [];
 const add = (area, feature, verdict, detail) => results.push({ area, feature, verdict, detail });
 
-function wired(area, feature, module, detail) {
-  const isWired = REACHABLE.has(module);
-  add(area, feature, isWired ? 'WORKS' : 'UNWIRED',
-    isWired ? detail : `${module} exists and is tested, but nothing in the running app calls it.`);
-  return isWired;
+function wired(area, feature, module, detail, extra) {
+  // Reached AND, where one is given, actually invoked. Being imported for a type
+  // is not being used.
+  const ok = REACHABLE.has(module) && (extra === undefined || calls(extra));
+  add(area, feature, ok ? 'WORKS' : 'UNWIRED',
+    ok ? detail : `${module} exists and is tested, but nothing in the running app calls it.`);
+  return ok;
 }
 
 // ---- live probes ----------------------------------------------------------
@@ -82,71 +95,117 @@ add('Gateway', 'API requires a session', caps.status === 401 ? 'WORKS' : 'UNWIRE
 const ui = await fetch(`${BASE}/`).then((r) => r.status).catch(() => 0);
 add('UI', 'Control UI served', ui === 200 ? 'WORKS' : 'UNWIRED', `index ${ui}`);
 
+/**
+ * Every route the dashboard reads must be MOUNTED.
+ *
+ * Checked against the source rather than by probing, and the reason is worth
+ * recording: the auth hook runs before routing, so an unauthenticated request to
+ * a route that does not exist answers 401 exactly like one that does. A probe
+ * here would have reported seven happy ticks for seven missing endpoints.
+ */
+const GATEWAY_SRC = read('gateway.ts');
+for (const [name, path] of [
+  ['Approvals', '/api/approvals'], ['Jobs', '/api/jobs'], ['Memory', '/api/memory'],
+  ['Proposals', '/api/proposals'], ['Undo', '/api/reverts'], ['Tasks', '/api/tasks'],
+  ['Audit', '/api/audit'], ['Steer', '/api/tasks/:id/steer'],
+]) {
+  const mounted = GATEWAY_SRC.includes(`'${path}'`);
+  const res = mounted ? await probe(path.replace(/:id.*/, 'probe')) : { status: 0 };
+  add('API', `${name} endpoint`, mounted ? 'WORKS' : 'UNWIRED',
+    mounted ? `${path} mounted, answers ${res.status || 'n/a'}` : 'route is not mounted');
+}
+
 // ---- wiring checks --------------------------------------------------------
 
 wired('Channels', 'Telegram adapter', 'channels/telegram.ts', 'started at boot; verified live');
-add('Channels', 'Discord adapter', 'SKIPPED', 'wired and would start at boot; no token by choice.');
+add('Channels', 'Discord adapter', 'SKIPPED', 'wired identically to Telegram; no token by choice.');
 wired('Channels', 'Allowlist gate', 'channels/gate.ts', 'runs before anything parses content');
 wired('Channels', 'Slash commands', 'channels/commands.ts', 'dispatched before any model call');
-wired('Channels', 'Inbound pipeline', 'channels/pipeline.ts', 'message -> task -> runner -> reply');
+wired('Channels', 'Inbound pipeline', 'channels/pipeline.ts', 'message -> task -> turn -> reply');
+wired('Channels', 'Owner notifications', 'channels/notifier.ts', 'fan-out to every running channel',
+  'new OwnerNotifier\\(');
 add('Channels', 'Voice transcription', 'SKIPPED', 'written and tested; needs a local whisper model.');
 
+wired('Engine', 'One shared run path', 'agent/agent.ts', 'chat and channels use the same turn',
+  'new Agent\\(');
 wired('Engine', 'Runner + ceilings', 'runner/run.ts', 'spawns claude, enforces turn/token/wall-clock');
 wired('Engine', 'Toolset verification', 'runner/toolset.ts', 'aborts on an unexpected toolset');
 wired('Engine', 'Model/effort router', 'router/router.ts', 'metadata-only routing');
 wired('Engine', 'Quota governor', 'quota/governor.ts', 'admission checked before each run');
-wired('Engine', 'Provider fallback', 'runner/fallback.ts');
+wired('Engine', 'Provider fallback', 'runner/fallback.ts', 'health tracked, degradation announced',
+  'chooseProvider\\(');
+wired('Engine', 'Sub-agent selection', 'quality/subagents.ts', 'job profile picks the role and brief',
+  'selectSubAgent\\(');
+wired('Engine', 'Skills library', 'quality/skills.ts', 'loaded at boot, assembled per profile',
+  'new SkillLibrary\\(');
 
 wired('Tools', 'MCP bridge + run tokens', 'mcp/bridge.ts', 'per-run token bound to a profile');
 wired('Tools', 'Tool registry + profiles', 'mcp/tools.ts', 'profile decides availability');
 wired('Tools', 'Registered capabilities', 'mcp/register.ts', 'host_exec, workspace_*, notify_owner');
-wired('Tools', 'Web fetch', 'mcp/fetch-tool.ts');
-wired('Tools', 'Sandboxed exec', 'mcp/sandbox-exec.ts');
-wired('Tools', 'Extract boundary', 'mcp/extract.ts');
+wired('Tools', 'Web fetch', 'mcp/fetch-tool.ts', 'fetch_page runs in cleo-fetch', 'new WebFetch\\(');
+wired('Tools', 'Web search', 'mcp/fetch-tool.ts', 'web_search returns titles and links only',
+  "name: 'web_search'");
+wired('Tools', 'Sandboxed exec', 'mcp/sandbox-exec.ts', 'sandbox_exec for untrusted data',
+  'new SandboxExec\\(');
+wired('Tools', 'Extract boundary', 'mcp/extract.ts', 'strict at every depth, bounds preserved');
+wired('Sandbox', 'Container runtime', 'sandbox/runtime.ts', 'one container per task, destroyed after');
 add('Tools', 'Calendar', 'SKIPPED', 'client written and tested; no Google project by choice.');
 
 wired('Safety', 'Danger classifier', 'tiers/danger.ts', 'tier-3 commands are refused');
 wired('Safety', 'Host execution', 'tiers/host-exec.ts', 'command lines only, audited');
-wired('Safety', 'Revert', 'tiers/revert.ts');
-wired('Sandbox', 'Container runtime', 'sandbox/runtime.ts');
+wired('Safety', 'Revert', 'tiers/revert.ts', 'tier-2 writes record a receipt', 'reverts\\.record');
 
-wired('Memory', 'Layered namespaces', 'memory/memory-store.ts');
-wired('Memory', 'Sessions / resume', 'memory/sessions.ts');
-wired('Memory', 'Time awareness', 'memory/time.ts');
-wired('Memory', 'Review-gated proposals', 'memory/proposals.ts');
-wired('Memory', 'Dreaming', 'memory/dreaming.ts');
-wired('Memory', 'Context budgets', 'memory/context-budget.ts');
+wired('Memory', 'Layered namespaces', 'memory/memory-store.ts', 'profile/preferences/quarantine/episodic',
+  'new MemoryStore\\(');
+wired('Memory', 'Sessions / resume', 'memory/sessions.ts', 'per-surface sessions, resumed by id',
+  'new SessionModel\\(');
+wired('Memory', 'Time awareness', 'memory/time.ts', 'clock in every turn', 'timeContext\\(');
+wired('Memory', 'Review-gated proposals', 'memory/proposals.ts', 'remember() proposes, owner approves',
+  'new ProposalBook\\(');
+wired('Memory', 'Dreaming', 'memory/dreaming.ts', 'weekly consolidation, at most one proposal',
+  'dream\\(');
+wired('Memory', 'Context budgets', 'memory/context-budget.ts', 'per task type, quarantine ineligible',
+  'assembleContext\\(');
 
-// Reachability is NOT the test here. sched/schedule.ts is imported by
-// tiers/approvals.ts for inQuietHours, so a naive check calls it wired while no
-// cron job exists anywhere. The real question is whether anything constructs one.
-const anyCron = /new Cron\(/.test(
-  read('gateway.ts') + read('channels/pipeline.ts') + read('sched/schedule.ts').replace(/nextFireTime[\s\S]*/, ''),
-);
+/**
+ * The check reachability cannot answer. `sched/schedule.ts` is imported by
+ * `tiers/approvals.ts` for quiet hours, so a naive reachability test calls it
+ * wired while no cron exists anywhere.
+ */
+const anyCron = /new Cron\(/.test(REACHABLE_SRC);
 add('Proactivity', 'Scheduler running', anyCron ? 'WORKS' : 'UNWIRED',
-  anyCron ? 'cron jobs are scheduled at boot'
-    : 'croner primitives are tested (timezone, DST, quiet hours) but the app never constructs a Cron — nothing is ever scheduled.');
-wired('Proactivity', 'Morning digest', 'jobs/digest.ts');
-wired('Proactivity', 'Follow-ups / watches', 'jobs/followups.ts');
-wired('Proactivity', 'Steerable runs', 'jobs/steering.ts');
-wired('Proactivity', 'Auto-pause / chains', 'jobs/automations.ts');
-
-wired('Quality', 'Grader loop', 'quality/grader.ts');
-wired('Quality', 'Skills library', 'quality/skills.ts');
-wired('Quality', 'Sub-agents', 'quality/subagents.ts');
+  anyCron ? 'cron jobs are constructed at boot'
+    : 'croner primitives are tested but the app never constructs a Cron.');
+wired('Proactivity', 'Morning digest', 'jobs/digest.ts', 'composed daily, skipped when empty',
+  'composeDigest\\(');
+wired('Proactivity', 'Follow-ups / watches', 'jobs/followups.ts', 'heartbeat raises what is due',
+  'new TrackerBook\\(');
+wired('Proactivity', 'Steerable runs', 'jobs/steering.ts', 'notes land at the next turn boundary',
+  'new SteerableRun\\(');
+wired('Proactivity', 'Auto-pause', 'jobs/automations.ts', 'an unread digest stops itself',
+  'shouldAutoPause\\(');
 
 wired('Storage', 'SQLite store', 'store/store.ts', 'single writer, migrations, audit ledger');
 wired('Storage', 'Durable queue', 'queue/queue.ts', 'dedupe, retry, orphan recovery');
-wired('Storage', 'Backup sync', 'sync/storage-sync.ts');
+wired('Storage', 'Backup sync', 'sync/storage-sync.ts', 'nightly, encrypted; local-only is a mode',
+  'resolveSync\\(');
 wired('Storage', 'Secret store', 'secrets/secret-store.ts', 'DPAPI-wrapped');
 
 wired('Approvals', 'Cartouche renderer', 'channels/cartouche.ts', 'exact payload, Approve/Deny');
+wired('Approvals', 'Delivery + decisions', 'agent/approval-flow.ts', 'card delivered, decided, resumed',
+  'new ApprovalFlow\\(');
 
-// The one that needs more than a wiring check: is an approval ever CREATED?
-const anyRequest = /approvals\.request\(/.test(read('channels/pipeline.ts') + read('mcp/register.ts'));
+// Is an approval ever CREATED? The audit's original sharpest finding.
+const anyRequest = /approvals\.request\(/.test(read('mcp/register.ts'));
 add('Approvals', 'Tier-3 raises an approval', anyRequest ? 'WORKS' : 'UNWIRED',
-  anyRequest ? 'dangerous actions produce a cartouche'
-    : 'ApprovalBook exists and the API is mounted, but nothing calls request(). Dangerous commands are REFUSED (that half works) — they just never become an approval you can grant.');
+  anyRequest ? 'a dangerous command produces a cartouche'
+    : 'ApprovalBook exists and the API is mounted, but nothing calls request().');
+
+// Does approving actually run the thing?
+const anyGrant = /consumeGrant\(/.test(read('mcp/register.ts'));
+add('Approvals', 'Approving carries it out', anyGrant ? 'WORKS' : 'UNWIRED',
+  anyGrant ? 'a one-shot grant on the exact payload is redeemed on retry'
+    : 'approving marks the record and the command is refused again on retry.');
 
 // ---- report ---------------------------------------------------------------
 
@@ -159,9 +218,17 @@ for (const r of results) {
 }
 
 const works = results.filter((r) => r.verdict === 'WORKS').length;
+const skipped = results.filter((r) => r.verdict === 'SKIPPED').length;
 const unwired = results.filter((r) => r.verdict === 'UNWIRED');
-console.log(`\n  ${works} working · ${unwired.length} built but unwired\n`);
+console.log(`\n  ${works} working · ${unwired.length} built but unwired · ${skipped} skipped\n`);
+
 if (unwired.length) {
   console.log('  Unwired means: the code exists and passes its tests, but nothing in');
   console.log('  the running app calls it — so the feature does not exist for a user.\n');
+  for (const r of unwired) console.log(`    ○ ${r.area} / ${r.feature}`);
+  console.log('');
 }
+// exitCode rather than exit(): libuv asserts when the process is torn down with
+// fetch handles still closing, and a crash at the end of a clean audit reads as
+// a failure of the thing being audited.
+process.exitCode = unwired.length > 0 ? 1 : 0;
