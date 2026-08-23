@@ -99,6 +99,44 @@ timestamp instead of a guess.
 
 ---
 
+## 3a. Three defects only *running* it could find
+
+Fixtures prove parsing. They cannot prove what the CLI does to a live process.
+Building `cleo run` and driving it surfaced three things the 30 passing tests had
+no way to see.
+
+**The run inherits the caller's directory as context.** Launched from the repo, a
+run reported the current git branch, named the modified files in the working tree,
+and recited `CLAUDE.md` back verbatim. The CLI composes cwd, git status, and
+discovered memory files into its system prompt, so the caller's directory becomes
+context the model sees — and an `untrusted-read` profile must never learn about the
+owner's repositories.
+
+The obvious fix was also wrong. Moving the workspace to `state/workspace` *inside*
+the repo changed nothing, because **CLAUDE.md discovery walks up the directory
+tree**: the nested workspace found the repo's memory file two levels above it.
+Nesting is not isolation. The workspace now lives outside the project entirely, at
+`%LOCALAPPDATA%\Cleopatra\workspace`, verified by a run that answers `NO CONTEXT`.
+A regression test asserts it stays outside the repo.
+
+Side benefit worth noting against Blueprint §4's efficiency requirement: the same
+prompt dropped from **6,760 to 3,717 tokens**, a 45% saving per run, purely from no
+longer loading a memory file that was never meant to be there.
+
+**`runClaude` discarded stderr.** A child that died before emitting any JSON
+returned zero turns, zero tokens, and no explanation — which is exactly what
+happened when the config paths broke. stderr is now captured and surfaced.
+
+**Relative config paths broke the moment cwd changed.** `--settings` and
+`--mcp-config` are resolved absolutely now.
+
+**Also observed:** the rate-limit status is not binary. Live runs returned
+`allowed_warning`, not `allowed` — a third value between allowed and rejected. The
+quota governor's reserve floor (D-09) should treat it as the early signal it plainly
+is, rather than testing `status === 'allowed'`.
+
+---
+
 ## 4. Windows-specific gotchas
 
 - **`spawn(..., {shell: true})` mangles quoted arguments.** The first fixture round
