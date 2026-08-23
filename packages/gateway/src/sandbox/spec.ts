@@ -1,0 +1,75 @@
+import type Docker from 'dockerode';
+
+/**
+ * Container specifications for the sandbox tier (Concerns §5).
+ *
+ * Kept as a pure function so the security properties are unit-testable without a
+ * Docker daemon. Those properties are the point of the whole tier, and they are
+ * exactly the sort of thing that gets quietly relaxed during debugging — a bind
+ * mount added "just to see the output", `Privileged` flipped to make something
+ * work. A test asserting each one makes that relaxation fail loudly.
+ *
+ * Egress differs per image *on purpose*, and that difference is the control:
+ * `cleo-fetch` must reach arbitrary hosts, so it holds no credentials and there is
+ * nothing worth stealing; `cleo-exec` may hold task data, so its network is
+ * default-deny. A container with both broad egress and credentials must not exist.
+ */
+
+export type ImageName = 'cleo-fetch' | 'cleo-exec' | 'cleo-browser';
+
+export interface ImageProfile {
+  network: 'broad' | 'allowlist';
+  memoryMb: number;
+  cpus: number;
+  pidsLimit: number;
+  /** Container-side path of the single writable volume. */
+  scratchPath: string;
+}
+
+export const IMAGES: Record<ImageName, ImageProfile> = {
+  'cleo-fetch': { network: 'broad', memoryMb: 512, cpus: 1, pidsLimit: 128, scratchPath: '/scratch' },
+  'cleo-exec': { network: 'allowlist', memoryMb: 1024, cpus: 2, pidsLimit: 256, scratchPath: '/scratch' },
+  'cleo-browser': { network: 'broad', memoryMb: 2048, cpus: 2, pidsLimit: 512, scratchPath: '/scratch' },
+};
+
+export interface SpecOptions {
+  taskId: string;
+  scratchVolume: string;
+  cmd?: string[];
+}
+
+export function buildContainerSpec(image: ImageName, options: SpecOptions): Docker.ContainerCreateOptions {
+  const profile = IMAGES[image];
+
+  return {
+    Image: image,
+    // Never root. `--cap-drop=ALL` already removes most of the value of being
+    // root, but the two together are what make an escape uninteresting.
+    User: '10001:10001',
+    Cmd: options.cmd ?? [],
+    Env: [`CLEO_TASK_ID=${options.taskId}`],
+    Labels: { 'cleo.task': options.taskId, 'cleo.ephemeral': 'true' },
+
+    // No ports. Docker Desktop publishes to 0.0.0.0 by default, which is the
+    // specific way a sandbox on Windows ends up on the LAN (Concerns §6).
+    ExposedPorts: {},
+
+    HostConfig: {
+      // Destroyed after the run — ephemeral per task is the strongest cheap
+      // pattern, and it means nothing accumulates to be forgotten about.
+      AutoRemove: true,
+      ReadonlyRootfs: true,
+      // Exactly one writable path, and it is a named volume rather than a bind:
+      // no host directory is reachable from inside at all.
+      Binds: [`${options.scratchVolume}:${profile.scratchPath}`],
+      CapDrop: ['ALL'],
+      SecurityOpt: ['no-new-privileges'],
+      Privileged: false,
+      Memory: profile.memoryMb * 1024 * 1024,
+      NanoCpus: profile.cpus * 1_000_000_000,
+      PidsLimit: profile.pidsLimit,
+      PortBindings: {},
+      NetworkMode: profile.network === 'broad' ? 'cleo-broad' : 'cleo-allowlist',
+    },
+  };
+}

@@ -1,0 +1,15 @@
+# Networks for the sandbox tier. The split is the security model:
+#
+#   cleo-broad      reaches the internet, used by containers holding no credentials
+#   cleo-allowlist  internal-only, used by containers that may hold task data
+#
+# Concerns §5 asks for one egress allowlist; a single uniform one is impossible
+# alongside web browsing, so the split is what lets both requirements survive.
+name: cleopatra-sandbox
+
+networks:
+  cleo-broad:
+    driver: bridge
+  cleo-allowlist:
+    driver: bridge
+    internal: true      # no route off the host at all

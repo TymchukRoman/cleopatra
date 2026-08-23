@@ -1,0 +1,9 @@
+{
+  "name": "cleo-fetch-agent",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mozilla/readability": "0.7.0",
+    "jsdom": "27.1.1"
+  }
+}
