@@ -113,6 +113,26 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE sessions (
+        id                TEXT PRIMARY KEY,
+        key               TEXT NOT NULL,
+        claude_session_id TEXT,
+        tokens_used       INTEGER NOT NULL DEFAULT 0,
+        created_at        TEXT NOT NULL,
+        last_used_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_sessions_key ON sessions(key, last_used_at);
+
+      -- Episodic recall: "what did we decide about the server move?"
+      -- Full-text search is enough; embeddings are optional polish (Blueprint §4).
+      CREATE VIRTUAL TABLE episodic USING fts5(
+        title, body, kind UNINDEXED, at UNINDEXED, task_id UNINDEXED
+      );
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -331,6 +351,56 @@ export class Store {
       ciphertext: String(r['ciphertext']),
       setAt: String(r['set_at']),
     }));
+  }
+
+  // ---- sessions & episodic ---------------------------------------------------
+
+  /** Most recent session for a key, whatever its age. Expiry is the caller's call. */
+  latestSession(key: string): Record<string, unknown> | null {
+    return (this.db
+      .prepare('SELECT * FROM sessions WHERE key = ? ORDER BY last_used_at DESC LIMIT 1')
+      .get(key) as Record<string, unknown> | undefined) ?? null;
+  }
+
+  /**
+   * `at` is supplied by the caller rather than read here, so a caller with an
+   * injected clock (tests, replay) compares like against like. Mixing the store's
+   * real clock with a caller's mocked one silently expires every session.
+   */
+  createSession(id: string, key: string, at: string = now()): void {
+    this.db
+      .prepare('INSERT INTO sessions (id, key, claude_session_id, tokens_used, created_at, last_used_at) VALUES (?, ?, NULL, 0, ?, ?)')
+      .run(id, key, at, at);
+  }
+
+  touchSession(id: string, claudeSessionId: string | null, addTokens: number, at: string = now()): void {
+    this.db
+      .prepare(
+        `UPDATE sessions
+            SET last_used_at = ?,
+                tokens_used = tokens_used + ?,
+                claude_session_id = COALESCE(?, claude_session_id)
+          WHERE id = ?`,
+      )
+      .run(at, addTokens, claudeSessionId, id);
+  }
+
+  addEpisode(entry: { title: string; body: string; kind: string; taskId: string | null }): void {
+    this.db
+      .prepare('INSERT INTO episodic (title, body, kind, at, task_id) VALUES (?, ?, ?, ?, ?)')
+      .run(entry.title, entry.body, entry.kind, now(), entry.taskId);
+  }
+
+  searchEpisodes(query: string, limit = 20): { title: string; body: string; kind: string; at: string }[] {
+    // FTS5 throws on malformed queries (a bare quote is enough), and a search box
+    // is exactly where malformed queries come from. Degrade to no results.
+    try {
+      return this.db
+        .prepare('SELECT title, body, kind, at FROM episodic WHERE episodic MATCH ? ORDER BY rank LIMIT ?')
+        .all(query, limit) as { title: string; body: string; kind: string; at: string }[];
+    } catch {
+      return [];
+    }
   }
 
   recordRejectedSender(channel: string, sender: string): void {
