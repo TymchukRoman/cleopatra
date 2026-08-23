@@ -55,9 +55,11 @@ rather than belt-and-braces. (→ Decisions D-01, D-02; Tech-stack §1)
 - **Layered state store.** Config / durable memory / task state / logs as separate
   stores with separate write rules, split by what it costs to lose them: **SQLite**
   holds everything operational under a single writer, human-editable documents live
-  as files, and a **private git repo** carries both off the box — documents in
-  plaintext so their history is reviewable as diffs, transcripts and snapshots
-  encrypted. Ephemeral working state is never backed up, on purpose.
+  as files, and — **optionally** — a private git repo carries both off the box, with
+  documents in plaintext so their history is reviewable as diffs and transcripts and
+  snapshots encrypted. With no repo configured, everything stays local and nothing is
+  broken; backups are a feature you switch on, not a prerequisite. Ephemeral working
+  state is never backed up, on purpose.
   (→ Concerns §9; Decisions D-05, D-06, D-07; Tech-stack §4)
 - **Event bus.** Internal pub/sub ("page.fetched", "task.finished",
   "approval.needed") so features subscribe to events instead of calling each other.
@@ -311,6 +313,19 @@ has no host-execution tool bound to it *at all*. (→ Concerns §7; Decisions D-
 
 ## 8. Operations & owner UX
 
+- **Install in one command, run with nothing configured.** `git clone` →
+  `npm run setup` → `cleo start` → the UI is up at `127.0.0.1:8787`. **No credential
+  is required to reach that point** — no Claude token, no bot tokens, no GitHub
+  account, and no file to hand-edit. Cleopatra starts, serves the UI, and reports
+  exactly what she can and cannot do yet. (→ Decisions D-36, D-38)
+- **`cleo`, one global CLI.** `start`, `stop`, `status`, `doctor`, `run`, `secret`,
+  `logs`, `service install|uninstall`. Everything the UI can configure, the CLI can
+  configure, and vice versa. (→ Decisions D-38, D-39)
+- **Capability registry.** Every feature declares what it needs and reports its own
+  state — `ready`, `unconfigured`, `degraded`, `failed`. The UI renders from it,
+  `cleo status` prints it, and `cleo doctor` audits it. Nothing anywhere decides
+  independently whether a feature is usable, which is what keeps "runs with nothing
+  configured" true as features are added. (→ Decisions D-37)
 - **Service-grade runtime.** Installed as a **Windows Service** by the setup script,
   with restart-on-failure and backoff, a health endpoint, a watchdog ping, and a
   named-mutex single-instance lock. (→ Concerns §12; Tech-stack §6)
@@ -331,9 +346,19 @@ has no host-execution tool bound to it *at all*. (→ Concerns §7; Decisions D-
 - **Control UI (localhost/VPN-only).** Sessions, task history with cost, memory
   browser/editor, config, log tail, approval queue. Behind auth even locally.
   (→ Concerns §6, §13)
-- **Onboarding/setup wizard** (`agent onboard`): guided config, channel pairing,
-  secret entry into the right store, and a first test message. Mostly for future-you
-  after a rebuild. (→ Concerns §5 "assume-compromise plan")
+- **Onboarding wizard — the front door, not an afterthought.** Because Cleopatra
+  starts with nothing configured, the wizard *is* the first thing you see. One
+  decision per step, every step explaining why: set a UI password (mandatory first
+  step — until it exists, the gateway binds loopback only), connect Claude (reusing
+  an existing machine login if there is one), pair Telegram and Discord, optionally
+  enable calendar, optionally point at a private state repo for encrypted backups,
+  and finish on `cleo doctor` with green/amber/red. Every step is skippable except
+  the password; skipping simply leaves that capability `unconfigured`.
+  (→ Decisions D-36, D-39, D-41; Concerns §5 "assume-compromise plan")
+- **Credentials are never a file you edit.** Each one has two equivalent paths — the
+  Connections page in the UI, and `cleo secret set <name>` — both writing to the same
+  DPAPI-backed store. There is no `.env` to fill in, and therefore none to commit by
+  accident. (→ Decisions D-39; Concerns §4)
 - **Steerable long-running tasks.** The ChatGPT-agent interaction model, worth
   copying at small scale: while a long job runs you can ask for a progress summary,
   inject a clarification it picks up without losing progress, pause, or stop with
@@ -370,6 +395,11 @@ has no host-execution tool bound to it *at all*. (→ Concerns §7; Decisions D-
   approve. (→ Decisions D-26)
 - **Any browser login.** Not the owner's, and not accounts created for her.
   (→ Decisions D-24)
+- **A `.env` you fill in by hand.** Credentials go through the UI or the CLI into an
+  OS-protected store. A file of secrets in the working tree is a file that gets
+  committed. (→ Decisions D-39)
+- **Requiring a GitHub account to run.** The state repo is optional; local-only is a
+  fully supported mode, not a degraded one. (→ Decisions D-40)
 
 **Knowingly traded away, not forgotten.** Concerns §5's "not on your primary machine"
 and its blanket containerisation are not on this list — they were deliberately given

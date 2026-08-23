@@ -21,8 +21,14 @@ const ownerId = Number(process.env['TELEGRAM_OWNER_ID']);
 // Fail loudly. This is the only task in Phase S that needs a secret, and a spike
 // that silently does nothing teaches nothing.
 if (!token) {
-  console.error('TELEGRAM_BOT_TOKEN is not set. Copy .env.example and fill it in.');
+  console.error('TELEGRAM_BOT_TOKEN is not set.');
   console.error('Create a bot with @BotFather; get your numeric id from @userinfobot.');
+  console.error('Then set it inline for this spike only:');
+  console.error('  TELEGRAM_BOT_TOKEN=... TELEGRAM_OWNER_ID=... npm run spike:telegram');
+  console.error('');
+  console.error('NOTE: env vars are a spike affordance. From Phase 0 onward the only');
+  console.error('paths are the UI Connections page and `cleo secret set` (D-39) —');
+  console.error('there is deliberately no .env file to fill in or accidentally commit.');
   process.exit(1);
 }
 if (!Number.isInteger(ownerId) || ownerId <= 0) {

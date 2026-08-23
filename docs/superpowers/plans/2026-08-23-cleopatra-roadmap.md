@@ -50,6 +50,13 @@ Every task's requirements implicitly include all of these.
   collapses all ambient motion; semantic tokens only — a raw hex or ad-hoc
   `box-shadow` in a component is a review failure. (Design §3, §6, §11)
 - **Everything pinned, lockfile committed, auto-update off.** (Concerns §14)
+- **Zero credentials to start.** A fresh clone must reach a working UI with no
+  secrets configured. No module may throw on a missing secret; absence is a
+  `CapabilityState`, not an exception. (D-36, D-37)
+- **No `.env`, ever.** Credentials arrive only via the UI or `cleo secret set`, into
+  the DPAPI store. CI fails if `.env*` appears in the tree. (D-39)
+- **Loopback only until a UI password exists**, Tailscale refused until then. (D-41)
+- **The state repo is optional.** `LocalOnly` is a supported mode, not a stub. (D-40)
 
 ---
 
@@ -58,7 +65,7 @@ Every task's requirements implicitly include all of these.
 | Phase | Goal | Ships when |
 |---|---|---|
 | **S** | Learn the runner before designing around it | Fixtures captured, findings written, spike deleted |
-| **0** | A gateway that never breaks, with no intelligence | Week of uptime + restart storm + sleep/resume |
+| **0** | Clone → install → start → a UI, with nothing configured | Fresh-clone install works; week of uptime + restart storm + sleep/resume |
 | **1** | She thinks, and the boundary exists before anything crosses it | Injection + boundary + canary suites pass |
 | **2** | She remembers, bounded | Context size stable; restore-from-clone verified |
 | **3** | She acts on the machine, safely | Approval red-team + permission-escape pass |
@@ -103,36 +110,46 @@ weeks.
 
 ---
 
-## Phase 0 — Skeleton
+## Phase 0 — Skeleton, install, and first run
 
-**Goal.** A supervised, durable, two-channel gateway with no intelligence in it at
-all. Boring on purpose — this is the part that must never break.
+**Goal.** Someone who has never seen this project clones it, runs one command, starts
+it, and gets a working UI — with no credentials of any kind. Underneath, a supervised
+two-channel gateway with durable state and no intelligence in it at all.
 
-**Result.** A Windows Service that survives reboots, accepts messages from Telegram
-and Discord under an allowlist, queues them durably, answers slash commands without
-consulting a model, logs everything as redacted JSONL with an append-only ledger, and
-syncs its state to a private git repo.
+**Result.** `git clone` → `npm run setup` → `cleo start` → the Control UI shell at
+`127.0.0.1:8787`, showing every capability as `unconfigured` and walking the owner
+through configuring whichever ones they want. It survives reboots, answers slash
+commands without consulting a model, logs redacted JSONL with an append-only ledger,
+and stores everything locally with git backup as an opt-in.
 
-**Gate.** Survives a week of uptime, a restart storm, and a sleep/resume cycle.
-`cleo doctor` green including the power-plan check.
+**Gate.** **A fresh clone on a clean directory reaches a working UI with zero
+credentials** — executed, not assumed. Plus: survives a week of uptime, a restart
+storm, and a sleep/resume cycle. `cleo doctor` green except the deliberate amber for
+"no password set yet".
 
 | Step | Deliverable | Tooling |
 |---|---|---|
 | 0.1 | Store layer: SQLite WAL, migrations, single writer, **the 11-state task machine (D-33)** with illegal transitions throwing | `superpowers:test-driven-development` |
-| 0.2 | Event bus + durable queue: dedupe keys, bounded backoff, at-least-once with idempotent handlers | `superpowers:test-driven-development` |
-| 0.3 | Channel interface + Telegram adapter: allowlist, per-sender and global rate limits, rejected-sender log | `superpowers:test-driven-development` |
-| 0.4 | Discord adapter against the *same* interface — this is what proves the abstraction is real rather than assumed | `superpowers:test-driven-development` |
-| 0.5 | Slash commands dispatched **before** any model call: `/status` `/jobs` `/pause` `/killswitch` | `superpowers:test-driven-development` |
-| 0.6 | Pino with `redact` paths configured at construction; audit ledger as SQLite trigger + `O_APPEND` JSONL mirror | `superpowers:test-driven-development` |
-| 0.7 | Fastify: explicit bind set, health endpoint, named-mutex single-instance lock | `superpowers:test-driven-development` |
-| 0.8 | Windows Service install script, restart backoff, power-plan assertion | `run` |
-| 0.9 | `cleo doctor`: every assertion in Concerns' launch checklist that is machine-checkable | `superpowers:verification-before-completion` |
-| 0.10 | Git sync + `age` encryption + **restore-from-clone actually executed**, not assumed | `superpowers:systematic-debugging` |
+| 0.2 | **Capability registry (D-37)** + DPAPI secret store created empty. The registry lands early *on purpose* — every later step registers against it rather than inventing its own readiness check | `superpowers:test-driven-development` |
+| 0.3 | Event bus + durable queue: dedupe keys, bounded backoff, at-least-once with idempotent handlers | `superpowers:test-driven-development` |
+| 0.4 | Channel interface + Telegram adapter: allowlist, rate limits, rejected-sender log — registering as `unconfigured` with no token | `superpowers:test-driven-development` |
+| 0.5 | Discord adapter against the *same* interface — what proves the abstraction is real | `superpowers:test-driven-development` |
+| 0.6 | Slash commands dispatched **before** any model call: `/status` `/jobs` `/pause` `/killswitch` | `superpowers:test-driven-development` |
+| 0.7 | Pino with `redact` configured at construction; audit ledger as SQLite trigger + `O_APPEND` mirror | `superpowers:test-driven-development` |
+| 0.8 | Fastify: **bind selection driven by password state (D-41)**, health endpoint, named-mutex single-instance lock | `superpowers:test-driven-development` |
+| 0.9 | **`cleo` CLI + `npm run setup`** (D-38): deps, build, global link, state dirs, environment self-check with specific remedies | `run` · `update-config` |
+| 0.10 | **First-run UI**: design tokens, app shell, onboarding wizard, Connections page. Built against the real token system so it is not thrown away in Phase 5 | `frontend-design` · `vercel:shadcn` |
+| 0.11 | UI auth (D-34): argon2id, signed `HttpOnly` cookie, origin check | `security-review` |
+| 0.12 | `cleo service install|uninstall` — Windows Service, restart backoff, power-plan assertion | `run` |
+| 0.13 | `cleo doctor` — every machine-checkable assertion in the launch checklist | `superpowers:verification-before-completion` |
+| 0.14 | **`StorageSync` interface (D-40)**: `LocalOnly` default, `GitMirror` opt-in, `age` encryption, and the **back-fill** path when a repo is added later | `superpowers:systematic-debugging` |
 
-**Phase tooling:** `superpowers:using-git-worktrees` to isolate the phase ·
-`update-config` and `fewer-permission-prompts` to stop the build fighting permission
-prompts · `code-review` at the end · `superpowers:verification-before-completion`
-before calling the gate green.
+**Phase tooling:** `superpowers:using-git-worktrees` · `code-review` at the end ·
+`superpowers:verification-before-completion` before calling the gate green.
+
+**The gate is the requirement.** "Runs with no credentials" degrades silently the
+moment one module decides to `throw` on a missing secret. Test it from a clean
+directory with an empty secret store, every phase, not just this one.
 
 ---
 
@@ -259,13 +276,13 @@ the fallback chain, and browser automation. **This phase is the release.**
 
 | Step | Deliverable | Tooling |
 |---|---|---|
-| 5.1 | Tokens → Tailwind v4 `@theme`; Nightside + Alabaster; **CI contrast check with glow layers composited** | `frontend-design` |
-| 5.2 | Shell: 8 grouped rail destinations, ⌘K palette, focus auras, one global reduced-motion switch | `frontend-design` · `vercel:shadcn` (Radix composition) |
+| 5.1 | Complete the token system on the Phase 0 foundation: Nightside + Alabaster, **CI contrast check with glow layers composited** | `frontend-design` |
+| 5.2 | Grow the Phase 0 shell to 8 grouped rail destinations, ⌘K palette, focus auras, global reduced-motion switch | `frontend-design` · `vercel:shadcn` (Radix composition) |
 | 5.3 | **Home**: presence orb with its five states, blooms, perspective grid, grain, stat tiles, live activity rail, 7-day sparkline | `frontend-design` · **`dataviz`** (sparkline, quota meter, stat tiles) |
 | 5.4 | **The cartouche** in the UI — gold aura, exact payload, Approve/Deny equal weight, pulse once and hold | `frontend-design` |
 | 5.5 | Chat: streaming, collapsed tool rows, provenance glyphs, day separators | `vercel:react-best-practices` |
 | 5.6 | Tasks · Jobs · Memory · Logs, each with designed loading / empty / error states | `vercel:react-best-practices` |
-| 5.7 | Auth (D-34: argon2 + signed cookie + origin check) and the onboarding wizard | `security-review` |
+| 5.7 | Extend the Phase 0 onboarding wizard and Connections page to cover every capability added since | `security-review` |
 | 5.8 | Tailscale bind + `cleo doctor` interface-list assertion | — |
 | 5.9 | Read-aloud: Web Speech in the UI, Windows SAPI for chat voice notes; **local Whisper for inbound voice notes (D-35)** | — |
 | 5.10 | `cleo-browser` image, Playwright, throwaway profile, **never authenticated** | `security-review` |
@@ -317,7 +334,7 @@ Being explicit so nobody reaches for them later:
 
 **Coverage.** Blueprint §1 → Phase 0.1–0.2, 1.1–1.2 · §2 → 0.3–0.5, 3.3, 5.9 · §3 →
 1.8–1.9, 3.9–3.10 · §4 → Phase 2 entire · §5 → 1.7, 3.5, 3.7, 3.8, 5.10 · §6 → Phase
-4 entire · §7 → 1.3–1.4, 5.11 · §8 → 0.8–0.9, 3.10, 5.7–5.8 · §9 anti-features →
+4 entire · §7 → 1.3–1.4, 5.11 · §8 → 0.9–0.14, 3.10, 5.8 · §9 anti-features →
 Global Constraints · §11 phases → this document. Concerns §1–2 → 1.6, 1.10 · §3 →
 0.3–0.4 · §4 → 0.10, 5.7 · §5 → 1.5, 3.7, 5.10 · §6 → 0.7, 5.8 · §7 → 3.1–3.6 · §8 →
 1.1 (proxying) · §9 → 0.1, 2.1 · §10 → 0.6 · §11 → 1.4, 4.2 · §12 → 0.7–0.8 · §13 →

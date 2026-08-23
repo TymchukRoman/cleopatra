@@ -35,6 +35,15 @@ something a decision governs, update the decision — do not silently diverge.
 8. **Budgets are turns/tokens/wall-clock, never dollars as a gate.** (D-08)
 9. **Secrets never enter prompts or logs.** Pino `redact` is configured at logger
    construction; there is no code path around it. (Concerns §10)
+10. **Cleopatra starts with zero credentials.** No module may throw on a missing
+    secret — absence is a `CapabilityState`, not an exception. A fresh clone must
+    reach a working UI. (D-36, D-37)
+11. **There is no `.env`.** Credentials arrive only through the UI or
+    `cleo secret set`, into the DPAPI store. (D-39)
+12. **Loopback only until a UI password exists.** Tailscale binding is refused
+    before then. (D-41)
+13. **The state repo is optional.** `LocalOnly` is a supported mode, not a stub;
+    never treat "no backups configured" as broken. (D-40)
 
 ## Engine facts (verified against `claude` 2.1.241 — re-verify on upgrade)
 
@@ -61,10 +70,24 @@ something a decision governs, update the decision — do not silently diverge.
 - Fixtures in `tests/fixtures/stream-json/` are real captured CLI output — use them
   instead of spending quota in tests.
 
+## Install path — keep this working
+
+This is the documented path, so it is the tested path. Run it from a clean clone
+periodically rather than trusting it.
+
+```bash
+git clone git@github.com:TymchukRoman/cleopatra.git
+cd cleopatra
+npm run setup          # deps · build · link `cleo` · state dirs · self-check
+cleo start             # UI at http://127.0.0.1:8787, nothing configured yet
+```
+
 ## Commands
 
 ```bash
 npm test              # vitest
 npm run typecheck     # tsc --build --force
 npm run build         # tsc --build
+npm run capture       # re-capture stream-json fixtures (costs quota)
+npm run cleo -- run "prompt"   # drive the runner directly
 ```

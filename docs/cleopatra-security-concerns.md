@@ -22,8 +22,12 @@ below:
 - **A Claude subscription**, so ceilings are quota-denominated, not dollar-
   denominated. (D-08)
 - **No email**, in any form — the capability is cut, not deferred. (D-12)
-- **SQLite as primary store**, with a private GitHub repo as the backup and version
-  layer: documents plaintext, transcripts and snapshots `age`-encrypted. (D-05, D-06)
+- **SQLite as primary store.** A private GitHub repo is an **optional** backup and
+  version layer — documents plaintext, transcripts and snapshots `age`-encrypted.
+  Local-only is the default and is fully supported. (D-05, D-06, D-40)
+- **Zero credentials are required to start.** A fresh clone reaches a working UI with
+  no secrets configured; every capability reports `unconfigured` rather than
+  crashing. Until a UI password exists the gateway binds loopback only. (D-36, D-41)
 - **She runs as the owner's own Windows user.** No dedicated low-privilege account,
   so credential directories are reachable by the OS and blocked only by the tier
   list. (D-25)
@@ -155,14 +159,20 @@ keys in config files, harvested by infostealers or read off exposed instances.
 - **Claude auth never leaves the machine.** Log in with the official CLI on the box
   itself. Never copy the OAuth token into another service, repo, or hosted instance —
   it's both against Anthropic's terms and a giant blast radius.
+- **The store starts empty, and nothing is ever hand-edited into it.** Every
+  credential arrives through the UI's Connections page or `cleo secret set` (D-39).
+  There is no `.env` in the repo and no `.env.example` to copy — which removes the
+  most common way a personal project leaks its own secrets: a filled-in template
+  committed by accident. A fresh clone contains no secret material of any kind.
 - **One secrets mechanism, deliberately chosen: Windows DPAPI, user scope.**
   `CryptProtectData` under the service account produces ciphertext no other account
   on the box can decrypt, which is strictly better than a mode-600 file and is
   natively available. The store file lives outside any git repo, with an owner-only
   NTFS ACL, inheritance disabled, verified by `cleo doctor` via `icacls`. Secrets are
   injected as environment variables at service start and never written anywhere else.
-- **The `age` private key is a credential too**, and the most consequential one:
-  it decrypts every transcript snapshot in the backup repo. It lives outside the
+- **The `age` private key is a credential too** — the most consequential one, and
+  only relevant once a state repo is configured (D-40). It decrypts every transcript
+  snapshot in the backup repo. It lives outside the
   repo, outside DPAPI's blast radius if you can manage it (an offline copy — a
   password manager or paper in a drawer), and at the top of the revocation runbook.
   A key committed next to its own ciphertext deletes the entire point of D-06.
@@ -253,8 +263,15 @@ people wanted phone access and bound the web UI to `0.0.0.0` or port-forwarded i
   every interface. Sandbox containers should publish nothing at all; where a port is
   genuinely needed, it is `-p 127.0.0.1:PORT:PORT`. Add it to the `cleo doctor` sweep —
   it is the single easiest mistake to make in this architecture.
-- **Remote access via Tailscale only** (D-27). The gateway binds to loopback **and**
-  the Tailscale interface — a set of exactly two, asserted by `cleo doctor` on every
+- **No password, no tailnet.** On a fresh install, before the owner has set a UI
+  password, the gateway binds **loopback only** and refuses Tailscale binding;
+  `cleo doctor` reports amber. This is what stops "runs with no credentials" from
+  meaning "unauthenticated dashboard reachable from every device on your tailnet".
+  The unauthenticated first-run window is only ever reachable by someone already
+  sitting at the machine — the same trust level `cleo secret set` assumes. First run
+  therefore happens at the keyboard, never remotely. (D-41)
+- **Remote access via Tailscale only** (D-27). Once a password exists, the gateway
+  binds to loopback **and** the Tailscale interface — a set of exactly two, asserted by `cleo doctor` on every
   start. The failure mode to guard against is subtle: binding `0.0.0.0` also makes
   the UI work from your phone, looks identical from the phone, and additionally
   exposes it to every network the machine ever joins. Assert the interface list, not
@@ -605,7 +622,11 @@ Before the first unattended overnight run:
 **Secrets & state**
 
 - [ ] Secrets in DPAPI; owner-only NTFS ACL verified by `icacls`; out of git, out of
-      prompts, out of logs
+      prompts, out of logs; **no `.env` or `.env.example` exists anywhere in the tree**
+- [ ] A fresh clone starts, serves the UI, and reports every capability as
+      `unconfigured` without crashing — verified from a clean directory, not assumed
+- [ ] Gateway refuses Tailscale binding until a UI password is set; `cleo doctor`
+      reports amber in that state
 - [ ] `age` key generated, stored outside the repo, backed up offline, at the top of
       the revocation runbook
 - [ ] Repo split verified: nothing sensitive in the plaintext tier, no key in the

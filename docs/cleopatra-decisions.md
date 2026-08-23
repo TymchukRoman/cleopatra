@@ -160,7 +160,11 @@ migration path is Postgres and the schema is written to survive it.
 
 ### D-06 — Git is the backup and version layer, not the database **[settled, modified]**
 
-**Decision.** A private GitHub repository holds:
+> **Amended by D-40: the repository is now OPTIONAL.** Everything below describes
+> what happens *when one is configured*. The default is local-only, and Cleopatra is
+> fully functional without any GitHub account at all.
+
+**Decision.** When configured, a private GitHub repository holds:
 
 - **Plaintext, committed on change:** standing profile, skills, job definitions,
   memory documents, configuration (secrets excluded), prompt templates.
@@ -610,6 +614,9 @@ more.
 Control UI is reachable from the owner's phone and laptop anywhere, over WireGuard,
 with nothing publicly exposed.
 
+> **Gated by D-41.** Tailscale binding is refused until a UI password exists. On a
+> fresh install the bind set is loopback only, and `cleo doctor` reports amber.
+
 **Because.** Owner requirement, and the only option that satisfies both "I want to
 look at the dashboard" and Concerns §6. Chat already works from anywhere; this is
 about the visual surface, which is a stated priority (D-17).
@@ -816,8 +823,8 @@ ones must throw rather than silently pass — a task that moves from `expired` b
 
 ### D-34 — Control UI auth: password, argon2, signed cookie **[resolved]**
 
-**Decision.** A password set during onboarding, hashed with argon2id into the DPAPI
-store. Login issues a signed, `HttpOnly`, `SameSite=Strict` session cookie. Every
+**Decision.** A password set during onboarding — which under D-36 is now the very
+first thing the UI asks for — hashed with argon2id into the DPAPI store. Login issues a signed, `HttpOnly`, `SameSite=Strict` session cookie. Every
 request additionally checks `Origin`/`Host` against an allowlist of the loopback and
 Tailscale origins. Sessions expire and are revocable from Settings.
 
@@ -854,13 +861,168 @@ adapter branch and a "type it instead" reply.
 
 ---
 
+## Distribution & first run — third round
+
+### D-36 — Cleopatra runs with zero credentials configured **[settled]**
+
+**Decision.** A fresh clone must reach a working UI with **no secrets of any kind**.
+No Claude token, no bot tokens, no GitHub repo, no `.env` to hand-edit. Start it and
+it comes up, serves the Control UI, and tells you what it can and cannot do yet.
+
+**Because.** Owner requirement, and it is the single most consequential constraint
+added so far — it inverts a default that runs through every previous decision.
+Nothing may treat "not configured" as an error, a crash, or a startup abort. It is a
+first-class state that every subsystem reports and the UI renders.
+
+**Costs.** Every subsystem needs a readiness contract rather than an assumption that
+its dependencies exist. That is D-37. The alternative — scattering `if (!token)
+throw` through the codebase — is how a project ends up with a startup sequence
+nobody can reason about.
+
+**Supersedes.** The onboarding wizard's position in Phase 5 (it is now the entry
+point, so it lands in Phase 0), and the implicit assumption throughout the concerns
+doc that secrets exist before the service starts.
+
+---
+
+### D-37 — The capability registry **[resolved]**
+
+**Decision.** Every capability declares what it needs and reports its own state:
+
+```ts
+type CapabilityState =
+  | { status: 'ready' }
+  | { status: 'unconfigured'; needs: string[]; setupHref: string }
+  | { status: 'degraded'; reason: string }
+  | { status: 'failed'; reason: string };
+```
+
+The gateway holds one registry. The UI renders from it. `cleo status` prints it.
+Nothing else may decide independently whether a feature is usable.
+
+**Because.** D-36 is only real if there is one mechanism enforcing it. A registry
+makes "what works right now" a queryable fact rather than something inferred from
+scattered null checks — which is also exactly what the first-run UI needs to render,
+what `cleo doctor` needs to audit, and what the digest's ops footer already wanted.
+
+**Costs.** A small amount of ceremony per capability. It replaces a larger amount of
+ad-hoc branching, so this is a net simplification, not an addition.
+
+---
+
+### D-38 — A global `cleo` CLI, installed by one command **[settled]**
+
+**Decision.** The install path is exactly:
+
+```bash
+git clone git@github.com:TymchukRoman/cleopatra.git
+cd cleopatra
+npm run setup      # deps, build, link `cleo` globally, create state dirs, self-check
+cleo start         # gateway up, UI at http://127.0.0.1:8787
+```
+
+`cleo` is the single entry point: `start`, `stop`, `status`, `doctor`, `run`,
+`secret`, `logs`, `service install|uninstall`.
+
+**Because.** Owner requirement. It also removes a class of "works on my machine"
+problem: if the documented path is one command, it is the path that gets tested, and
+`npm run setup` is where Node-version checks, build-tool checks, and the Docker probe
+belong.
+
+**Costs.** A `bin` entry, a setup script that must work on a clean machine, and the
+discipline to keep the documented path working — which means running it from a clean
+clone periodically, not just trusting it.
+
+**Note.** `cleo doctor` does not collide with `claude doctor` (D-29); different CLIs.
+
+---
+
+### D-39 — Every credential is entered through the UI or the CLI **[settled]**
+
+**Decision.** No credential is ever configured by hand-editing a file. Each one has
+two equivalent paths — a Connections page in the UI, and `cleo secret set <name>` —
+and both write to the same DPAPI-backed store (Concerns §4), which is created empty
+on first run.
+
+This covers: the Claude token, both bot tokens, the GitHub state-repo credentials,
+the `age` key, calendar OAuth, and anything added later.
+
+**Because.** Owner requirement. It also closes a real hazard that D-36 would
+otherwise create: a project that boots without secrets invites a `.env.example` that
+people fill in by hand, commit by accident, and leak. If there is no file to edit,
+there is no file to commit. `.env.example` is deleted.
+
+**Claude auth specifically.** `claude setup-token` is interactive. Cleopatra first
+checks `claude auth status` and offers to reuse an existing machine login; failing
+that, the UI walks the token flow and streams the CLI's output into the page. Neither
+path blocks startup — an unauthenticated Cleopatra simply reports the `chat`
+capability as `unconfigured`.
+
+**Costs.** More UI surface earlier than planned, and a secret-entry path that must
+itself be safe (loopback-only until a password exists — D-41).
+
+---
+
+### D-40 — The state repository is optional **[settled]**
+
+**Decision.** Storage has one interface and two backends:
+
+| Configured | Behaviour |
+|---|---|
+| No repo (**default**) | Everything local. SQLite plus files under the state directory. Fully functional; no backup. |
+| Repo set | Same local store, **plus** a mirror: documents in plaintext, transcripts and snapshots `age`-encrypted, pushed on schedule. |
+
+The UI states which mode is active and never implies the local-only mode is broken.
+
+**Because.** Owner requirement, and it corrects an overreach in D-06, which made a
+private GitHub repo load-bearing for a single-user local tool. Backup is valuable;
+requiring a GitHub account to run a personal agent on your own machine is not.
+
+**Costs.** The sync layer becomes a plugin behind an interface rather than a
+always-present component, and both paths need testing — including the transition
+when a repo is added later, which must back-fill rather than start from empty.
+
+**Supersedes.** D-06's assumption that the repo exists; D-07's tiering, where the
+"durable" tier is now local-first with git as an optional mirror. The encryption
+split and the "history is permanent, so filter before commit" rule are unchanged and
+still apply whenever a repo *is* configured.
+
+---
+
+### D-41 — First-run security posture **[resolved]**
+
+**Decision.** D-36 (no credentials to start) and D-34 (the UI must be behind auth)
+collide on first boot. Resolved by binding scope rather than by weakening either:
+
+1. With **no password set**, the gateway binds **loopback only**. Tailscale binding
+   is refused, and `cleo doctor` reports it amber, not green.
+2. First visit to the UI is the onboarding wizard, whose **first step is setting the
+   password**. Nothing else is reachable until it is.
+3. Only once a password exists may Tailscale binding be enabled (D-27).
+4. `cleo secret set` works from the local shell regardless, since that already
+   implies host access.
+
+**Because.** The dangerous reading of "no credentials required" would be an
+unauthenticated UI reachable over the tailnet. Scoping the bind to loopback means
+the unauthenticated window is only ever reachable by someone already sitting at the
+machine — which is the same trust level `cleo secret set` assumes anyway.
+
+**Costs.** Remote setup is impossible; the first run must happen at the keyboard.
+Correct, and worth stating in the install docs rather than discovering.
+
+---
+
 ## Still open
 
 - **[open] Google Cloud project for calendar.** D-22 needs an OAuth client. Whose
   project, which consent screen, and where the refresh token lives are setup details
   for the onboarding wizard.
-- **[open] State repo location.** D-06 assumes a private GitHub repo; the account and
-  repo name are unset, and the `age` key's offline backup location is undecided.
+- **[resolved] State repo.** Optional per D-40. The project's own remote is
+  `git@github.com:TymchukRoman/cleopatra.git` (code). A *separate* private repo for
+  state is configured through the UI when the owner wants backups — never the code
+  repo, which is public-shaped and would leak transcripts.
+- **[open] `age` key backup location.** Still undecided, and only matters once a
+  state repo is configured.
 - **[open] Quiet hours, timezone, digest time.** Config with sensible defaults
   (Europe/Kyiv, 07:00 digest, 22:00–08:00 quiet) — confirm at onboarding rather than
   guess in code.

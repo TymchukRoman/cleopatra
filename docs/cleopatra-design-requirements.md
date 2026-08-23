@@ -306,12 +306,35 @@ labelled as such.
 **Logs.** Monospace, level-colored per theme, timestamped, filterable, tail-follow
 toggle; correlation-ID click-through from any task row.
 
-**Onboarding wizard.** One decision per step, progress visible, every step explains
-*why* — `claude setup-token` for headless subscription auth, channel pairing for both
-Telegram and Discord, secret entry into DPAPI, Google Calendar consent, Tailscale
-pairing, the `age` key setup with its backup warning, and **`cleo doctor`** as the
-final step with green/amber/red results. Ends by sending you a first message in your
-chat channel.
+**Onboarding wizard — the first screen anyone ever sees.** Cleopatra starts with
+nothing configured (decisions D-36), so this is the front door, not a settings
+sub-page. One decision per step, progress visible, every step explaining *why*:
+
+1. **Set a UI password.** Mandatory and first — until it exists the gateway binds
+   loopback only and refuses the tailnet (D-41). This step cannot be skipped.
+2. **Connect Claude** — reuse an existing machine login if `claude auth status`
+   finds one, otherwise walk `claude setup-token` with its output streamed into
+   the page.
+3. **Pair Telegram and Discord** — each optional and independent.
+4. **Calendar**, optional.
+5. **Backups**, optional — point at a private state repo, or stay local-only, which
+   is presented as a legitimate choice and never as an unfinished state (D-40).
+6. **`cleo doctor`** with green/amber/red results.
+
+Every step but the first is skippable, and skipping leaves that capability
+`unconfigured` rather than broken. Ends by sending a first message to whichever
+channel was paired — or, if none were, by saying so plainly.
+
+**Connections.** The standing counterpart to the wizard: every credential, its
+state, and how to set or replace it. Mirrors `cleo secret set` exactly (D-39).
+Secret values are write-only in the UI — enterable, replaceable, never displayed
+back, not even masked-with-a-reveal.
+
+**Capability states are a first-class visual.** Every surface that depends on an
+unconfigured capability shows the same treatment: the feature dimmed, one sentence
+saying what it needs, and a direct link to the step that configures it. An
+unconfigured Cleopatra should read as *new*, never as *broken* — no error styling,
+no danger colour, no empty-state apology (decisions D-37).
 
 **Read aloud.** Digest cards and Cleopatra's chat messages carry a small speak
 control that reads them via the browser's speech synthesis. Output only — there is no

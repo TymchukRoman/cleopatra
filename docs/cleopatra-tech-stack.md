@@ -141,16 +141,23 @@ Three tiers, split by what it costs to lose them (D-07).
 ```
   DURABLE          profile.md · skills/*.md · jobs/*.json
                    memory/*.md · audit-ledger.jsonl
-                   → SQLite  +  git plaintext, commit on change
+                   → SQLite + local files  [+ git plaintext, if a repo is set]
 
   OPERATIONAL      tasks · sessions · messages · approvals
                    job_runs · quota_ledger · rejected_senders
-                   → SQLite  +  git age-encrypted, snapshot on schedule
+                   → SQLite                [+ git age-encrypted snapshots, if set]
 
   EPHEMERAL        assembled context · fetch cache · scratch
                    container volumes · streaming buffers
                    → local disk, %LOCALAPPDATA%, never backed up
 ```
+
+**The git layer is optional (D-40).** One `StorageSync` interface, two
+implementations: `LocalOnly` (reports `unconfigured`, stores nothing remotely) and
+`GitMirror`. `LocalOnly` is the default and a complete, supported mode — the UI says
+"backups off", never "backups broken". Adding a repo later must **back-fill**
+existing state rather than starting history from that moment; that back-fill is the
+case most likely to be written wrong, so it gets its own test.
 
 ### SQLite
 
@@ -301,7 +308,10 @@ cleopatra/
 │   │       ├── sandbox/        dockerode lifecycle, 3 images
 │   │       ├── memory/         stores, proposals, dreaming job
 │   │       ├── store/          sqlite, migrations, single writer
-│   │       ├── sync/           git + age
+│   │       ├── sync/           StorageSync: LocalOnly | GitMirror
+│   │       ├── secrets/        DPAPI store, written only via UI or `cleo secret`
+│   │       ├── capabilities/   the registry — one source of truth for readiness
+│   │       ├── cli/            `cleo` subcommands
 │   │       └── doctor/         all deployment assertions
 │   ├── ui/                     vite + react control UI
 │   └── shared/                 types, zod schemas, tokens
@@ -311,8 +321,53 @@ cleopatra/
 │   ├── e2e/
 │   ├── injection/              concerns §2 + §15 adversarial suite
 │   └── golden/                 fixed tasks, expected-shape outputs
-└── scripts/                    install-service, doctor, killswitch
+└── scripts/                    setup, install-service, killswitch, capture-fixtures
 ```
+
+---
+
+## 8a. Installation, the CLI, and starting with nothing
+
+**The documented path, which is therefore the tested path:**
+
+```bash
+git clone git@github.com:TymchukRoman/cleopatra.git
+cd cleopatra
+npm run setup          # deps · build · link `cleo` · create state dirs · self-check
+cleo start             # gateway up; UI at http://127.0.0.1:8787
+```
+
+`npm run setup` is where environment problems surface loudly instead of at 3 a.m.:
+Node major version (warn on a non-LTS line), `claude` on PATH and its version, Docker
+reachable, long-path support, and the state directory created with an owner-only ACL.
+It fails with a specific remedy, never a stack trace.
+
+`cleo` is exposed via a `bin` entry and linked globally by setup. Subcommands:
+`start`, `stop`, `status`, `doctor`, `run`, `secret`, `logs`,
+`service install|uninstall`.
+
+**Starting with nothing configured (D-36) is a design constraint, not a nicety.**
+The gateway boots, opens SQLite, binds loopback, serves the UI, and every capability
+reports `unconfigured`. Concretely it forbids a pattern that would otherwise appear
+everywhere:
+
+```ts
+// NO — this is how a project ends up unable to start.
+const token = requireSecret('TELEGRAM_BOT_TOKEN');
+
+// YES — absence is a state, not an exception.
+const telegram = capabilities.get('channel.telegram');
+if (telegram.status !== 'ready') return;
+```
+
+`packages/shared` exports `CapabilityState`; the gateway owns the one registry; the
+UI and `cleo status` both render it. A capability deciding its own readiness anywhere
+else is a bug — it is a place where "runs with nothing configured" can quietly stop
+being true.
+
+**Secrets** live in a DPAPI-backed store created empty on first run, written only
+through the UI or `cleo secret set` (D-39). **There is no `.env` and no
+`.env.example`** — a template that gets filled in is a template that gets committed.
 
 ---
 
@@ -339,6 +394,10 @@ The point of this table is that none of these live in a prompt.
 | Bind set | Concerns §6, D-27 | Fastify listens on loopback + the Tailscale address explicitly, never `0.0.0.0`; `cleo doctor` asserts the interface list |
 | Origin/token check on local API | Concerns §6 | Fastify hook — rejects cross-origin, requires session token |
 | Idempotent delivery | Concerns §12 | `queue/` dedupe key per task; handlers assert before external effects |
+| Starts with zero credentials | D-36 | `capabilities/` registry; no module may throw on a missing secret. A test boots the gateway with an empty store and asserts the UI serves |
+| No hand-edited secret files | D-39 | `secrets/` is the only writer; CI fails if `.env*` appears in the tree |
+| Loopback-only until a password exists | D-41 | bind selection reads password state before choosing interfaces |
+| Backups optional | D-40 | `StorageSync` interface; `LocalOnly` is a supported implementation, not a stub |
 | Reduced motion | D-19 | one global `motion` config + a CSS media block |
 | Contrast floors | D-19 | CI check over composited token pairs |
 
