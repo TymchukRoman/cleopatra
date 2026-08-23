@@ -138,6 +138,19 @@ export class Scheduler {
 
       await deps.notifier.notify({ text }, 'digest');
       deps.store.setSetting('digest.sentAt', new Date().toISOString());
+      /**
+       * Counted as unopened until the owner says something.
+       *
+       * There is no read receipt on a chat message, so "opened" is proxied by
+       * "he talked to me afterwards" — the pipeline resets this on any inbound
+       * message. Imperfect, and honest about being imperfect: the failure mode
+       * is a digest that keeps running for someone who reads without replying,
+       * which is much better than one that stops for someone who does.
+       */
+      deps.store.setSetting(
+        'digest.unopened',
+        String(Number(deps.store.getSetting('digest.unopened') ?? '0') + 1),
+      );
     });
 
     /**

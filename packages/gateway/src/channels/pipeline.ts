@@ -46,6 +46,11 @@ export function makeMessageHandler(deps: PipelineDeps) {
       return;   // silence, deliberately
     }
 
+    // Talking to her counts as reading what she sent. Without this the unopened
+    // counter only ever climbs and the digest auto-pauses on its fifth run
+    // regardless of whether anyone was reading it (jobs/automations.ts).
+    deps.store.setSetting('digest.unopened', '0');
+
     // 2. Slash commands never reach a model.
     if (deps.commands.isCommand(msg.text)) {
       await msg.replyTo(await deps.commands.dispatch(msg.text));
