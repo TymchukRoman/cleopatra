@@ -396,18 +396,24 @@ text|json|stream-json`, `--input-format`, `--allowedTools`, `--disallowedTools`,
 CLI as **`cleo doctor`** — no collision, but the docs must never say "run `cleo doctor`"
 unqualified.
 
+### Measured in Phase S — see `docs/spike-findings.md`
+
+- **Token counts under subscription auth: available in full.** `input_tokens`,
+  `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`. The
+  governor does not need to fall back to turns and wall-clock.
+- **`total_cost_usd` is reported even on a pro subscription** — imputed, not billed.
+  D-08 stands: record it, display it as an estimate, never gate on it.
+- **`better-sqlite3` needs no build tools** on Windows x64 / Node 25. Prebuilds
+  resolved in 2s. Visual Studio Build Tools are not a setup prerequisite.
+- **Tool isolation does not work the way this document assumed.** See D-31's
+  correction — `--allowedTools` governs prompting, not availability.
+
 ### Still to verify before Phase 1
 
-- Whether the JSON output exposes usable **token counts under subscription auth**.
-  D-08 assumes turns and tokens are observable and dollars are not; if tokens are
-  absent too, the governor falls back to turns and wall-clock alone, and the anomaly
-  baseline loses resolution.
 - Whether `--max-budget-usd` fires at all on subscription auth, or silently never
-  triggers.
+  triggers. A cap that never fires is worse than none.
 - The published package name and current shape of the Claude Agent SDK, before
   writing the runner interface against it as a future path.
-- `better-sqlite3` prebuilt binaries for Node 22 on Windows x64 — if absent, Visual
-  Studio Build Tools become a setup prerequisite and belong in the onboarding wizard.
 - Docker Desktop's behaviour across Windows sleep/resume, the failure most likely to
   break the sandbox tier silently at 3 a.m.
 - Whether Tailscale's interface name is stable enough on Windows to assert against

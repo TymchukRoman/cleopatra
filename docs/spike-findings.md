@@ -1,0 +1,130 @@
+# Phase S — Spike Findings
+
+Measured on 2026-08-23 against `claude` **2.1.241**, Windows 11, Node **v25.2.1**,
+auth `claude.ai` / **pro** subscription.
+
+Every claim here was executed, not reasoned about. Where a claim contradicts a
+document, that document has been corrected and the decision updated.
+
+---
+
+## 1. The finding that changes the architecture
+
+**`--allowedTools ""` and `--disallowedTools Bash Write …` do not remove tools from
+a session. They govern permission *prompting*, not tool *availability*.**
+
+A run launched with both flags reported **133 tools available** in its `system/init`
+event:
+
+- every native tool the deny list named — `Bash`, `PowerShell`, `Write`, `Edit`,
+  `Read`, `WebFetch`, `WebSearch`, `Task`;
+- harness tools nobody had thought to deny — `CronCreate`, `CronDelete`,
+  `SendMessage`, `PushNotification`, `RemoteTrigger`, `Monitor`, `EnterWorktree`;
+- and **every MCP server configured on the host machine** — Vercel (including
+  `deploy_to_vercel`, `buy_domain`), Atlassian Jira/Confluence writes, and
+  Playwright browser control.
+
+That last group is the serious one. Cleopatra's runs would have inherited the
+owner's developer tooling by default. Nothing in the original design would have
+caught it, because the design assumed `--allowedTools` was the enforcement point.
+
+The model noticed the tools were there and kept trying to use them: the capture ran
+**15 turns** of retry against denied permissions before giving up. That is a real
+runaway, not a hypothetical one, and it is preserved as the
+`contaminated-toolset.ndjson` regression fixture.
+
+### What actually isolates a run
+
+```
+--settings <file>            # permissions.deny listing every tool by name
+--strict-mcp-config          # ignore host MCP configuration entirely
+--mcp-config <file>          # {"mcpServers":{}} — or, later, only ours
+```
+
+Verified result: `TOOL COUNT: 0`, `mcp_servers: []`.
+
+`disableAllHooks: true` in the same settings file also removed the host's
+`SessionStart` hooks, which had been firing inside our runs and emitting five
+`hook_started` events before any work began. Fixture sizes dropped from 31 lines to
+11 once isolation was applied.
+
+### Why we still don't trust it
+
+The deny list is an *enumeration*, and enumerations rot. Any CLI upgrade may add a
+tool the list has never heard of, and discovering that by noticing Cleopatra used it
+is not an acceptable detection mechanism.
+
+So `packages/gateway/src/runner/toolset.ts` reads the effective toolset the CLI
+reports at `system/init` and **aborts the run** if anything outside the profile's
+declared MCP tools is present. The deny list is the lock; this is the check that the
+lock engaged. Concerns §14 already said it — *"an update to something you audited is
+something you haven't audited"* — this makes it operational.
+
+**D-31 updated accordingly.**
+
+---
+
+## 2. Open questions from tech-stack §11, now answered
+
+| Question | Answer |
+|---|---|
+| Are token counts observable under **subscription** auth? | **Yes**, in full. Every result carries `usage.{input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens}`. The quota governor does not need to fall back to turns and wall-clock. |
+| Is a dollar figure available? | **Yes** — `total_cost_usd` is reported (e.g. `0.18429`) even on a pro subscription. It is **imputed**, not billed. D-08 stands: record and display it, never gate on it. |
+| `better-sqlite3` prebuilds on this Node? | **Yes.** Installed in 2s, 2 packages, no build tools needed on Node 25 / Windows x64. Visual Studio Build Tools are *not* a setup prerequisite. |
+| Is `--max-turns` real? | **No.** Confirmed absent. Ceilings are wrapper-enforced. |
+| Is effort controllable? | **Yes.** `--effort low\|medium\|high\|xhigh\|max`. The router's `{model, effort}` maps straight onto `--model` and `--effort`. |
+
+### Still unmeasured
+
+`--max-budget-usd` exists as a flag but was not proven to actually fire under
+subscription auth. Docker Desktop's sleep/resume behaviour, the Agent SDK package
+shape, and the stability of Tailscale's Windows interface name all remain for their
+respective phases.
+
+---
+
+## 3. The quota governor gets a gift
+
+The stream emits a `rate_limit_event` per run:
+
+```json
+{ "status": "allowed", "resetsAt": 1787500200, "rateLimitType": "five_hour",
+  "overageStatus": "rejected", "isUsingOverage": false }
+```
+
+D-09 assumed the governor would have to *infer* window state by accumulating usage.
+It does not — the CLI reports which window is in force, when it resets, and whether
+the request was allowed. The reserve floor can be computed against a real reset
+timestamp instead of a guess.
+
+---
+
+## 4. Windows-specific gotchas
+
+- **`spawn(..., {shell: true})` mangles quoted arguments.** The first fixture round
+  was silently corrupted this way: prompts arrived truncated, and the model replied
+  "looks like your message got cut off". `claude` resolves to a native
+  `C:\Users\roman\.local\bin\claude.exe`, so `shell: false` works directly and is
+  both correct and safer. Tests now assert the argument vector.
+- **Node v25.2.1 is installed and is not an LTS line.** Everything works, but a
+  24/7 service should not run on a release train with a short support window.
+  `engines` is set to `>=22`; `cleo doctor` should warn on an odd-numbered major.
+  Not a blocker for the spike.
+
+---
+
+## 5. What carries forward
+
+**Kept:**
+- `tests/fixtures/stream-json/*.ndjson` — five real captures plus the contaminated
+  regression case, with a manifest recording the CLI version.
+- `packages/gateway/src/runner/` — `ndjson.ts`, `events.ts`, `run.ts`, `toolset.ts`.
+  These were written to Phase 0 standards with 30 passing tests, not as spike code.
+- `packages/gateway/runner-settings.json` and `runner-mcp.json` — the isolation
+  configuration, which is now a security control rather than a convenience.
+
+**To be deleted at the end of the phase:** `packages/gateway/src/spike/`.
+
+**Re-run `node scripts/capture-fixtures.mjs` whenever the pinned CLI version
+changes, and diff the output.** A shape change there is exactly the silent
+regression Concerns §14 exists to catch.

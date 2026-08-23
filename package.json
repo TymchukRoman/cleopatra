@@ -2,13 +2,19 @@
   "name": "cleopatra",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*"],
-  "engines": { "node": ">=22" },
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc --build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --build --force"
+    "typecheck": "tsc --build --force",
+    "spike:telegram": "tsc --build && node packages/gateway/dist/spike/telegram-echo.js",
+    "capture": "node scripts/capture-fixtures.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

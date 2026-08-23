@@ -4,5 +4,8 @@
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
-  "dependencies": { "@cleo/shared": "*" }
+  "dependencies": {
+    "@cleo/shared": "*",
+    "grammy": "^1.39.1"
+  }
 }

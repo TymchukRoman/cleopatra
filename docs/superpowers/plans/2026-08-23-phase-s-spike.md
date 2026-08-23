@@ -313,6 +313,25 @@ runs, and it will differ between the dev machine and the service account.
 
 ---
 
+## Execution record — 2026-08-23
+
+Actual order differed from the plan, for reasons worth keeping:
+
+| Planned | What happened |
+|---|---|
+| Task 3 before Task 4 | **Swapped.** Task 3's tests parse fixtures, so Task 4 had to produce them first. |
+| Task 5 = "hook-noise isolation", cosmetic | **Promoted to the most important task in the phase.** Investigating hook noise surfaced that `--allowedTools`/`--disallowedTools` do not remove tools at all — 133 were still available, including host MCP servers. See `docs/spike-findings.md` §1 and D-31's correction. |
+| Fixtures captured once | **Captured twice.** The first round was silently corrupted by `spawn(shell: true)` mangling quoted arguments on Windows; the model replied "looks like your message got cut off". Tests now assert the argument vector. |
+| A synthetic multi-turn fixture | **Not needed.** The pre-isolation capture burned 15 real turns retrying denied tools. Kept as `contaminated-toolset.ndjson`, and it doubles as the regression case proving the deny list is insufficient on its own. |
+| `runner/` is spike code, deleted at the end | **Kept.** `ndjson.ts`, `events.ts`, `run.ts`, `toolset.ts` were written to Phase 0 standards with 30 passing tests. Only `src/spike/` is throwaway. |
+
+**Unverified:** Task 6's Telegram path. It is built, typechecks, and fails loudly
+without credentials, but proving it needs a bot token from @BotFather and the
+owner's numeric id. Everything upstream of it — runner, ceilings, isolation,
+toolset verification — is proven against real captures.
+
+---
+
 ## Self-review
 
 **Coverage.** Roadmap Phase S steps S1→Task 1–2 scaffold (done ahead of plan),

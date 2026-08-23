@@ -253,6 +253,15 @@ The governor therefore:
 overnight loop can rate-limit your own morning" — but leaves it as a warning. Under
 D-08 it is the *only* budget that exists, so it needs a mechanism.
 
+> **Simplified by measurement, 2026-08-23.** This decision assumed the governor
+> would have to *infer* window state by accumulating usage. It does not: every run
+> emits a `rate_limit_event` carrying `{status, resetsAt, rateLimitType:"five_hour",
+> overageStatus, isUsingOverage}`. The CLI reports which window is in force and when
+> it resets, so the reserve floor is computed against a real timestamp rather than a
+> guess. Token counts are also fully available under subscription auth
+> (`input`/`output`/`cache_creation`/`cache_read`), so the fallback to turns and
+> wall-clock alone is not needed.
+
 ---
 
 ## Channels & interaction
@@ -652,6 +661,8 @@ corrects two things the earlier documents assumed:
 | effort control | **`--effort low\|medium\|high\|xhigh\|max` exists.** The router's `{model, effort}` output maps directly onto `--model` and `--effort` — §7 is buildable as written rather than approximated. |
 | subscription headless auth | **`claude setup-token`** creates a long-lived token for exactly this use. This is the supported path for D-01 and should be what onboarding walks through. |
 | our `doctor` command | `claude doctor` already exists. Ours is namespaced as **`cleo doctor`** — no rename needed, but the docs must not say "run `doctor`" unqualified. |
+| `--allowedTools` as the enforcement point | **Wrong.** It governs prompting, not availability — see the correction in D-31. Real isolation is `--settings permissions.deny` + `--strict-mcp-config`. |
+| `spawn(shell: true)` on Windows | **Mangles quoted arguments.** `claude` is a native `.exe`; spawn it directly with `shell: false`. |
 
 Confirmed present and safe to depend on: `--print`, `--output-format
 text\|json\|stream-json`, `--input-format`, `--allowedTools`, `--disallowedTools`,
@@ -694,15 +705,36 @@ holes to fall into.
 tools served by the gateway process itself. Every runner invocation is:
 
 ```
-claude -p --strict-mcp-config --mcp-config <gateway-mcp.json>
-        --allowedTools "mcp__cleo__<tools for this profile>"
-        --disallowedTools "Bash Write Edit Read Glob Grep WebFetch WebSearch"
-        --model <router> --effort <router> --output-format stream-json
+claude -p --settings <runner-settings.json>      # permissions.deny, every tool by name
+          --strict-mcp-config                    # ignore host MCP configuration
+          --mcp-config <gateway-mcp.json>        # only our server
+          --disallowedTools <native tools>       # secondary belt only
+          --model <router> --effort <router> --output-format stream-json
 ```
 
-Native file, shell, and web tools are denied outright. Anything Cleopatra can do
+Native file, shell, and web tools are removed outright. Anything Cleopatra can do
 arrives back in the gateway as an MCP request, where the tier engine runs *before*
 anything executes.
+
+> **Corrected by measurement, 2026-08-23** (see `docs/spike-findings.md` §1).
+> The original form of this decision put `--allowedTools` / `--disallowedTools` at
+> the enforcement point. **That is wrong.** Those flags govern permission
+> *prompting*, not tool *availability*: a run launched with both still reported
+> **133 available tools**, including every native tool named in the deny list and
+> **every MCP server configured on the host machine** — Vercel deploy, Jira writes,
+> Playwright browser control. The model kept trying them for 15 turns.
+>
+> What actually empties the toolset is `--settings` carrying an exhaustive
+> `permissions.deny`, plus `--strict-mcp-config`. Verified: `TOOL COUNT: 0`,
+> `mcp_servers: []`. The same settings file needs `disableAllHooks: true`, or the
+> host's `SessionStart` hooks fire inside Cleopatra's runs.
+>
+> **And we still do not trust it.** A deny list is an enumeration, and enumerations
+> rot — any CLI upgrade may add a tool it has never heard of, and noticing that
+> because Cleopatra *used* the tool is not a detection mechanism. So the runner
+> reads the effective toolset from `system/init` and **aborts the run** on anything
+> outside the profile's declared MCP tools (`runner/toolset.ts`). The deny list is
+> the lock; the assertion is the check that the lock engaged.
 
 **Because.** The tier engine, the read/act boundary, and the audit ledger all assume
 the gateway sees every capability call before it happens, and nothing said how. Of
