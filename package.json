@@ -15,7 +15,8 @@
     "typecheck": "tsc --build --force",
     "spike:telegram": "tsc --build && node packages/gateway/dist/spike/telegram-echo.js",
     "capture": "node scripts/capture-fixtures.mjs",
-    "cleo": "node packages/gateway/dist/cli.js"
+    "cleo": "node packages/gateway/dist/cli/index.js",
+    "setup": "node scripts/setup.mjs"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

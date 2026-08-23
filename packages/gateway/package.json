@@ -13,5 +13,8 @@
     "grammy": "^1.39.1",
     "pino": "^9.13.1",
     "zod": "^4.1.12"
+  },
+  "bin": {
+    "cleo": "./dist/cli/index.js"
   }
 }

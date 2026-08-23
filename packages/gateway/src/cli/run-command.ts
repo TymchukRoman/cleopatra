@@ -8,8 +8,8 @@
  * This is a real entrypoint, not a demo. It stays as the debugging tool for the
  * runner, and `cleo doctor` lands beside it in Phase 0.
  */
-import { runClaude, DEFAULT_CAPS, WORKSPACE_DIR, type RunCaps } from './runner/run.js';
-import { assertToolsetSafe, ToolsetViolation } from './runner/toolset.js';
+import { runClaude, DEFAULT_CAPS, WORKSPACE_DIR, type RunCaps } from '../runner/run.js';
+import { assertToolsetSafe, ToolsetViolation } from '../runner/toolset.js';
 import { resolve } from 'node:path';
 
 // Absolute: the run's cwd is Cleopatra's workspace, not the repo, so relative
@@ -51,7 +51,7 @@ function parse(argv: string[]): Flags {
   return flags;
 }
 
-function usage(): never {
+export function runUsage(): never {
   console.error(`cleo run <prompt> [options]
 
   --max-turns N     turn ceiling      (default ${DEFAULT_CAPS.maxTurns})
@@ -68,12 +68,9 @@ does not exist (D-29).`);
   process.exit(2);
 }
 
-async function main(): Promise<void> {
-  const [subcommand, ...argv] = process.argv.slice(2);
-  if (subcommand !== 'run') usage();
-
+export async function runCommand(argv: string[]): Promise<void> {
   const flags = parse(argv);
-  if (!flags.prompt) usage();
+  if (!flags.prompt) runUsage();
 
   const caps: RunCaps = {
     maxTurns: flags.maxTurns ?? DEFAULT_CAPS.maxTurns,
@@ -137,7 +134,3 @@ ${result.stderr.trim()}`);
   process.exit(result.stoppedBy === 'end' ? 0 : 3);
 }
 
-main().catch((err: unknown) => {
-  console.error('run failed:', err);
-  process.exit(1);
-});

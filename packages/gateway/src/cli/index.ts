@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+/**
+ * `cleo` — the single entry point (D-38).
+ *
+ * Everything the UI can configure, this can configure, and vice versa (D-39).
+ * Nothing here requires a credential to run; commands that need one say which one
+ * and how to set it, rather than failing with a stack trace.
+ */
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { Gateway } from '../gateway.js';
+import { Store } from '../store/store.js';
+import { SecretStore, SECRET_NAMES, type SecretName } from '../secrets/secret-store.js';
+import { defaultProtector } from '../secrets/protector.js';
+import { runCommand, runUsage } from './run-command.js';
+import { doctor, formatDoctorReport } from './doctor.js';
+import { createInterface } from 'node:readline/promises';
+
+export const STATE_DIR =
+  process.env['CLEOPATRA_STATE'] ??
+  join(process.env['LOCALAPPDATA'] ?? join(homedir(), '.local', 'share'), 'Cleopatra');
+
+function usage(): never {
+  console.error(`cleo — Cleopatra's control CLI
+
+  cleo start [--port N]     start the gateway (UI at http://127.0.0.1:8787)
+  cleo status               capability readiness, as the UI sees it
+  cleo doctor               audit the deployment
+  cleo secret list          which credentials are set (never their values)
+  cleo secret set <name>    set a credential, read from stdin or prompted
+  cleo secret rm <name>     remove a credential
+  cleo run <prompt>         drive the runner directly (debugging)
+
+State directory: ${STATE_DIR}
+Nothing here needs a credential to run. Start it first, configure after.`);
+  process.exit(2);
+}
+
+function openSecrets(): { store: Store; secrets: SecretStore } {
+  const store = Store.open(join(STATE_DIR, 'cleopatra.sqlite'));
+  return { store, secrets: new SecretStore(store, defaultProtector()) };
+}
+
+async function cmdStart(argv: string[]): Promise<void> {
+  const portFlag = argv.indexOf('--port');
+  const port = portFlag >= 0 ? Number(argv[portFlag + 1]) : undefined;
+
+  const gateway = await Gateway.start({
+    stateDir: STATE_DIR,
+    ...(port !== undefined ? { port } : {}),
+  });
+
+  const plan = gateway.bindPlan();
+  console.log(`\ncleopatra is up  ${gateway.baseUrl()}`);
+  console.log(`bound            ${gateway.boundAddresses().join(', ')}`);
+  if (plan.health === 'amber') console.log(`\n  ⚠ ${plan.reason}`);
+
+  const summary = gateway.capabilities.summary();
+  console.log(
+    `capabilities     ${summary.ready} ready · ${summary.unconfigured} unconfigured` +
+      `${summary.failed ? ` · ${summary.failed} failed` : ''}`,
+  );
+  if (summary.ready === 0) {
+    console.log(`\nNothing is configured yet — that is expected on a fresh install.`);
+    console.log(`Open ${gateway.baseUrl()} to set things up.`);
+  }
+
+  const shutdown = async (): Promise<void> => {
+    console.log('\nstopping…');
+    await gateway.stop();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
+}
+
+function cmdStatus(): void {
+  const { store, secrets } = openSecrets();
+  const set = new Set(secrets.list().map((s) => s.name));
+  console.log('credentials');
+  for (const name of SECRET_NAMES) {
+    console.log(`  ${set.has(name) ? '●' : '○'} ${name}`);
+  }
+  console.log(`\nstate  ${STATE_DIR}`);
+  console.log('\nFull capability readiness needs a running gateway — `cleo start`.');
+  store.close();
+}
+
+async function cmdSecret(argv: string[]): Promise<void> {
+  const [action, name] = argv;
+  const { store, secrets } = openSecrets();
+
+  try {
+    if (action === 'list') {
+      const listed = secrets.list();
+      if (listed.length === 0) {
+        console.log('No credentials set. That is a valid state — Cleopatra runs without them.');
+        return;
+      }
+      for (const s of listed) console.log(`● ${s.name}   set ${s.setAt}`);
+      return;
+    }
+
+    if (!name || !(SECRET_NAMES as readonly string[]).includes(name)) {
+      console.error(`Usage: cleo secret <list|set|rm> <name>\n\nKnown names:\n  ${SECRET_NAMES.join('\n  ')}`);
+      process.exit(2);
+    }
+
+    if (action === 'rm') {
+      secrets.delete(name as SecretName);
+      console.log(`removed ${name}`);
+      return;
+    }
+
+    if (action === 'set') {
+      // stdin first, so it works in a pipe without ever hitting a shell history.
+      let value = '';
+      if (!process.stdin.isTTY) {
+        value = (await new Promise<string>((resolve) => {
+          let buf = '';
+          process.stdin.setEncoding('utf8');
+          process.stdin.on('data', (d) => { buf += d; });
+          process.stdin.on('end', () => resolve(buf));
+        })).trim();
+      } else {
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        value = (await rl.question(`value for ${name}: `)).trim();
+        rl.close();
+      }
+      if (!value) { console.error('empty value; nothing set'); process.exit(1); }
+      secrets.set(name as SecretName, value);
+      console.log(`set ${name}`);
+      return;
+    }
+
+    console.error('Usage: cleo secret <list|set|rm> <name>');
+    process.exit(2);
+  } finally {
+    store.close();
+  }
+}
+
+async function main(): Promise<void> {
+  const [subcommand, ...argv] = process.argv.slice(2);
+
+  switch (subcommand) {
+    case 'start': return cmdStart(argv);
+    case 'status': return cmdStatus();
+    case 'doctor': {
+      const report = await doctor(STATE_DIR);
+      console.log(formatDoctorReport(report));
+      process.exit(report.some((c) => c.level === 'red') ? 1 : 0);
+      break;
+    }
+    case 'secret': return cmdSecret(argv);
+    case 'run': {
+      if (argv.length === 0) runUsage();
+      return runCommand(argv);
+    }
+    default: usage();
+  }
+}
+
+main().catch((err: unknown) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});
