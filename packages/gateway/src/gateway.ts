@@ -12,6 +12,10 @@ import { renderCartouche, renderResolved } from './channels/cartouche.js';
 import { randomUUID } from 'node:crypto';
 import { RunGrants, UnknownRunToken, buildMcpConfig } from './mcp/bridge.js';
 import { registerTools } from './mcp/register.js';
+import { makeMessageHandler, startAdapters } from './channels/pipeline.js';
+import { ChannelGate } from './channels/gate.js';
+import { CommandRouter } from './channels/commands.js';
+import { QuotaGovernor } from './quota/governor.js';
 import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ToolRegistry, ToolNotAvailable, InvalidToolInput, PROFILES } from './mcp/tools.js';
@@ -138,6 +142,52 @@ export class Gateway {
       if (actualPort === 0) actualPort = Number(new URL(listening).port);
     }
     actualPortRef.value = actualPort;
+
+    /**
+     * Start listening on the channels that are configured.
+     *
+     * This is the join that makes Cleopatra answer at all: until it existed the
+     * adapters were registered as capabilities and never started, so a valid bot
+     * token produced a bot that sat silent.
+     */
+    const governor = new QuotaGovernor({ reserveFraction: 0.3 });
+    const gate = new ChannelGate(store, {
+      ownerId: secrets.get('channel.ownerId'),
+      perSenderPerMinute: 20,
+      globalPerMinute: 60,
+    });
+
+    const commands = new CommandRouter();
+    commands.register('status', 'What is running', async () => {
+      const s = capabilities.summary();
+      return `${s.ready} ready · ${s.unconfigured} not set up · ${s.failed} failed`;
+    });
+    commands.register('jobs', 'Scheduled jobs', async () => 'No scheduled jobs yet.');
+    commands.register('pause', 'Pause background work', async () => {
+      store.setSetting('paused', 'true');
+      return 'Paused. Nothing scheduled will run until you say resume.';
+    });
+    commands.register('resume', 'Resume background work', async () => {
+      store.setSetting('paused', 'false');
+      return 'Resumed.';
+    });
+    commands.register('killswitch', 'Stop everything now', async () => {
+      // Dispatched before the model is ever consulted, so it works precisely when
+      // things are broken (Concerns §16).
+      store.appendAudit({ taskId: null, action: 'killswitch', detail: { via: 'chat' } });
+      setTimeout(() => process.exit(0), 500);
+      return 'Stopping now.';
+    });
+
+    const handler = makeMessageHandler({
+      store, bus, gate, commands, grants, tools: toolRegistry, governor, log,
+      gatewayPort: () => actualPortRef.value,
+      mcpEntrypoint: MCP_SERVER_ENTRYPOINT,
+      runnerSettings: RUNNER_SETTINGS,
+    });
+
+    const listening = await startAdapters([telegram, discord], handler, log);
+    if (listening.length > 0) log.info({ channels: listening }, 'channels listening');
 
     store.appendAudit({ taskId: null, action: 'service.start', detail: { bound, port: actualPort } });
     log.info({ bound, port: actualPort, plan: plan.reason }, 'cleopatra listening');
