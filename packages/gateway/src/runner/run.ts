@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { createNdjsonSplitter } from './ndjson.js';
 import { classifyLine, type RateLimitInfo, type RunUsage } from './events.js';
 
@@ -34,6 +37,8 @@ export interface RunResult {
   totalTokens: number;
   rateLimit: RateLimitInfo | null;
   stoppedBy: StoppedBy;
+  /** Child stderr. Empty on success; the only clue when a run dies early. */
+  stderr: string;
   /** Imputed under subscription auth. Record it; never gate on it (D-08). */
   costUsdEstimate: number | null;
   /** From system/init — lets us assert the D-31 allowlist actually took hold. */
@@ -125,8 +130,9 @@ export function createRunAccumulator(caps: RunCaps, hooks: AccumulatorHooks = {}
     return breach;
   }
 
-  function finish(stoppedBy?: StoppedBy): RunResult {
+  function finish(stoppedBy?: StoppedBy, stderr = ''): RunResult {
     return {
+      stderr,
       sessionId,
       text: completedText || streamedText,
       numTurns: resultTurns ?? turns,
@@ -163,6 +169,10 @@ export interface RunOptions {
   settingsPath?: string;
   /** Path to an MCP config. With --strict-mcp-config this excludes host servers. */
   mcpConfigPath?: string;
+  /**
+   * Working directory for the run. Defaults to Cleopatra's own workspace, never
+   * the caller's cwd — see WORKSPACE_DIR.
+   */
   cwd?: string;
   /** Override the `claude` binary path. Defaults to PATH lookup. */
   binary?: string;
@@ -200,8 +210,43 @@ export function buildArgs(opts: RunOptions): string[] {
   return args;
 }
 
+/**
+ * Cleopatra's workspace — the only directory a run is launched from.
+ *
+ * WHY (Phase S finding, run 2): launched from the project repo, a run reported the
+ * current git branch, the modified files in the working tree, and content from the
+ * repo's CLAUDE.md. The CLI composes cwd, git status, and discovered memory files
+ * into its system prompt, so the *caller's* directory becomes context the model
+ * sees and can act on.
+ *
+ * That is the same class of leak as the host's MCP servers and SessionStart hooks:
+ * ambient machine state entering a run that should be hermetic. It also breaks the
+ * profile model — an `untrusted-read` run must not learn about the owner's repos.
+ *
+ * The first fix — a `state/workspace` directory inside the repo — did NOT work.
+ * CLAUDE.md discovery walks *up* the directory tree, so a nested workspace still
+ * found the repo's memory file two levels above it and recited it back verbatim.
+ * Nesting is not isolation.
+ *
+ * So the workspace lives outside the project entirely, contains no CLAUDE.md, and
+ * is not a git repository. Concerns §5 ("own workspace, nothing else") already
+ * required this; the finding is that the obvious default was silently wrong, and
+ * the obvious fix was too.
+ *
+ * Override with CLEOPATRA_WORKSPACE.
+ */
+export const WORKSPACE_DIR =
+  process.env['CLEOPATRA_WORKSPACE']
+  ?? join(
+    process.env['LOCALAPPDATA'] ?? join(homedir(), '.local', 'share'),
+    'Cleopatra',
+    'workspace',
+  );
+
 export function runClaude(opts: RunOptions): Promise<RunResult> {
   const caps = opts.caps ?? DEFAULT_CAPS;
+  const cwd = opts.cwd ?? WORKSPACE_DIR;
+  mkdirSync(cwd, { recursive: true });
 
   return new Promise((resolve, reject) => {
     const acc = createRunAccumulator(caps, { onDelta: opts.onDelta ?? (() => {}) });
@@ -209,16 +254,17 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
     // through cmd.exe mangles any argument containing spaces or quotes — which
     // silently corrupted the first round of Phase S fixtures.
     const child = spawn(opts.binary ?? 'claude', buildArgs(opts), {
-      cwd: opts.cwd ?? process.cwd(),
+      cwd,
       shell: false,
     });
 
     let settled = false;
+    let stderr = '';
     const done = (stoppedBy?: StoppedBy) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(acc.finish(stoppedBy));
+      resolve(acc.finish(stoppedBy, stderr));
     };
 
     const kill = (stoppedBy: StoppedBy) => {
@@ -229,6 +275,11 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
     };
 
     const timer = setTimeout(() => kill('timeout'), caps.wallClockMs);
+
+    // Without this, a child that dies before emitting any JSON fails silently —
+    // the caller sees zero turns, zero tokens, and no reason why.
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => { stderr += chunk; });
 
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
