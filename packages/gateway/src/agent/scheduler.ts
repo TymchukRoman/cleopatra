@@ -1,0 +1,255 @@
+import { Cron } from 'croner';
+import type { Logger } from 'pino';
+
+import { composeDigest, type DigestInput } from '../jobs/digest.js';
+import { shouldAutoPause, type JobHealth } from '../jobs/automations.js';
+import { dream, type Observation } from '../memory/dreaming.js';
+import type { TrackerBook } from '../jobs/followups.js';
+import type { MemoryStore } from '../memory/memory-store.js';
+import type { ProposalBook } from '../memory/proposals.js';
+import type { ApprovalBook } from '../tiers/approvals.js';
+import type { OwnerNotifier } from '../channels/notifier.js';
+import type { ApprovalFlow } from './approval-flow.js';
+import type { Store } from '../store/store.js';
+import type { StorageSync } from '../sync/storage-sync.js';
+
+/**
+ * The clock (Blueprint §6, D-33).
+ *
+ * Everything proactive Cleopatra does starts here. Until this file existed the
+ * croner primitives were tested — timezone handling, DST, quiet hours — and the
+ * application never constructed a single `Cron`, so nothing was ever scheduled.
+ * That is the difference between a scheduler and a scheduling library.
+ *
+ * Two rules the jobs below all obey:
+ *
+ *   **Silence is a valid outcome.** A digest with nothing in it is not sent
+ *   (jobs/digest.ts); a watch that did not change says nothing. A daily message
+ *   that is usually empty trains the owner to stop reading it, and then the one
+ *   that matters is missed too.
+ *
+ *   **Pause means pause.** `/pause` sets a setting, and every job reads it. A
+ *   killswitch that only stops the thing you were looking at is not a killswitch
+ *   (Concerns §16).
+ */
+
+export interface SchedulerDeps {
+  store: Store;
+  approvals: ApprovalBook;
+  approvalFlow: ApprovalFlow;
+  trackers: TrackerBook;
+  memory: MemoryStore;
+  proposals: ProposalBook;
+  notifier: OwnerNotifier;
+  sync: StorageSync;
+  log: Logger;
+  timezone: string;
+}
+
+export interface ScheduledJob {
+  name: string;
+  expression: string;
+  description: string;
+  cron: Cron;
+}
+
+export class Scheduler {
+  private readonly jobs: ScheduledJob[] = [];
+
+  constructor(private readonly deps: SchedulerDeps) {}
+
+  private paused(): boolean {
+    return this.deps.store.getSetting('paused') === 'true';
+  }
+
+  private add(name: string, expression: string, description: string, run: () => Promise<void>): void {
+    const cron = new Cron(expression, { timezone: this.deps.timezone, protect: true }, () => {
+      void (async () => {
+        try {
+          await run();
+        } catch (err) {
+          // One job throwing must never take the scheduler down — the digest
+          // failing is not a reason for reminders to stop arriving.
+          this.deps.log.error({ job: name, error: String(err) }, 'scheduled job failed');
+          this.deps.store.appendAudit({ taskId: null, action: 'job.failed', detail: { job: name } });
+        }
+      })();
+    });
+    this.jobs.push({ name, expression, description, cron });
+  }
+
+  start(): ScheduledJob[] {
+    const { deps } = this;
+
+    /**
+     * Approval expiry, every minute.
+     *
+     * Expiry is a *waking* clock that pauses during quiet hours, so it has to be
+     * advanced by something that ticks — computing it lazily on read would mean an
+     * approval only expires when somebody happens to open the dashboard.
+     */
+    this.add('approval-expiry', '* * * * *', 'Ages pending approvals', async () => {
+      await deps.approvalFlow.tick();
+    });
+
+    /**
+     * The heartbeat. Reminders and follow-ups that have come due.
+     *
+     * Runs while paused? No — but it does keep *counting*, so resuming does not
+     * lose what fell due in between.
+     */
+    this.add('heartbeat', '*/5 * * * *', 'Raises anything that has come due', async () => {
+      if (this.paused()) return;
+
+      for (const item of deps.trackers.due()) {
+        await deps.notifier.notify({ text: `⏰ ${item.reason}` }, 'reminder');
+        deps.trackers.markFired(item.tracker.id);
+      }
+    });
+
+    /** The morning digest, 07:30 local. Skipped entirely when it is empty. */
+    this.add('digest', '30 7 * * *', 'Morning digest', async () => {
+      if (this.paused()) return;
+
+      const health = this.digestHealth();
+      const pause = shouldAutoPause(health);
+      if (pause.pause) {
+        // Five unopened digests means it is noise. Stopping is the correct
+        // response to being ignored, and saying so is how it gets restarted.
+        deps.store.setSetting('digest.paused', 'true');
+        await deps.notifier.notify({ text: pause.message ?? 'I have paused the morning digest.' }, 'digest');
+        return;
+      }
+      if (deps.store.getSetting('digest.paused') === 'true') return;
+
+      const digest = composeDigest(this.digestInput());
+      if (digest.quiet) {
+        deps.log.info('digest had nothing worth saying; not sending');
+        return;
+      }
+
+      const text = [
+        `☀ Morning — ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}`,
+        '',
+        ...digest.items.map((i) => `• ${i.text}`),
+        '',
+        digest.footer,
+      ].join('\n');
+
+      await deps.notifier.notify({ text }, 'digest');
+      deps.store.setSetting('digest.sentAt', new Date().toISOString());
+    });
+
+    /**
+     * Weekly consolidation — "dreaming" (Blueprint §4).
+     *
+     * Sunday night, because it produces a proposal the owner reads on Monday, and
+     * at most one: a consolidation that produces fifteen separate approvals is a
+     * consolidation nobody completes.
+     */
+    this.add('dreaming', '0 23 * * 0', 'Weekly memory consolidation', async () => {
+      if (this.paused()) return;
+
+      const result = dream(this.observations(), deps.memory, deps.proposals);
+      if (!result.proposal) {
+        deps.log.info({ considered: result.considered }, 'nothing recurred often enough to consolidate');
+        return;
+      }
+      await deps.notifier.notify({
+        text: `I noticed some patterns this week and drafted a memory update. ` +
+          `Review the diff in the dashboard: ${result.summary}`,
+      }, 'dreaming');
+    });
+
+    /** Backups, nightly. Local-only is a supported mode and reports as such (D-40). */
+    this.add('backup', '0 3 * * *', 'Nightly backup', async () => {
+      const result = await deps.sync.push('nightly');
+      deps.store.appendAudit({
+        taskId: null, action: 'backup.attempt',
+        detail: { pushed: result.pushed, reason: result.reason, kind: deps.sync.kind },
+      });
+    });
+
+    this.deps.log.info({ jobs: this.jobs.map((j) => j.name) }, 'scheduler started');
+    return this.jobs;
+  }
+
+  /** What `/jobs` answers. */
+  list(): { name: string; description: string; expression: string; nextRun: string | null }[] {
+    return this.jobs.map((j) => ({
+      name: j.name,
+      description: j.description,
+      expression: j.expression,
+      nextRun: j.cron.nextRun()?.toISOString() ?? null,
+    }));
+  }
+
+  stop(): void {
+    for (const job of this.jobs) job.cron.stop();
+    this.jobs.length = 0;
+  }
+
+  private digestHealth(): JobHealth {
+    return {
+      jobId: 'digest',
+      name: 'the morning digest',
+      runsSinceOpened: Number(this.deps.store.getSetting('digest.unopened') ?? '0'),
+      paused: this.deps.store.getSetting('digest.paused') === 'true',
+    };
+  }
+
+  private digestInput(): DigestInput {
+    const { deps } = this;
+    const since = new Date(Date.now() - 86_400_000).toISOString();
+    const recent = deps.store.readAudit(500).filter((e) => e.at >= since);
+
+    return {
+      date: new Date(),
+      timezone: deps.timezone,
+      // Calendar needs a Google project, which needs the owner. Unconfigured is a
+      // state the digest renders around, not a failure that stops it (D-36).
+      calendar: { status: 'unconfigured' },
+      followUpsDue: deps.trackers.due().map((d) => ({
+        what: d.tracker.what,
+        due: d.tracker.dueAt?.toLocaleString('en-GB') ?? 'now',
+      })),
+      watchChanges: [],
+      activity: {
+        tasksRun: recent.filter((e) => e.action === 'mcp.invoke').length,
+        failures: recent.filter((e) => e.action === 'job.failed').length,
+        tokensUsed: 0,
+        approvalsPending: deps.approvals.pending().length,
+      },
+    };
+  }
+
+  /**
+   * What the week looked like, as observations for consolidation.
+   *
+   * Deliberately drawn from the *ledger* rather than from conversation text.
+   * Consolidating from transcripts is how a page Cleopatra read on Tuesday becomes
+   * a standing belief on Sunday — the memory-poisoning path in Concerns §2.
+   */
+  private observations(): Observation[] {
+    const week = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const counts = new Map<string, number>();
+
+    for (const entry of this.deps.store.readAudit(2000)) {
+      if (entry.at < week) continue;
+      if (entry.action !== 'tracker.created' && entry.action !== 'host.exec.attempt') continue;
+
+      const detail = entry.detail as Record<string, unknown>;
+      const key = entry.action === 'tracker.created'
+        ? `You often ask me to track things (${String(detail['kind'] ?? 'reminder')}).`
+        : `You often have me run commands on this machine.`;
+
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+
+    return [...counts].map(([statement, occurrences]) => ({
+      kind: 'preference' as const,
+      statement,
+      occurrences,
+    }));
+  }
+}

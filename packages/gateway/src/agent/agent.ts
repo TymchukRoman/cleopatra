@@ -1,0 +1,372 @@
+import { randomUUID } from 'node:crypto';
+import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Logger } from 'pino';
+
+import { runClaude, WORKSPACE_DIR, type RunResult } from '../runner/run.js';
+import { assertToolsetSafe, ToolsetViolation } from '../runner/toolset.js';
+import { chooseProvider, isProviderFailure, UNHEALTHY_FOR_MS, type ProviderState } from '../runner/fallback.js';
+import { route } from '../router/router.js';
+import { buildMcpConfig, type RunGrants } from '../mcp/bridge.js';
+import type { ProfileName, ToolRegistry } from '../mcp/tools.js';
+import type { QuotaGovernor } from '../quota/governor.js';
+import type { Store } from '../store/store.js';
+import type { EventBus } from '../bus/bus.js';
+import type { SessionModel } from '../memory/sessions.js';
+import type { MemoryStore } from '../memory/memory-store.js';
+import type { SkillLibrary } from '../quality/skills.js';
+import type { ApprovalBook } from '../tiers/approvals.js';
+import { selectSubAgent } from '../quality/subagents.js';
+import { SteerableRun } from '../jobs/steering.js';
+import { assemblePrompt, timeLine } from './context.js';
+
+/**
+ * One turn, one path (Blueprint §1).
+ *
+ * This file exists because there were two of them. The websocket chat and the
+ * Telegram pipeline each had their own copy of "mint a grant, write an MCP config,
+ * run claude, check the toolset" — which meant every capability added after Phase 1
+ * had to be wired twice and was, predictably, wired once. Memory, sessions, skills
+ * and sub-agents all landed in neither.
+ *
+ * So a turn goes through here or it does not happen. The surfaces differ only in
+ * where the text comes from and where it goes.
+ */
+
+export interface AgentDeps {
+  store: Store;
+  bus: EventBus;
+  grants: RunGrants;
+  tools: ToolRegistry;
+  governor: QuotaGovernor;
+  sessions: SessionModel;
+  memory: MemoryStore;
+  skills: SkillLibrary;
+  approvals: ApprovalBook;
+  log: Logger;
+  timezone: string;
+  gatewayPort: () => number;
+  mcpEntrypoint: string;
+  runnerSettings: string;
+}
+
+export interface TurnRequest {
+  prompt: string;
+  /** Routing source, e.g. `channel:telegram` or `webchat`. */
+  source: string;
+  /** Sessions are per surface: chat continues, jobs start fresh (Blueprint §4). */
+  sessionKey: string;
+  /** Drives sub-agent selection and the context budget. Null for open chat. */
+  jobProfile: string | null;
+  taskId: string;
+  /** Overrides profile selection. Used by jobs that know what they are. */
+  profile?: ProfileName;
+  background?: boolean;
+  onDelta?: (text: string) => void;
+  onRouted?: (decision: { model: string; effort: string; reason: string; profile: ProfileName }) => void;
+}
+
+export interface TurnOutcome {
+  ok: boolean;
+  text: string;
+  /** Prefixed to the reply when something the owner should know happened. */
+  notice: string;
+  profile: ProfileName;
+  turns: number;
+  tokens: number;
+  stoppedBy: string;
+  /** Set when the turn stopped because it is waiting on the owner. */
+  awaitingApproval: boolean;
+  error?: string;
+}
+
+/**
+ * Chat that reaches the open web is chat that has read untrusted content.
+ *
+ * The profile decides what a run may do, so it has to be decided from something
+ * the *owner* controls — never from the content of the thing being processed
+ * (Concerns §11). A URL in the owner's own message is owner-controlled; a URL
+ * inside a fetched page is not, and never reaches this function.
+ */
+const URL_IN_MESSAGE = /\bhttps?:\/\/\S+/i;
+const ASKS_TO_LOOK = /\b(search|google|look up|look this up|find online|latest news|on the web)\b/i;
+
+export function chooseProfile(text: string, jobProfile: string | null): ProfileName {
+  const agent = selectSubAgent(jobProfile);
+  if (agent) return agent.profile;
+  if (URL_IN_MESSAGE.test(text) || ASKS_TO_LOOK.test(text)) return 'web-research';
+  return 'host-work';
+}
+
+
+export class Agent {
+  /** Live runs, so `/status` can answer and a note can be left for one. */
+  private readonly running = new Map<string, SteerableRun>();
+
+  /**
+   * Provider health (Blueprint §7).
+   *
+   * Only the subscription is configured today, so the chain has nowhere to fall
+   * through to — which makes the honest outcome "I cannot reach any model right
+   * now, your message is queued", not a silent retry loop. The states are held
+   * rather than recomputed so a failure actually marks something down.
+   */
+  private readonly providers: ProviderState[] = [
+    { provider: 'claude-subscription', configured: true },
+    { provider: 'claude-api-key', configured: false },
+    { provider: 'local-model', configured: false },
+  ];
+
+  constructor(private readonly deps: AgentDeps) {}
+
+  /**
+   * Whether there is quota for this work right now.
+   *
+   * Exposed separately because the *task state machine* cares: a deferred task
+   * has to be parked from `queued`, before it routes (D-33). `turn` checks again
+   * regardless — a caller that forgets must not be the thing standing between a
+   * spent window and another run.
+   */
+  admit(background: boolean): { admit: boolean; reason?: string | undefined } {
+    return this.deps.governor.admit({ background });
+  }
+
+  progress(taskId: string): ReturnType<SteerableRun['progress']> | null {
+    return this.running.get(taskId)?.progress() ?? null;
+  }
+
+  activeRuns(): { taskId: string; currentStep: string | null; elapsedMs: number }[] {
+    return [...this.running.entries()].map(([taskId, run]) => ({
+      taskId,
+      currentStep: run.progress().currentStep,
+      elapsedMs: run.progress().elapsedMs,
+    }));
+  }
+
+  /** Leaves a note for the next turn boundary. Never interrupts mid-call. */
+  steer(taskId: string, text: string): boolean {
+    const run = this.running.get(taskId);
+    if (!run) return false;
+    run.steer(text);
+    return true;
+  }
+
+  stop(taskId: string): boolean {
+    const run = this.running.get(taskId);
+    if (!run) return false;
+    run.stop();
+    return true;
+  }
+
+  async turn(req: TurnRequest): Promise<TurnOutcome> {
+    const { deps } = this;
+    const profile = req.profile ?? chooseProfile(req.prompt, req.jobProfile);
+    const agent = selectSubAgent(req.jobProfile);
+
+    // Quota before anything is spent. Owner chat survives pressure; background
+    // work defers, and says that it is deferring (D-09).
+    const admission = deps.governor.admit({ background: req.background ?? false });
+    if (!admission.admit) {
+      return {
+        ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
+        stoppedBy: 'quota', awaitingApproval: false,
+        error: admission.reason ?? 'Out of quota for now.',
+      };
+    }
+
+    const fallback = chooseProvider(this.providers);
+    if (!fallback.provider) {
+      return {
+        ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
+        stoppedBy: 'no-provider', awaitingApproval: false, error: fallback.notice,
+      };
+    }
+
+    const decision = route({
+      source: req.source,
+      jobProfile: req.jobProfile,
+      trusted: true,           // the sender passed the allowlist
+      textLength: req.prompt.length,
+      hasTools: deps.tools.qualifiedNames(profile).length > 0,
+    });
+    const model = agent?.model ?? decision.model;
+    const effort = agent?.effort ?? decision.effort;
+    req.onRouted?.({ model, effort, reason: decision.reason, profile });
+
+    // A live session means claude already holds the context block; a fresh one
+    // means it has to be built. Re-sending it every turn would spend the budget
+    // on something the model can already see.
+    const session = deps.sessions.open(req.sessionKey);
+    const resuming = session.claudeSessionId !== null;
+
+    let prompt: string;
+    if (resuming) {
+      prompt = `${timeLine(new Date(), deps.timezone)}\n${req.prompt}`;
+    } else {
+      const assembled = assemblePrompt({
+        memory: deps.memory,
+        skills: deps.skills,
+        timezone: deps.timezone,
+        runProfile: profile,
+        jobProfile: req.jobProfile,
+        taskType: req.jobProfile ?? 'chat',
+        now: new Date(),
+        ...(agent?.brief ? { brief: agent.brief } : {}),
+      });
+      if (assembled.dropped.length > 0) {
+        deps.log.info(
+          { dropped: assembled.dropped, budget: assembled.tokensBudget },
+          'context budget compacted',
+        );
+      }
+      prompt = assembled.text ? `${assembled.text}\n\n---\n\n${req.prompt}` : req.prompt;
+    }
+
+    const grant = deps.grants.mint(profile, req.taskId);
+    const declared = deps.tools.qualifiedNames(profile);
+
+    const runDir = mkdtempSync(join(tmpdir(), 'cleo-turn-'));
+    const mcpConfigPath = join(runDir, 'mcp.json');
+    writeFileSync(mcpConfigPath, JSON.stringify(buildMcpConfig({
+      serverEntrypoint: deps.mcpEntrypoint,
+      gatewayUrl: `http://127.0.0.1:${deps.gatewayPort()}`,
+      token: grant.token,
+    })), 'utf8');
+
+    const steerable = new SteerableRun(req.taskId);
+    steerable.recordStep(`Thinking (${model}, ${effort})`);
+    this.running.set(req.taskId, steerable);
+
+    try {
+      const result: RunResult = await runClaude({
+        prompt,
+        caps: decision.caps,
+        model,
+        effort,
+        allowedTools: declared,
+        settingsPath: deps.runnerSettings,
+        mcpConfigPath,
+        cwd: WORKSPACE_DIR,
+        ...(session.claudeSessionId ? { resumeSessionId: session.claudeSessionId } : {}),
+        onDelta: (text) => {
+          steerable.recordPartial(steerable.partialOutput() + text);
+          req.onDelta?.(text);
+        },
+      });
+
+      // Verify the lock engaged before trusting a single byte of the output.
+      assertToolsetSafe(result.effectiveTools, declared);
+      deps.governor.observe(result.rateLimit ?? {
+        status: 'allowed', resetsAt: null, rateLimitType: 'unknown', isUsingOverage: false,
+      });
+
+      // Where a resumed run will pick up after an approval decision (D-32).
+      deps.sessions.recordRun(req.sessionKey, result.sessionId, result.totalTokens);
+      deps.approvals.attachSession(req.taskId, result.sessionId);
+
+      const awaitingApproval = deps.approvals
+        .pending()
+        .some((a) => a.taskId === req.taskId);
+
+      /**
+       * `runClaude` RESOLVES on a failed run — it rejects only when the binary
+       * cannot be spawned at all — so provider health is decided from the result,
+       * not from an exception. Checking this in a catch block, which is the
+       * obvious place to put it, would mean it never ran.
+       */
+      if (isProviderFailure(result)) this.markDown(fallback.provider);
+      else this.markHealthy(fallback.provider);
+
+      const text = result.text.trim();
+      this.remember(req, text, result);
+
+      return {
+        ok: true,
+        text: text || (awaitingApproval ? '' : '(no answer)'),
+        notice: this.compose(fallback.notice, awaitingApproval, result),
+        profile,
+        turns: result.numTurns,
+        tokens: result.totalTokens,
+        stoppedBy: result.stoppedBy,
+        awaitingApproval,
+      };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      deps.log.error({ taskId: req.taskId, error: reason }, 'turn failed');
+
+      // Reaching here means the process could not be spawned or the toolset
+      // check refused the run. The first is squarely a provider problem; the
+      // second is ours, and marking a provider down for it would be wrong.
+      if (!(err instanceof ToolsetViolation)) this.markDown(fallback.provider);
+
+      return {
+        ok: false,
+        // A stopped run still has whatever it produced. Throwing that away is a
+        // second failure on top of the first (jobs/steering.ts).
+        text: steerable.partialOutput().trim(),
+        notice: '',
+        profile,
+        turns: 0,
+        tokens: 0,
+        stoppedBy: 'error',
+        awaitingApproval: false,
+        error: err instanceof ToolsetViolation
+          ? `Aborted — that run had ${err.unexpected.length} tool(s) available it should not: ` +
+            `${err.unexpected.slice(0, 5).join(', ')}. Output discarded.`
+          : reason,
+      };
+    } finally {
+      // A token that outlives its run is a standing key (bridge.ts).
+      deps.grants.revoke(grant.token);
+      this.running.delete(req.taskId);
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Files the turn in the episodic archive.
+   *
+   * Machine-managed and searchable, deliberately separate from `preferences`:
+   * this is what happened, not what she concluded about the owner. Promoting a
+   * conclusion is a proposal the owner approves (memory/proposals.ts), because
+   * the alternative is a page she read on Tuesday becoming a standing belief.
+   */
+  private remember(req: TurnRequest, text: string, result: RunResult): void {
+    if (!text) return;
+    this.deps.store.addEpisode({
+      title: req.prompt.slice(0, 120),
+      body: text.slice(0, 4000),
+      kind: req.jobProfile ?? 'chat',
+      taskId: req.taskId,
+    });
+    this.deps.bus.emit('task.finished', { taskId: req.taskId });
+    void result;
+  }
+
+  private compose(fallbackNotice: string, awaitingApproval: boolean, result: RunResult): string {
+    const parts: string[] = [];
+    if (fallbackNotice) parts.push(fallbackNotice);
+    if (awaitingApproval) parts.push('I need your approval before I can finish this — the card is above.');
+    // A ceiling is not a failure, but silence about one reads as a bad answer.
+    if (result.stoppedBy === 'max_turns') parts.push('(I hit my turn ceiling for this task and stopped there.)');
+    if (result.stoppedBy === 'max_tokens') parts.push('(I hit my token ceiling for this task and stopped there.)');
+    if (result.stoppedBy === 'timeout') parts.push('(That took too long, so I stopped it.)');
+    return parts.join('\n');
+  }
+
+  private markDown(provider: ProviderState['provider'] | null): void {
+    const state = this.providers.find((p) => p.provider === provider);
+    if (state) state.unhealthyUntil = Date.now() + UNHEALTHY_FOR_MS;
+  }
+
+  private markHealthy(provider: ProviderState['provider'] | null): void {
+    const state = this.providers.find((p) => p.provider === provider);
+    if (state) delete state.unhealthyUntil;
+  }
+
+  /** Used by the approval flow to resume a run the owner has decided on (D-32). */
+  newTaskId(): string {
+    return randomUUID();
+  }
+}

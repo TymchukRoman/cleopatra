@@ -1,7 +1,3 @@
-import { randomUUID } from 'node:crypto';
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import type { ChannelAdapter, InboundMessage } from './adapter.js';
@@ -9,13 +5,7 @@ import type { ChannelGate } from './gate.js';
 import type { CommandRouter } from './commands.js';
 import type { Store } from '../store/store.js';
 import type { EventBus } from '../bus/bus.js';
-import type { RunGrants } from '../mcp/bridge.js';
-import type { ToolRegistry } from '../mcp/tools.js';
-import { buildMcpConfig } from '../mcp/bridge.js';
-import { runClaude, WORKSPACE_DIR } from '../runner/run.js';
-import { assertToolsetSafe, ToolsetViolation } from '../runner/toolset.js';
-import { route } from '../router/router.js';
-import type { QuotaGovernor } from '../quota/governor.js';
+import type { Agent } from '../agent/agent.js';
 
 /**
  * The inbound message pipeline — what actually makes Cleopatra answer.
@@ -28,11 +18,9 @@ import type { QuotaGovernor } from '../quota/governor.js';
  *   2. **Slash commands before the model.** They must work when the model endpoint
  *      is down — that is the entire reason `/killswitch` is a command and not a
  *      request (Concerns §16).
- *   3. **The quota governor before the run.** Owner chat keeps running under
- *      pressure; background work defers. Deferral is announced, because silence is
- *      indistinguishable from a bug (D-09).
- *   4. **Then the run**, under `host-work`, with tools served by the gateway's own
- *      MCP server and the effective toolset verified before a byte is trusted.
+ *   3. **Then the turn**, which is the one shared run path: quota, routing,
+ *      profile selection, memory, tools and ceilings all live in `agent/agent.ts`
+ *      rather than being reimplemented per surface.
  */
 
 export interface PipelineDeps {
@@ -40,13 +28,8 @@ export interface PipelineDeps {
   bus: EventBus;
   gate: ChannelGate;
   commands: CommandRouter;
-  grants: RunGrants;
-  tools: ToolRegistry;
-  governor: QuotaGovernor;
+  agent: Agent;
   log: Logger;
-  gatewayPort: () => number;
-  mcpEntrypoint: string;
-  runnerSettings: string;
 }
 
 export function makeMessageHandler(deps: PipelineDeps) {
@@ -77,78 +60,55 @@ export function makeMessageHandler(deps: PipelineDeps) {
     });
     deps.bus.emit('message.received', { channel: msg.channel, taskId: task.id });
 
-    // 3. Quota. Owner chat is not background work, so it survives pressure.
-    const admission = deps.governor.admit({ background: false });
+    // Quota before routing, not after: `deferred_quota` is only reachable from
+    // `queued`, because a deferred task goes back in line rather than failing.
+    // Owner chat is not background work, so it survives pressure (D-09).
+    const admission = deps.agent.admit(false);
     if (!admission.admit) {
-      await msg.replyTo(admission.reason ?? 'I am out of quota for now — I will pick this up when it resets.');
-      deps.store.transition(task.id, 'deferred_quota', { reason: admission.reason ?? 'quota' });
+      const reason = admission.reason ?? 'I am out of quota for now — I will pick this up when it resets.';
+      deps.store.transition(task.id, 'deferred_quota', { reason });
+      await msg.replyTo(reason);
       return;
     }
 
     deps.store.transition(task.id, 'routing', { reason: 'inbound message' });
-    const decision = route({
+    await msg.typing?.().catch(() => { /* cosmetic */ });
+    deps.store.transition(task.id, 'running', { reason: 'dispatched to the runner' });
+
+    const outcome = await deps.agent.turn({
+      prompt: msg.text,
       source: `channel:${msg.channel}`,
+      // One continuing conversation per channel. Jobs get their own keys, so a
+      // cron run never inherits the chat history (Blueprint §4).
+      sessionKey: `chat:${msg.channel}`,
       jobProfile: null,
-      trusted: true,           // the owner passed the allowlist
-      textLength: msg.text.length,
-      hasTools: true,
+      taskId: task.id,
     });
 
-    const profile = 'host-work' as const;
-    const grant = deps.grants.mint(profile, task.id);
-    const declared = deps.tools.qualifiedNames(profile);
-
-    const runDir = mkdtempSync(join(tmpdir(), 'cleo-msg-'));
-    const mcpConfigPath = join(runDir, 'mcp.json');
-    writeFileSync(mcpConfigPath, JSON.stringify(buildMcpConfig({
-      serverEntrypoint: deps.mcpEntrypoint,
-      gatewayUrl: `http://127.0.0.1:${deps.gatewayPort()}`,
-      token: grant.token,
-    })), 'utf8');
-
-    deps.store.transition(task.id, 'running', { reason: 'dispatched to the runner' });
-    await msg.typing?.().catch(() => { /* cosmetic */ });
-
-    try {
-      const result = await runClaude({
-        prompt: msg.text,
-        caps: decision.caps,
-        model: decision.model,
-        effort: decision.effort,
-        allowedTools: declared,
-        settingsPath: deps.runnerSettings,
-        mcpConfigPath,
-        cwd: WORKSPACE_DIR,
-      });
-
-      // Verify the lock engaged before trusting the output.
-      assertToolsetSafe(result.effectiveTools, declared);
-      deps.governor.observe(result.rateLimit ?? { status: 'allowed', resetsAt: null, rateLimitType: 'unknown', isUsingOverage: false });
-
-      const text = result.text.trim() || '(no answer)';
-      // Telegram caps a message at 4096 characters; splitting beats truncating.
-      for (const chunk of chunkText(text, 3800)) await msg.replyTo(chunk);
-
-      deps.store.transition(task.id, 'done', { reason: `${result.numTurns} turns` });
-      deps.bus.emit('task.finished', { taskId: task.id });
-      deps.log.info(
-        { taskId: task.id, turns: result.numTurns, tokens: result.totalTokens, stoppedBy: result.stoppedBy },
-        'answered',
-      );
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+    if (!outcome.ok) {
+      const reason = outcome.error ?? 'unknown error';
       deps.store.transition(task.id, 'failed', { reason });
-      deps.bus.emit('task.failed', { taskId: task.id, error: reason });
-
-      await msg.replyTo(
-        err instanceof ToolsetViolation
-          ? 'I stopped that run — it had tools available it should not have, so I discarded the result.'
-          : `That did not work: ${reason}`,
-      );
-    } finally {
-      deps.grants.revoke(grant.token);
-      rmSync(runDir, { recursive: true, force: true });
+      // Partial output survives a failure — throwing away what a stopped run
+      // produced is a second failure on top of the first.
+      const partial = outcome.text ? `\n\nWhat I had so far:\n${outcome.text}` : '';
+      await msg.replyTo(`${reason}${partial}`);
+      return;
     }
+
+    const body = [outcome.notice, outcome.text].filter(Boolean).join('\n\n');
+    // An approval card was already delivered; a bare "(no answer)" beneath it
+    // would read as a failure when the run is simply waiting on the owner.
+    if (body.trim()) {
+      for (const chunk of chunkText(body, 3800)) await msg.replyTo(chunk);
+    }
+
+    deps.store.transition(task.id, outcome.awaitingApproval ? 'awaiting_approval' : 'done', {
+      reason: `${outcome.turns} turns`,
+    });
+    deps.log.info(
+      { taskId: task.id, turns: outcome.turns, tokens: outcome.tokens, profile: outcome.profile },
+      'answered',
+    );
   };
 }
 
@@ -195,6 +155,5 @@ export async function startAdapters(
       log.error({ channel: adapter.id, error: String(err) }, 'channel failed to start');
     }
   }
-  void randomUUID;
   return started;
 }

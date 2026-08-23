@@ -99,22 +99,72 @@ export function defineExtract<T>(name: string, schema: z.ZodType<T>): ExtractSch
 }
 
 /**
- * Validates data leaving the sandbox.
+ * Refuses any key the schema did not declare, at every depth.
  *
- * `strict` matters as much as the bounds: a tool returning more fields than it
- * promised is the other way prose gets across, and Zod strips unknown keys by
- * default rather than complaining. Here an undeclared field is a refusal.
+ * Two attempts at this are worth recording, because the first was wrong in a way
+ * that typechecked and passed:
  *
- * Nothing is truncated. Truncating an over-long field would let the first two
- * thousand characters of an injection through, which is not meaningfully better
- * than letting all of it through.
+ *   `.strict()` applies to the object it is called on and nothing beneath it. A
+ *   search extract shaped `{ hits: [{ title, url }] }` was therefore strict about
+ *   `hits` and wide open about what each hit contained — a `snippet` field full of
+ *   attacker-chosen prose was silently *stripped*, and the refusal is the whole
+ *   mechanism.
+ *
+ *   Rebuilding the schema with strict objects all the way down fixed that and
+ *   quietly discarded every check on the way: `z.array(...).max(10)` came back as
+ *   an unbounded array. Trading a bound for a strictness is not a fix.
+ *
+ * So the check walks the DATA against the schema and refuses undeclared keys,
+ * leaving the schema itself — and every bound on it — exactly as declared.
  */
-export function crossBoundary<T>(extract: ExtractSchema<T>, data: unknown): T {
-  const strict = extract.schema instanceof z.ZodObject
-    ? (extract.schema as unknown as z.ZodObject<z.ZodRawShape>).strict()
-    : extract.schema;
+function assertNoUnknownKeys(schema: z.ZodType, data: unknown, path: string): void {
+  const def = (schema as unknown as { def: { type: string } }).def;
 
-  const parsed = strict.safeParse(data);
+  switch (def.type) {
+    case 'object': {
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) return;
+      const shape = (schema as unknown as { def: { shape: Record<string, z.ZodType> } }).def.shape;
+
+      for (const key of Object.keys(data as Record<string, unknown>)) {
+        const child = shape[key];
+        if (!child) {
+          throw new TaintError(
+            path || '(root)',
+            `undeclared field "${path ? `${path}.${key}` : key}" — a tool returning ` +
+              `more than it promised is how prose gets across the boundary`,
+          );
+        }
+        assertNoUnknownKeys(child, (data as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
+      }
+      return;
+    }
+
+    case 'array': {
+      if (!Array.isArray(data)) return;
+      const element = (schema as unknown as { def: { element: z.ZodType } }).def.element;
+      data.forEach((item, i) => assertNoUnknownKeys(element, item, `${path}[${i}]`));
+      return;
+    }
+
+    case 'optional':
+    case 'nullable':
+    case 'default': {
+      if (data === undefined || data === null) return;
+      assertNoUnknownKeys((schema as unknown as { def: { innerType: z.ZodType } }).def.innerType, data, path);
+      return;
+    }
+
+    default:
+      return;
+  }
+}
+
+export function crossBoundary<T>(extract: ExtractSchema<T>, data: unknown): T {
+  // Undeclared keys first, so "you sent me something I did not ask for" is
+  // reported as exactly that rather than as a shape mismatch further in.
+  assertNoUnknownKeys(extract.schema, data, '');
+
+  const parsed = extract.schema.safeParse(data);
   if (!parsed.success) {
     throw new TaintError(
       extract.name,
@@ -145,5 +195,38 @@ export const PageExtract: ExtractSchema<PageExtractShape> = defineExtract(
     wordCount: z.number().int().nonnegative(),
     fetchedAt: z.string().max(40),
     contentType: z.enum(['html', 'pdf', 'text', 'unknown']),
+  }),
+);
+
+/** One search hit. Bounded hard: enough to choose a link, never enough to instruct. */
+export interface SearchHitShape {
+  title: string;
+  url: string;
+}
+
+export interface SearchExtractShape {
+  query: string;
+  hits: SearchHitShape[];
+  fetchedAt: string;
+}
+
+/**
+ * The extract a web search is allowed to become.
+ *
+ * No snippets. A result snippet is attacker-chosen prose in a field that exists to
+ * be read — the single most convenient injection channel a search tool can offer,
+ * and the reason `defineExtract` refuses unbounded strings at all. A title and a
+ * URL are enough to decide what to open; the page itself is then fetched under a
+ * profile that cannot act.
+ */
+export const SearchExtract: ExtractSchema<SearchExtractShape> = defineExtract(
+  'search',
+  z.object({
+    query: z.string().max(400),
+    hits: z.array(z.object({
+      title: z.string().max(300),
+      url: z.string().max(2048),
+    })).max(10),
+    fetchedAt: z.string().max(40),
   }),
 );

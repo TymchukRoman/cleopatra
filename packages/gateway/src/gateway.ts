@@ -4,21 +4,19 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import fastifyCookie from '@fastify/cookie';
 import fastifyWebsocket from '@fastify/websocket';
-import { runClaude, DEFAULT_CAPS, WORKSPACE_DIR } from './runner/run.js';
-import { assertToolsetSafe, ToolsetViolation } from './runner/toolset.js';
-import { route } from './router/router.js';
+import { WORKSPACE_DIR } from './runner/run.js';
 import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from './tiers/approvals.js';
+import { RevertBook } from './tiers/revert.js';
 import { renderCartouche, renderResolved } from './channels/cartouche.js';
 import { randomUUID } from 'node:crypto';
-import { RunGrants, UnknownRunToken, buildMcpConfig } from './mcp/bridge.js';
+import { RunGrants, UnknownRunToken } from './mcp/bridge.js';
 import { registerTools } from './mcp/register.js';
 import { makeMessageHandler, startAdapters } from './channels/pipeline.js';
 import { ChannelGate } from './channels/gate.js';
 import { CommandRouter } from './channels/commands.js';
+import { OwnerNotifier } from './channels/notifier.js';
 import { QuotaGovernor } from './quota/governor.js';
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { ToolRegistry, ToolNotAvailable, InvalidToolInput, PROFILES } from './mcp/tools.js';
+import { ToolRegistry, ToolNotAvailable, InvalidToolInput } from './mcp/tools.js';
 import { z } from 'zod';
 import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
 import { SessionStore } from './http/session.js';
@@ -36,6 +34,16 @@ import { EventBus } from './bus/bus.js';
 import { TaskQueue } from './queue/queue.js';
 import { TelegramAdapter } from './channels/telegram.js';
 import { DiscordAdapter } from './channels/discord.js';
+import { SandboxRuntime } from './sandbox/runtime.js';
+import { MemoryStore } from './memory/memory-store.js';
+import { SessionModel } from './memory/sessions.js';
+import { ProposalBook } from './memory/proposals.js';
+import { SkillLibrary } from './quality/skills.js';
+import { TrackerBook } from './jobs/followups.js';
+import { resolveSync } from './sync/storage-sync.js';
+import { Agent } from './agent/agent.js';
+import { ApprovalFlow } from './agent/approval-flow.js';
+import { Scheduler } from './agent/scheduler.js';
 import { resolveBindAddresses, findTailscaleIp, type BindPlan } from './http/bind.js';
 import { InstanceLock } from './http/lock.js';
 import { createLogger } from './logging/logger.js';
@@ -47,6 +55,12 @@ import { execFileSync } from 'node:child_process';
  * The constraint that shapes this file is D-36: it must come all the way up with no
  * credentials configured at all. Nothing here may throw because a secret is missing.
  * Every subsystem registers a capability instead, and the UI renders what it finds.
+ *
+ * The second constraint is newer and was learned the hard way: **a subsystem that
+ * nothing here constructs does not exist.** An audit of the running app found half
+ * the codebase unreachable — fully built, fully tested, never called. Tests answer
+ * "does this module behave"; only this file answers "does anything call it". So the
+ * wiring is deliberately explicit and in one place, where a missing join is visible.
  */
 
 /**
@@ -64,15 +78,39 @@ import { execFileSync } from 'node:child_process';
  */
 const CONFIG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNNER_SETTINGS = resolve(CONFIG_DIR, 'runner-settings.json');
-const RUNNER_MCP_CONFIG = resolve(CONFIG_DIR, 'runner-mcp.json');
 /** The stdio MCP server `claude` spawns. Lives beside the compiled gateway. */
 const MCP_SERVER_ENTRYPOINT = resolve(CONFIG_DIR, 'dist', 'mcp', 'server.js');
+
+/** Quiet hours and job times are local to the owner, not to UTC (D-19). */
+const DEFAULT_TIMEZONE = 'Europe/Kyiv';
 
 export interface GatewayOptions {
   stateDir: string;
   port?: number;
   /** Suppress log output. Tests only. */
   silent?: boolean;
+  /** Skip cron construction. Tests only — a test suite does not want a clock. */
+  noSchedule?: boolean;
+}
+
+/** Everything the HTTP surface needs. Assembled in start(), read-only here. */
+interface AppDeps {
+  capabilities: CapabilityRegistry;
+  secrets: SecretStore;
+  store: Store;
+  plan: BindPlan;
+  log: Logger;
+  grants: RunGrants;
+  tools: ToolRegistry;
+  agent: Agent;
+  approvals: ApprovalBook;
+  approvalFlow: ApprovalFlow;
+  reverts: RevertBook;
+  proposals: ProposalBook;
+  trackers: TrackerBook;
+  memory: MemoryStore;
+  scheduler: Scheduler;
+  skills: SkillLibrary;
 }
 
 export class Gateway {
@@ -88,6 +126,8 @@ export class Gateway {
     private readonly plan: BindPlan,
     private readonly addresses: string[],
     private readonly port: number,
+    private readonly scheduler: Scheduler,
+    private readonly adapters: { stop: () => Promise<void> }[],
   ) {}
 
   static async start(options: GatewayOptions): Promise<Gateway> {
@@ -100,11 +140,29 @@ export class Gateway {
     const bus = new EventBus();
     const queue = new TaskQueue(store, bus);
     const capabilities = new CapabilityRegistry();
+    const timezone = store.getSetting('timezone') ?? DEFAULT_TIMEZONE;
 
     const telegram = new TelegramAdapter(secrets);
     const discord = new DiscordAdapter(secrets);
+    const sandbox = new SandboxRuntime();
+    const sync = resolveSync(secrets);
 
-    Gateway.registerCapabilities(capabilities, secrets, telegram, discord, store);
+    // Memory lives beside the database, as plaintext markdown: it is the tier that
+    // goes to git in the clear, so its history has to be reviewable as diffs (D-06).
+    const memory = new MemoryStore(join(options.stateDir, 'memory'));
+    const skills = new SkillLibrary(join(options.stateDir, 'skills'));
+    const loaded = skills.load();
+    const proposals = new ProposalBook(store, memory);
+    const sessions = new SessionModel(store, { idleExpiryMs: 6 * 60 * 60 * 1000 });
+    const trackers = new TrackerBook();
+    const reverts = new RevertBook();
+
+    const approvals = new ApprovalBook(store, {
+      ttlWakingMs: DEFAULT_APPROVAL_TTL_MS,
+      quietHours: { start: '22:00', end: '08:00', timezone },
+    });
+
+    Gateway.registerCapabilities(capabilities, secrets, telegram, discord, store, sandbox, sync);
 
     // A hard kill leaves tasks stranded mid-run. Clear them before accepting more.
     const orphans = queue.recoverOrphans();
@@ -113,15 +171,56 @@ export class Gateway {
     const grants = new RunGrants();
     const toolRegistry = new ToolRegistry();
     const actualPortRef = { value: options.port ?? 8787 };
-    void PROFILES;
+
+    const notifier = new OwnerNotifier([telegram, discord], store);
+
+    /**
+     * Forward reference, deliberately.
+     *
+     * The tools need to raise approvals, the approval flow needs the agent, and
+     * the agent needs the tools. Something has to be late-bound; a box assigned
+     * once during this function is the smallest version of that, and it fails
+     * loudly rather than silently if the order is ever broken.
+     */
+    let approvalFlow: ApprovalFlow | null = null;
 
     registerTools(toolRegistry, {
       store,
       workspace: WORKSPACE_DIR,
+      approvals,
+      reverts,
+      memory,
+      proposals,
+      trackers,
+      sandbox,
       // The one external channel a run may use. Messaging anyone else is tier 3.
       notifyOwner: async (text) => {
-        store.appendAudit({ taskId: null, action: 'notify.owner', detail: { length: text.length } });
+        await notifier.notify({ text }, 'notify.owner');
       },
+      onApprovalRaised: (id) => {
+        // Not awaited: the tool call returns immediately so the run can exit and
+        // release its child process (D-32). Delivery follows.
+        void approvalFlow?.deliver(id);
+      },
+    });
+
+    const agent = new Agent({
+      store, bus, grants, tools: toolRegistry, governor: new QuotaGovernor({ reserveFraction: 0.3 }),
+      sessions, memory, skills, approvals, log, timezone,
+      gatewayPort: () => actualPortRef.value,
+      mcpEntrypoint: MCP_SERVER_ENTRYPOINT,
+      runnerSettings: RUNNER_SETTINGS,
+    });
+
+    approvalFlow = new ApprovalFlow({ approvals, notifier, agent, store, log, timezone });
+
+    // Buttons are registered before start(), so no press can arrive unhandled.
+    for (const adapter of [telegram, discord]) {
+      adapter.onDecision((value) => approvalFlow.decide(value));
+    }
+
+    const scheduler = new Scheduler({
+      store, approvals, approvalFlow, trackers, memory, proposals, notifier, sync, log, timezone,
     });
 
     const plan = resolveBindAddresses({
@@ -130,7 +229,19 @@ export class Gateway {
       tailscaleIp: findTailscaleIp(networkInterfaces() as never),
     });
 
-    const app = Gateway.buildApp(capabilities, secrets, store, plan, log, grants, toolRegistry, actualPortRef);
+    const gate = new ChannelGate(store, {
+      ownerId: secrets.get('channel.ownerId'),
+      perSenderPerMinute: 20,
+      globalPerMinute: 60,
+    });
+    const commands = Gateway.buildCommands({
+      store, capabilities, agent, scheduler, approvals, reverts, trackers, log,
+    });
+
+    const app = Gateway.buildApp({
+      capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
+      approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills,
+    }, actualPortRef);
 
     const port = options.port ?? 8787;
     const bound: string[] = [];
@@ -150,49 +261,104 @@ export class Gateway {
      * adapters were registered as capabilities and never started, so a valid bot
      * token produced a bot that sat silent.
      */
-    const governor = new QuotaGovernor({ reserveFraction: 0.3 });
-    const gate = new ChannelGate(store, {
-      ownerId: secrets.get('channel.ownerId'),
-      perSenderPerMinute: 20,
-      globalPerMinute: 60,
+    const handler = makeMessageHandler({ store, bus, gate, commands, agent, log });
+    const listening = await startAdapters([telegram, discord], handler, log);
+    if (listening.length > 0) log.info({ channels: listening }, 'channels listening');
+
+    // The clock. Without this the jobs modules are a library nobody calls.
+    if (!options.noSchedule) scheduler.start();
+
+    store.appendAudit({ taskId: null, action: 'service.start', detail: { bound, port: actualPort } });
+    log.info({ bound, port: actualPort, plan: plan.reason, skills: loaded }, 'cleopatra listening');
+
+    return new Gateway(
+      store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort,
+      scheduler, [telegram, discord],
+    );
+  }
+
+  /**
+   * Slash commands (Concerns §16).
+   *
+   * Dispatched before the model is ever consulted, so they work precisely when
+   * things are broken. That is the whole reason `/killswitch` is a command rather
+   * than a request.
+   */
+  private static buildCommands(deps: {
+    store: Store;
+    capabilities: CapabilityRegistry;
+    agent: Agent;
+    scheduler: Scheduler;
+    approvals: ApprovalBook;
+    reverts: RevertBook;
+    trackers: TrackerBook;
+    log: Logger;
+  }): CommandRouter {
+    const commands = new CommandRouter();
+
+    commands.register('status', 'What is running', async () => {
+      const s = deps.capabilities.summary();
+      const active = deps.agent.activeRuns();
+      const lines = [`${s.ready} ready · ${s.unconfigured} not set up · ${s.failed} failed`];
+
+      if (active.length > 0) {
+        lines.push('', 'Running now:');
+        for (const run of active) {
+          lines.push(`  • ${run.currentStep ?? 'working'} (${Math.round(run.elapsedMs / 1000)}s)`);
+        }
+      }
+      const pending = deps.approvals.pending().length;
+      if (pending > 0) lines.push('', `${pending} approval${pending === 1 ? '' : 's'} waiting on you.`);
+      return lines.join('\n');
     });
 
-    const commands = new CommandRouter();
-    commands.register('status', 'What is running', async () => {
-      const s = capabilities.summary();
-      return `${s.ready} ready · ${s.unconfigured} not set up · ${s.failed} failed`;
+    commands.register('jobs', 'Scheduled jobs', async () => {
+      const jobs = deps.scheduler.list();
+      if (jobs.length === 0) return 'Nothing is scheduled.';
+      return jobs
+        .map((j) => `• ${j.name} — ${j.description}\n  next ${j.nextRun ?? 'never'}`)
+        .join('\n');
     });
-    commands.register('jobs', 'Scheduled jobs', async () => 'No scheduled jobs yet.');
+
+    commands.register('open', 'Reminders and watches you have set', async () => {
+      const open = deps.trackers.open();
+      if (open.length === 0) return 'Nothing outstanding.';
+      return open
+        .map((t) => `• [${t.kind}] ${t.what}${t.dueAt ? ` — due ${t.dueAt.toLocaleString('en-GB')}` : ''}`)
+        .join('\n');
+    });
+
+    commands.register('undo', 'Undo the last reversible action', async () => {
+      const available = deps.reverts.available();
+      const last = available.at(-1);
+      if (!last) return 'Nothing to undo — I have not done anything reversible recently.';
+      try {
+        await deps.reverts.revert(last.id);
+        return `Undone: ${last.describes}`;
+      } catch (err) {
+        return `I could not undo that: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    });
+
     commands.register('pause', 'Pause background work', async () => {
-      store.setSetting('paused', 'true');
+      deps.store.setSetting('paused', 'true');
       return 'Paused. Nothing scheduled will run until you say resume.';
     });
+
     commands.register('resume', 'Resume background work', async () => {
-      store.setSetting('paused', 'false');
+      deps.store.setSetting('paused', 'false');
+      deps.store.setSetting('digest.paused', 'false');
+      deps.store.setSetting('digest.unopened', '0');
       return 'Resumed.';
     });
+
     commands.register('killswitch', 'Stop everything now', async () => {
-      // Dispatched before the model is ever consulted, so it works precisely when
-      // things are broken (Concerns §16).
-      store.appendAudit({ taskId: null, action: 'killswitch', detail: { via: 'chat' } });
+      deps.store.appendAudit({ taskId: null, action: 'killswitch', detail: { via: 'chat' } });
       setTimeout(() => process.exit(0), 500);
       return 'Stopping now.';
     });
 
-    const handler = makeMessageHandler({
-      store, bus, gate, commands, grants, tools: toolRegistry, governor, log,
-      gatewayPort: () => actualPortRef.value,
-      mcpEntrypoint: MCP_SERVER_ENTRYPOINT,
-      runnerSettings: RUNNER_SETTINGS,
-    });
-
-    const listening = await startAdapters([telegram, discord], handler, log);
-    if (listening.length > 0) log.info({ channels: listening }, 'channels listening');
-
-    store.appendAudit({ taskId: null, action: 'service.start', detail: { bound, port: actualPort } });
-    log.info({ bound, port: actualPort, plan: plan.reason }, 'cleopatra listening');
-
-    return new Gateway(store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort);
+    return commands;
   }
 
   private static registerCapabilities(
@@ -201,6 +367,8 @@ export class Gateway {
     telegram: TelegramAdapter,
     discord: DiscordAdapter,
     store: Store,
+    sandbox: SandboxRuntime,
+    sync: { capability: () => import('@cleo/shared').CapabilityState },
   ): void {
     registry.register('engine.claude', 'Claude', () => {
       // Reuse an existing machine login if there is one (D-39) before asking for a
@@ -232,10 +400,17 @@ export class Gateway {
         : { status: 'unconfigured', needs: ['ui.password'], setupHref: '/setup' });
 
     // Local-only is a supported mode, never a broken one (D-40).
-    registry.register('storage.sync', 'Backups', () =>
-      secrets.has('storage.gitRemote')
-        ? { status: 'ready' }
-        : { status: 'unconfigured', needs: ['storage.gitRemote'], setupHref: '/connections/backups' });
+    registry.register('storage.sync', 'Backups', () => sync.capability());
+
+    /**
+     * The sandbox tier, which is what makes reading the web possible at all.
+     *
+     * Reported as a capability rather than probed at boot: Docker Desktop is
+     * frequently not running when Windows starts, and a gateway that refused to
+     * come up for that would violate D-36 over something that fixes itself when
+     * the owner opens Docker.
+     */
+    registry.register('sandbox.docker', 'Sandbox', () => sandbox.lastKnown());
 
     registry.register('remote.tailscale', 'Remote access', () => {
       if (store.getSetting('remote.tailscale') !== 'on') {
@@ -251,26 +426,20 @@ export class Gateway {
   }
 
   private static buildApp(
-    capabilities: CapabilityRegistry,
-    secrets: SecretStore,
-    store: Store,
-    plan: BindPlan,
-    log: Logger,
-    grants: RunGrants,
-    toolRegistry: ToolRegistry,
+    deps: AppDeps,
     /** Filled in after listen(); the MCP config needs the real port. */
     actualPortRef: { value: number },
   ): FastifyInstance {
+    const {
+      capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
+      approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler,
+    } = deps;
+
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
     // thing that should be writing, and per-request noise is not worth the volume.
     const app = Fastify({ logger: false });
-    void log;
     const sessions = new SessionStore();
 
-    const approvals = new ApprovalBook(store, {
-      ttlWakingMs: DEFAULT_APPROVAL_TTL_MS,
-      quietHours: { start: '22:00', end: '08:00', timezone: 'Europe/Kyiv' },
-    });
     void app.register(fastifyCookie);
     void app.register(fastifyWebsocket);
 
@@ -435,11 +604,6 @@ export class Gateway {
      * A websocket rather than SSE because steering — sending a note into a
      * running task — needs the same connection going the other way, and two
      * transports for one conversation is a synchronisation bug waiting to happen.
-     *
-     * The run gets NO tools. Wiring the gateway's own MCP server in is Phase 3's
-     * tier engine meeting Phase 1's runner, and until that join is made, a chat
-     * turn that could execute something would be exactly the ungated path D-31
-     * exists to prevent.
      */
     app.register(async (scope) => {
       scope.get('/api/chat', { websocket: true }, (socket, req) => {
@@ -455,92 +619,72 @@ export class Gateway {
           return;
         }
 
+        /** The task this socket is currently running, so a note can reach it. */
+        let currentTask: string | null = null;
+
         socket.on('message', (raw: Buffer) => {
           void (async () => {
-            let prompt = '';
-            try {
-              prompt = String(JSON.parse(raw.toString()).prompt ?? '');
-            } catch { /* malformed frame — ignore rather than crash the socket */ }
-            if (!prompt.trim()) return;
-
             const send = (type: string, data: unknown): void => {
               if (socket.readyState === 1) socket.send(JSON.stringify({ type, data }));
             };
 
-            const decision = route({
-              source: 'webchat', jobProfile: null, trusted: true,
-              textLength: prompt.length,
-              hasTools: true,   // chat runs under host-work and has the gateway's tools
-            });
-            send('routed', { model: decision.model, effort: decision.effort, reason: decision.reason });
-
-            // Chat is the owner talking to Cleopatra on their own machine, so it
-            // runs under host-work. The grant binds that profile to the token; the
-            // spawned MCP process cannot ask for a different one (D-31).
-            const profile = 'host-work' as const;
-            const taskId = randomUUID();
-            const grant = grants.mint(profile, taskId);
-            const declared = toolRegistry.qualifiedNames(profile);
-
-            const runDir = mkdtempSync(join(tmpdir(), 'cleo-run-'));
-            const mcpConfigPath = join(runDir, 'mcp.json');
-            writeFileSync(mcpConfigPath, JSON.stringify(buildMcpConfig({
-              serverEntrypoint: MCP_SERVER_ENTRYPOINT,
-              gatewayUrl: `http://127.0.0.1:${actualPortRef.value}`,
-              token: grant.token,
-            })), 'utf8');
-
+            let frame: { prompt?: unknown; steer?: unknown; stop?: unknown } = {};
             try {
-              const result = await runClaude({
-                prompt,
-                caps: decision.caps ?? DEFAULT_CAPS,
-                model: decision.model,
-                effort: decision.effort,
-                allowedTools: declared,
-                settingsPath: RUNNER_SETTINGS,
-                mcpConfigPath,
-                cwd: WORKSPACE_DIR,
-                onDelta: (text) => send('delta', text),
-              });
+              frame = JSON.parse(raw.toString());
+            } catch { return; /* malformed frame — ignore rather than crash the socket */ }
 
-              // The lock is verified before a single byte is trusted. The expected
-              // set is exactly what this profile declares — nothing more.
-              assertToolsetSafe(result.effectiveTools, declared);
-
-              send('done', {
-                // The assembled text as well as the deltas. A run that used tools
-                // can finish without emitting a text delta for its last turn, and
-                // a UI built only on deltas then shows an empty answer — which
-                // looks like a failure and is not one.
-                text: result.text,
-                stoppedBy: result.stoppedBy,
-                turns: result.numTurns,
-                tokens: result.totalTokens,
-                rateLimit: result.rateLimit,
-              });
-            } catch (err) {
-              if (err instanceof ToolsetViolation) {
-                // Name them. "Something was wrong" is not a diagnosis, and this is
-                // exactly the failure where knowing WHICH tool leaked is the fix.
-                log.error({ unexpected: err.unexpected }, 'toolset violation on a chat run');
-                send('error',
-                  `Aborted — that run had ${err.unexpected.length} tool(s) available it should not: ` +
-                  `${err.unexpected.slice(0, 5).join(', ')}. Output discarded.`);
-                return;
-              }
-              send('error', err instanceof Error ? err.message : String(err));
-            } finally {
-              // A token that outlives its run is a standing key (bridge.ts).
-              grants.revoke(grant.token);
-              rmSync(runDir, { recursive: true, force: true });
+            // Steering is a note for the next turn boundary, never an interrupt
+            // (jobs/steering.ts). Delivered mid-call it would be ignored anyway.
+            if (typeof frame.steer === 'string' && currentTask) {
+              send('steered', { accepted: agent.steer(currentTask, frame.steer) });
+              return;
             }
+            if (frame.stop === true && currentTask) {
+              send('stopping', { accepted: agent.stop(currentTask) });
+              return;
+            }
+
+            const prompt = String(frame.prompt ?? '');
+            if (!prompt.trim()) return;
+
+            const taskId = randomUUID();
+            currentTask = taskId;
+
+            const outcome = await agent.turn({
+              prompt,
+              source: 'webchat',
+              sessionKey: 'chat:web',
+              jobProfile: null,
+              taskId,
+              onDelta: (text) => send('delta', text),
+              onRouted: (d) => send('routed', d),
+            });
+            currentTask = null;
+
+            if (!outcome.ok) {
+              send('error', outcome.error ?? 'That did not work.');
+              return;
+            }
+
+            send('done', {
+              // The assembled text as well as the deltas. A run that used tools
+              // can finish without emitting a text delta for its last turn, and
+              // a UI built only on deltas then shows an empty answer — which
+              // looks like a failure and is not one.
+              text: outcome.text,
+              notice: outcome.notice,
+              profile: outcome.profile,
+              awaitingApproval: outcome.awaitingApproval,
+              stoppedBy: outcome.stoppedBy,
+              turns: outcome.turns,
+              tokens: outcome.tokens,
+            });
           })();
         });
       });
     });
 
     // ---- read surfaces for the Control UI --------------------------------
-    // All behind the auth hook above; none of them mutate anything.
 
     app.get('/api/tasks', async (req) => {
       const q = req.query as { state?: string; limit?: string };
@@ -553,6 +697,7 @@ export class Gateway {
           id: t.id, state: t.state, source: t.source,
           attempts: t.attempts, createdAt: t.createdAt, updatedAt: t.updatedAt,
         })),
+        active: agent.activeRuns(),
       };
     });
 
@@ -560,12 +705,95 @@ export class Gateway {
       const { id } = req.params as { id: string };
       const task = store.getTask(id);
       if (!task) return reply.code(404).send({ error: 'No such task.' });
-      return { task, history: store.taskHistory(id) };
+      return { task, history: store.taskHistory(id), progress: agent.progress(id) };
+    });
+
+    /** Steering, from the dashboard. Same rule as the socket: next turn, not now. */
+    app.post('/api/tasks/:id/steer', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = req.body as { note?: unknown } | undefined;
+      const note = typeof body?.note === 'string' ? body.note.trim() : '';
+      if (!note) return reply.code(400).send({ error: 'A note cannot be empty.' });
+      if (!agent.steer(id, note)) return reply.code(409).send({ error: 'That task is not running.' });
+      return { ok: true, note: 'It will pick this up at the next turn.' };
+    });
+
+    app.post('/api/tasks/:id/stop', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!agent.stop(id)) return reply.code(409).send({ error: 'That task is not running.' });
+      return { ok: true };
     });
 
     app.get('/api/audit', async (req) => {
       const q = req.query as { limit?: string };
       return { entries: store.readAudit(Math.min(Number(q.limit ?? 200), 1000)) };
+    });
+
+    app.get('/api/jobs', async () => ({
+      jobs: scheduler.list(),
+      paused: store.getSetting('paused') === 'true',
+      trackers: trackers.open().map((t) => ({
+        id: t.id, kind: t.kind, what: t.what, dueAt: t.dueAt?.toISOString() ?? null,
+      })),
+    }));
+
+    /**
+     * Memory (Blueprint §4).
+     *
+     * Read-only over HTTP, and quarantine is not listed at all. Rendering
+     * untrusted-derived text in the owner's own dashboard is how a hostile page
+     * gets a second audience, and the namespace exists precisely so that content
+     * has nowhere to be displayed (Concerns §2).
+     */
+    app.get('/api/memory', async () => ({
+      namespaces: (['profile', 'preferences', 'episodic'] as const).map((ns) => ({
+        name: ns,
+        documents: memory.list(ns).map((name) => {
+          const read = memory.readSafe(ns, name);
+          return {
+            name,
+            ok: read.ok,
+            content: read.ok ? read.content : null,
+            reason: read.ok ? null : read.reason,
+          };
+        }),
+      })),
+      quarantined: memory.list('quarantine').length,
+    }));
+
+    app.get('/api/proposals', async () => ({
+      proposals: proposals.pending().map((p) => ({
+        id: p.id, namespace: p.namespace, name: p.name, diff: p.diff, rationale: p.rationale,
+      })),
+    }));
+
+    app.post('/api/proposals/:id/:decision', async (req, reply) => {
+      const { id, decision } = req.params as { id: string; decision: string };
+      const body = req.body as { reason?: string } | undefined;
+      try {
+        if (decision === 'approve') proposals.approve(id);
+        else proposals.reject(id, body?.reason ?? 'Rejected from the dashboard.');
+        return { ok: true };
+      } catch (err) {
+        return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    /** Undo (D-14). Tier-2 actions record a receipt; this spends it. */
+    app.get('/api/reverts', async () => ({
+      reverts: reverts.available().map((h) => ({
+        id: h.id, describes: h.describes, state: h.state, createdAt: h.createdAt,
+      })),
+    }));
+
+    app.post('/api/reverts/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      try {
+        await reverts.revert(id);
+        return { ok: true };
+      } catch (err) {
+        return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
+      }
     });
 
     /**
@@ -646,7 +874,6 @@ export class Gateway {
      * worth nothing if the web view summarised instead.
      */
     app.get('/api/approvals', async () => {
-      approvals.tick();      // expire anything past its waking budget first
       return {
         approvals: approvals.pending().map((a) => ({
           id: a.id,
@@ -665,6 +892,9 @@ export class Gateway {
         const settled = decision === 'approve'
           ? approvals.approve(id)
           : approvals.deny(id, body?.reason ?? 'Denied from the dashboard.');
+        // Rewrites the cartouche on every channel it was delivered to, then
+        // resumes the run. Deciding in one surface has to settle it everywhere.
+        void approvalFlow.afterWebDecision(settled);
         return { ok: true, resolved: renderResolved(settled) };
       } catch (err) {
         return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
@@ -677,6 +907,8 @@ export class Gateway {
       secrets: secrets.list(),
     }));
 
+    void log;
+
     // Built UI, when it exists. Absent in development, where Vite serves it.
     const publicDir = fileURLToPath(new URL('./public', import.meta.url));
     if (existsSync(publicDir)) {
@@ -687,6 +919,7 @@ export class Gateway {
       });
     }
 
+    void actualPortRef;
     return app;
   }
 
@@ -703,6 +936,9 @@ export class Gateway {
   }
 
   async stop(): Promise<void> {
+    // Order matters: stop making new work before tearing down what serves it.
+    this.scheduler.stop();
+    for (const adapter of this.adapters) await adapter.stop().catch(() => { /* already down */ });
     await this.app.close();
     this.store.close();
     this.lock.release();

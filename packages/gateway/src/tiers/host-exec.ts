@@ -30,6 +30,13 @@ export interface HostExecRequest {
   cwd: string;
   taskId: string;
   timeoutMs?: number;
+  /**
+   * Set only by a redeemed tier-3 grant (tiers/approvals.ts), never by a caller
+   * deciding for itself that a command is fine. The classifier still runs and the
+   * ledger still records the tier — an approved dangerous command is dangerous,
+   * and the record has to say so.
+   */
+  approvedBy?: string;
 }
 
 export type HostExecOutcome =
@@ -58,8 +65,15 @@ export class HostExec {
       detail: { command: req.command, tier: classification.tier, cwd: req.cwd },
     });
 
-    if (classification.tier === 3) {
+    if (classification.tier === 3 && !req.approvedBy) {
       return { kind: 'needs-approval', tier: 3, reason: classification.reason };
+    }
+    if (req.approvedBy) {
+      this.store.appendAudit({
+        taskId: req.taskId,
+        action: 'host.exec.approved',
+        detail: { command: req.command, approval: req.approvedBy, tier: classification.tier },
+      });
     }
 
     return new Promise<HostExecOutcome>((resolve) => {

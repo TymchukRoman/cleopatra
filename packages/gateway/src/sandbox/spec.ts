@@ -36,6 +36,13 @@ export interface SpecOptions {
   taskId: string;
   scratchVolume: string;
   cmd?: string[];
+  /**
+   * Extra environment for the agent inside. Values go IN, never out — this is how
+   * a URL to fetch reaches the fetch agent without the gateway having to bind a
+   * port or mount a path. Nothing secret belongs here: `cleo-fetch` talks to the
+   * open web and is assumed hostile once it has (Concerns §5).
+   */
+  env?: Record<string, string>;
 }
 
 export function buildContainerSpec(image: ImageName, options: SpecOptions): Docker.ContainerCreateOptions {
@@ -47,7 +54,10 @@ export function buildContainerSpec(image: ImageName, options: SpecOptions): Dock
     // root, but the two together are what make an escape uninteresting.
     User: '10001:10001',
     Cmd: options.cmd ?? [],
-    Env: [`CLEO_TASK_ID=${options.taskId}`],
+    Env: [
+      `CLEO_TASK_ID=${options.taskId}`,
+      ...Object.entries(options.env ?? {}).map(([k, v]) => `${k}=${v}`),
+    ],
     Labels: { 'cleo.task': options.taskId, 'cleo.ephemeral': 'true' },
 
     // No ports. Docker Desktop publishes to 0.0.0.0 by default, which is the

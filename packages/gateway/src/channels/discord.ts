@@ -1,6 +1,11 @@
-import { Client, GatewayIntentBits, Events, ChannelType } from 'discord.js';
+import {
+  Client, GatewayIntentBits, Events, ChannelType,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
+} from 'discord.js';
 import type { CapabilityState } from '@cleo/shared';
-import type { ChannelAdapter, InboundMessage } from './adapter.js';
+import type {
+  ChannelAdapter, InboundMessage, OutboundCard, DeliveredCard, DecisionHandler,
+} from './adapter.js';
 import type { SecretStore } from '../secrets/secret-store.js';
 
 /**
@@ -14,6 +19,7 @@ export class DiscordAdapter implements ChannelAdapter {
   readonly id = 'discord' as const;
   readonly label = 'Discord';
   private client: Client | null = null;
+  private decide: DecisionHandler | null = null;
 
   constructor(private readonly secrets: SecretStore) {}
 
@@ -30,6 +36,10 @@ export class DiscordAdapter implements ChannelAdapter {
 
   isRunning(): boolean {
     return this.client !== null;
+  }
+
+  onDecision(handler: DecisionHandler): void {
+    this.decide = handler;
   }
 
   async start(onMessage: (msg: InboundMessage) => Promise<void>): Promise<void> {
@@ -63,12 +73,77 @@ export class DiscordAdapter implements ChannelAdapter {
       });
     });
 
+    /**
+     * Approve / Deny. Re-checks the owner id: an interaction is a different
+     * update type from a message, so a gate that only guards messages leaves the
+     * buttons open to anyone who can see the card (Concerns §3).
+     */
+    client.on(Events.InteractionCreate, async (interaction) => {
+      if (!interaction.isButton()) return;
+
+      const owner = this.secrets.get('channel.ownerId');
+      if (!owner || interaction.user.id !== owner) {
+        await interaction
+          .reply({ content: 'Not for you.', flags: MessageFlags.Ephemeral })
+          .catch(() => { /* expired token */ });
+        return;
+      }
+
+      const replacement = this.decide ? await this.decide(interaction.customId) : null;
+      if (replacement === null) {
+        await interaction.deferUpdate().catch(() => { /* expired */ });
+        return;
+      }
+      // Edited in place with the buttons stripped, so history reads truthfully.
+      await interaction
+        .update({ content: replacement, components: [] })
+        .catch(() => { /* the message may be gone */ });
+    });
+
     client.on(Events.Error, (err) => {
       console.error(JSON.stringify({ event: 'discord_error', error: String(err) }));
     });
 
     await client.login(token);
     this.client = client;
+  }
+
+  async notifyOwner(card: OutboundCard): Promise<DeliveredCard | null> {
+    const owner = this.secrets.get('channel.ownerId');
+    // Unconfigured is a state, not a failure — a scheduled job must survive it.
+    if (!this.client || !owner) return null;
+
+    try {
+      const user = await this.client.users.fetch(owner);
+      const rows = card.buttons?.length
+        ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
+            ...card.buttons.map((b) => new ButtonBuilder()
+              .setCustomId(b.value)
+              .setLabel(b.label)
+              // Equal weight (D-11): Secondary for both, so neither reads as the
+              // pre-selected answer. Deny is not a Danger button either — styling
+              // Deny as destructive is a thumb on the scale.
+              .setStyle(ButtonStyle.Secondary))),
+          ]
+        : [];
+
+      const sent = await user.send({ content: card.text, components: rows });
+      return { channel: this.id, ref: `${sent.channelId}:${sent.id}` };
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'discord_notify_failed', error: String(err) }));
+      return null;
+    }
+  }
+
+  async resolveCard(ref: string, text: string): Promise<void> {
+    const [channelId, messageId] = ref.split(':');
+    if (!this.client || !channelId || !messageId) return;
+    try {
+      const channel = await this.client.channels.fetch(channelId);
+      if (!channel?.isTextBased()) return;
+      const message = await channel.messages.fetch(messageId);
+      await message.edit({ content: text, components: [] });
+    } catch { /* already edited, or deleted */ }
   }
 
   async stop(): Promise<void> {
