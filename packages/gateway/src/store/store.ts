@@ -1,0 +1,310 @@
+import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { assertTransition, type TaskState } from '@cleo/shared';
+
+/**
+ * The single writer (D-05, Concerns §9).
+ *
+ * This module holds the only `Database` handle in the process. Everything else asks
+ * it. better-sqlite3 is synchronous, which makes "one writer" a property of the
+ * driver rather than a discipline nobody remembers at 2 a.m.
+ *
+ * The state machine is enforced *here*, at the persistence boundary, not only in the
+ * caller. A transition that never reaches disk cannot be relied on; a transition
+ * that reaches disk without being checked is how an expired approval comes back to
+ * life and sends the message anyway.
+ */
+
+export interface TaskRow {
+  id: string;
+  state: TaskState;
+  source: string;
+  payload: unknown;
+  dedupeKey: string | null;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TransitionRow {
+  taskId: string;
+  fromState: TaskState;
+  toState: TaskState;
+  reason: string | null;
+  at: string;
+}
+
+export interface AuditEntry {
+  taskId: string | null;
+  action: string;
+  detail: unknown;
+}
+
+export interface CreateTaskInput {
+  source: string;
+  payload: unknown;
+  dedupeKey?: string;
+}
+
+interface Migration {
+  version: number;
+  sql: string;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE tasks (
+        id          TEXT PRIMARY KEY,
+        state       TEXT NOT NULL,
+        source      TEXT NOT NULL,
+        payload     TEXT NOT NULL,
+        dedupe_key  TEXT UNIQUE,
+        attempts    INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+      CREATE INDEX idx_tasks_state ON tasks(state);
+
+      CREATE TABLE task_transitions (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        from_state TEXT NOT NULL,
+        to_state   TEXT NOT NULL,
+        reason     TEXT,
+        at         TEXT NOT NULL
+      );
+      CREATE INDEX idx_transitions_task ON task_transitions(task_id);
+
+      CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      -- Concerns §13: consequential actions go to a ledger the agent process
+      -- cannot rewrite. Triggers make that structural rather than a convention.
+      CREATE TABLE audit_ledger (
+        id      INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT,
+        action  TEXT NOT NULL,
+        detail  TEXT NOT NULL,
+        at      TEXT NOT NULL
+      );
+      CREATE TRIGGER audit_ledger_no_update BEFORE UPDATE ON audit_ledger
+        BEGIN SELECT RAISE(ABORT, 'audit_ledger is append-only'); END;
+      CREATE TRIGGER audit_ledger_no_delete BEFORE DELETE ON audit_ledger
+        BEGIN SELECT RAISE(ABORT, 'audit_ledger is append-only'); END;
+
+      CREATE TABLE rejected_senders (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel  TEXT NOT NULL,
+        sender   TEXT NOT NULL,
+        at       TEXT NOT NULL
+      );
+    `,
+  },
+];
+
+const now = (): string => new Date().toISOString();
+
+export class Store {
+  private readonly db: Database.Database;
+
+  private constructor(db: Database.Database) {
+    this.db = db;
+  }
+
+  static open(path: string): Store {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    const db = new Database(path);
+    db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    const store = new Store(db);
+    store.migrate();
+    return store;
+  }
+
+  migrate(): void {
+    const current = Number(this.pragma('user_version'));
+    const pending = MIGRATIONS.filter((m) => m.version > current);
+    if (pending.length === 0) return;
+
+    // One transaction per migration: a partial schema is worse than no schema.
+    for (const m of pending) {
+      this.db.transaction(() => {
+        this.db.exec(m.sql);
+        this.db.pragma(`user_version = ${m.version}`);
+      })();
+    }
+  }
+
+  schemaVersion(): number {
+    return Number(this.pragma('user_version'));
+  }
+
+  pragma(name: string): unknown {
+    const rows = this.db.pragma(name) as unknown;
+    if (Array.isArray(rows) && rows.length > 0) {
+      const first = rows[0] as Record<string, unknown>;
+      return Object.values(first)[0];
+    }
+    return rows;
+  }
+
+  /** Escape hatch for tests asserting the triggers actually fire. */
+  rawExec(sql: string): void {
+    this.db.exec(sql);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ---- tasks ----------------------------------------------------------------
+
+  createTask(input: CreateTaskInput): TaskRow {
+    // At-least-once delivery means handlers see the same message twice. Dedupe at
+    // the point of creation so nothing downstream has to remember (Concerns §12).
+    if (input.dedupeKey) {
+      const existing = this.db
+        .prepare('SELECT * FROM tasks WHERE dedupe_key = ?')
+        .get(input.dedupeKey) as Record<string, unknown> | undefined;
+      if (existing) return this.hydrate(existing);
+    }
+
+    const row = {
+      id: randomUUID(),
+      state: 'queued' as TaskState,
+      source: input.source,
+      payload: JSON.stringify(input.payload ?? null),
+      dedupe_key: input.dedupeKey ?? null,
+      attempts: 0,
+      created_at: now(),
+      updated_at: now(),
+    };
+    this.db
+      .prepare(
+        `INSERT INTO tasks (id, state, source, payload, dedupe_key, attempts, created_at, updated_at)
+         VALUES (@id, @state, @source, @payload, @dedupe_key, @attempts, @created_at, @updated_at)`,
+      )
+      .run(row);
+    return this.hydrate(row);
+  }
+
+  getTask(id: string): TaskRow | null {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.hydrate(row) : null;
+  }
+
+  transition(id: string, to: TaskState, meta: { reason?: string } = {}): TaskRow {
+    const task = this.getTask(id);
+    if (!task) throw new Error(`No such task: ${id}`);
+
+    // Throws InvalidTransition. Deliberately before the write.
+    assertTransition(task.state, to);
+
+    this.db.transaction(() => {
+      this.db
+        .prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?')
+        .run(to, now(), id);
+      this.db
+        .prepare(
+          `INSERT INTO task_transitions (task_id, from_state, to_state, reason, at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(id, task.state, to, meta.reason ?? null, now());
+    })();
+
+    return this.getTask(id) as TaskRow;
+  }
+
+  taskHistory(id: string): TransitionRow[] {
+    const rows = this.db
+      .prepare('SELECT * FROM task_transitions WHERE task_id = ? ORDER BY id')
+      .all(id) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      taskId: String(r['task_id']),
+      fromState: r['from_state'] as TaskState,
+      toState: r['to_state'] as TaskState,
+      reason: (r['reason'] as string | null) ?? null,
+      at: String(r['at']),
+    }));
+  }
+
+  listTasks(filter: { state?: TaskState; limit?: number }): TaskRow[] {
+    const limit = filter.limit ?? 200;
+    const rows = filter.state
+      ? (this.db
+          .prepare('SELECT * FROM tasks WHERE state = ? ORDER BY created_at DESC LIMIT ?')
+          .all(filter.state, limit) as Record<string, unknown>[])
+      : (this.db
+          .prepare('SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?')
+          .all(limit) as Record<string, unknown>[]);
+    return rows.map((r) => this.hydrate(r));
+  }
+
+  incrementAttempts(id: string): void {
+    this.db.prepare('UPDATE tasks SET attempts = attempts + 1 WHERE id = ?').run(id);
+  }
+
+  // ---- audit ----------------------------------------------------------------
+
+  appendAudit(entry: AuditEntry): void {
+    this.db
+      .prepare('INSERT INTO audit_ledger (task_id, action, detail, at) VALUES (?, ?, ?, ?)')
+      .run(entry.taskId, entry.action, JSON.stringify(entry.detail ?? null), now());
+  }
+
+  readAudit(limit = 500): (AuditEntry & { at: string })[] {
+    const rows = this.db
+      .prepare('SELECT * FROM audit_ledger ORDER BY id DESC LIMIT ?')
+      .all(limit) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      taskId: (r['task_id'] as string | null) ?? null,
+      action: String(r['action']),
+      detail: JSON.parse(String(r['detail'])) as unknown,
+      at: String(r['at']),
+    }));
+  }
+
+  // ---- settings -------------------------------------------------------------
+
+  setSetting(key: string, value: string): void {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, value);
+  }
+
+  getSetting(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      | { value: string }
+      | undefined;
+    return row?.value ?? null;
+  }
+
+  recordRejectedSender(channel: string, sender: string): void {
+    this.db
+      .prepare('INSERT INTO rejected_senders (channel, sender, at) VALUES (?, ?, ?)')
+      .run(channel, sender, now());
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private hydrate(row: Record<string, unknown>): TaskRow {
+    return {
+      id: String(row['id']),
+      state: row['state'] as TaskState,
+      source: String(row['source']),
+      payload: JSON.parse(String(row['payload'])) as unknown,
+      dedupeKey: (row['dedupe_key'] as string | null) ?? null,
+      attempts: Number(row['attempts']),
+      createdAt: String(row['created_at']),
+      updatedAt: String(row['updated_at']),
+    };
+  }
+}
