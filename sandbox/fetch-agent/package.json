@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@mozilla/readability": "0.7.0",
-    "jsdom": "27.1.1"
+    "@mozilla/readability": "0.6.0",
+    "jsdom": "30.0.1"
   }
 }

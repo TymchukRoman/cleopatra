@@ -8,7 +8,7 @@
 #
 # The profile directory is deliberately inside the container's ephemeral layer, so
 # it cannot survive the run even by accident.
-FROM mcr.microsoft.com/playwright:v1.56.0-noble
+FROM mcr.microsoft.com/playwright:v1.62.1-noble
 
 RUN groupadd -g 10001 cleo && useradd -u 10001 -g cleo -m -s /bin/sh cleo
 

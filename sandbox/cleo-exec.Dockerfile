@@ -9,6 +9,13 @@ RUN apk add --no-cache python3 py3-pip \
  && addgroup -g 10001 cleo \
  && adduser -u 10001 -G cleo -s /bin/sh -D cleo
 
+# Create /scratch owned by the runtime user BEFORE the volume is mounted.
+# Docker seeds a fresh named volume from the image's directory — including its
+# ownership — so without this the volume arrives owned by root and the container,
+# which runs as 10001, cannot write to it. The spec calls it "one explicit
+# writable volume"; this is what actually makes it writable.
+RUN mkdir -p /scratch && chown 10001:10001 /scratch
+
 WORKDIR /scratch
 USER 10001:10001
 ENTRYPOINT ["/bin/sh", "-c"]
