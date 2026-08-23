@@ -221,3 +221,58 @@
   .void { background: var(--bg-void); }
   .grain { display: none; }
 }
+
+/* ── metrics (Design §8) ───────────────────────────────────────── */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-4);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color var(--motion-fast) ease-out;
+}
+.tile:hover { border-color: var(--accent); box-shadow: var(--glow-sm); }
+
+/* Values wear a TEXT token, never the series colour — a number is text. */
+.tile-value { font-family: var(--font-mono); font-size: 26px; color: var(--text-primary); line-height: 1.1; }
+.tile-label { font-size: 13px; color: var(--text-secondary); }
+.tile-hint { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+
+.meter-block, .spark-block { margin: 0 0 var(--space-5); }
+.meter-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--space-2); }
+.meter-title { font-size: 13px; color: var(--text-secondary); }
+
+.meter {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+.meter-fill { height: 100%; transition: width var(--motion-base) ease-out; }
+/* Status by threshold, and always accompanied by the word (Design §3). */
+.meter-fill[data-level='good']    { background: var(--success); box-shadow: var(--glow-sm); }
+.meter-fill[data-level='warning'] { background: var(--warning); box-shadow: var(--glow-gold); }
+.meter-fill[data-level='serious'] { background: var(--danger);  box-shadow: var(--glow-danger); }
+
+.spark { width: 100%; max-width: 320px; height: 56px; display: block; }
+/* Recessive: present for reference, never competing with the data. */
+.spark-axis { stroke: var(--border-subtle); stroke-width: 1; }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark-dot  { fill: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .meter-fill { transition: none; }
+}

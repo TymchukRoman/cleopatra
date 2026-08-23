@@ -3,6 +3,7 @@ import { DESTINATIONS, currentView, go, grouped, type ViewId } from './nav.js';
 import { api, Unauthorized, type CapabilityReport, type Health, type Summary } from './api.js';
 import { Orb } from './Orb.js';
 import { Capabilities } from './Capabilities.js';
+import { StatTiles, QuotaMeter, Sparkline } from './Metrics.js';
 import { TasksView, LogsView, JobsView, MemoryView, ApprovalsView, ChatView, Loading } from './views.js';
 
 /**
@@ -72,6 +73,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
   const [summary, setSummary] = useState<Summary | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [booting, setBooting] = useState(true);
+  const [taskCount, setTaskCount] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -79,6 +81,9 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
       setHealth(h);
       setCaps(c.capabilities);
       setSummary(c.summary);
+      // Real telemetry only — a tile never invents a value to fill the row.
+      const t = await api.tasks().catch(() => ({ tasks: [] }));
+      setTaskCount(t.tasks.length);
     } catch (err) {
       if (err instanceof Unauthorized) onSignedOut();
     } finally {
@@ -155,6 +160,13 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
                   : 'Nothing running. Cleopatra is watching and will speak when there is something worth saying.'
               }
             />
+            <StatTiles stats={[
+              { label: 'Ready', value: String(summary?.ready ?? 0), href: '#/settings', hint: 'capabilities' },
+              { label: 'Not set up', value: String(summary?.unconfigured ?? 0), href: '#/settings' },
+              { label: 'Tasks', value: String(taskCount), href: '#/tasks', hint: 'all time' },
+              { label: 'Bind', value: health?.bind.health ?? '—', href: '#/settings', hint: 'loopback' },
+            ]} />
+
             {summary && <Capabilities caps={caps} summary={summary} onChanged={() => void load()} />}
             <p className="ops">
               {summary && `${summary.ready} ready · ${summary.unconfigured} not set up · ${summary.failed} failed`}
