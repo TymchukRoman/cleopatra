@@ -354,11 +354,21 @@ code cannot close, stated precisely rather than waved at:
   it — allowlist, group rejection, rate limiting, slash-command routing, cartouche
   delivery. What is unverified is only that `api.telegram.org` behaves as
   documented. Getting a token takes about a minute with @BotFather.
-- **Phase 0's endurance gate is half-closed.** The restart storm runs: ten
-  start/stop cycles, state surviving, orphan recovery, lock behaviour, the ledger
-  staying append-only, and the bind posture recomputed identically each time. "A
-  week of uptime" is elapsed time and stays open until the service has been left
-  running.
+- **Phase 0's endurance gate is half-closed.** The fresh-clone half is now
+  verified for real — cloned to a clean directory with a clean state dir, run
+  through `npm run setup` and `cleo start`, serving with zero credentials. The
+  restart storm runs. "A week of uptime" is elapsed time; `scripts/soak.mjs` has
+  started the clock and `--report` says whether the gate is met.
+
+  **It cannot be met on this machine as configured.** `cleo doctor` reports red on
+  the power plan: standby is enabled at 4 hours on AC, so the machine will sleep
+  and the soak will record a suspend gap. Fixing that is a system-settings change
+  and belongs to the owner:
+
+  ```
+  powercfg /change standby-timeout-ac 0
+  powercfg /change hibernate-timeout-ac 0
+  ```
 - **Calendar and transcription are written but never exercised.** The Google
   client needs an OAuth project; whisper.cpp needs a model file on disk. Both
   report `unconfigured` and degrade cleanly until then.
