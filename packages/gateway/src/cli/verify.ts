@@ -1,4 +1,4 @@
-import { Bot } from 'grammy';
+import { Bot, InlineKeyboard } from 'grammy';
 import { Client, GatewayIntentBits } from 'discord.js';
 import type { SecretStore } from '../secrets/secret-store.js';
 import { GoogleCalendar } from '../mcp/google-calendar.js';
@@ -58,6 +58,86 @@ async function verifyTelegram(secrets: SecretStore): Promise<VerifyResult> {
     };
   } catch (err) {
     return { gate: 'Telegram', state: 'failed', detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * The one path code cannot check on its own: pressing a button.
+ *
+ * Everything else here is verifiable by a machine — a token either authenticates
+ * or it does not. A tier-3 cartouche is only proven when a human taps Approve and
+ * something happens, so this sends a real card with real buttons, waits briefly,
+ * and reports what was pressed. Labelled unmistakably as a test, because a card
+ * reading "APPROVAL NEEDED" with a plausible command on it is exactly the thing
+ * an owner must never learn to tap through.
+ */
+async function verifyCartouche(secrets: SecretStore): Promise<VerifyResult> {
+  const token = secrets.get('telegram.botToken');
+  const ownerId = secrets.get('channel.ownerId');
+
+  if (!token || !ownerId) {
+    return { gate: 'Approval card', state: 'skipped', detail: 'Needs Telegram connected first.' };
+  }
+
+  const bot = new Bot(token);
+  // A holder rather than a bare `let`: TypeScript narrows a variable assigned
+  // only inside a callback to `never`, which is a lie about what runs here.
+  const state: { pressed: string | null } = { pressed: null };
+
+  bot.on('callback_query:data', async (ctx) => {
+    if (String(ctx.from?.id) !== ownerId) {
+      await ctx.answerCallbackQuery({ text: 'Not for you.' }).catch(() => {});
+      return;
+    }
+    state.pressed = ctx.callbackQuery.data;
+    await ctx.answerCallbackQuery().catch(() => {});
+    await ctx
+      .editMessageText(`✓ ${state.pressed === 'verify:approve' ? 'Approve' : 'Deny'} came through. Buttons work.`, {
+        reply_markup: { inline_keyboard: [] },
+      })
+      .catch(() => {});
+  });
+
+  try {
+    await bot.init();
+    await bot.api.sendMessage(
+      Number(ownerId),
+      [
+        '⬥ THIS IS A TEST CARD — nothing will run either way',
+        '',
+        '`cleo verify` is checking that the Approve/Deny buttons reach Cleopatra.',
+        'Tap either one within 60 seconds.',
+      ].join('\n'),
+      {
+        reply_markup: new InlineKeyboard()
+          .text('Approve', 'verify:approve')
+          .text('Deny', 'verify:deny'),
+      },
+    );
+
+    void bot.start();
+    // Polled rather than awaited on an event, so a press that never comes ends
+    // as a clean "not confirmed" instead of hanging the whole verify run.
+    for (let i = 0; i < 60 && state.pressed === null; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+
+    if (state.pressed === null) {
+      return {
+        gate: 'Approval card',
+        state: 'skipped',
+        detail: 'Card delivered, but nothing was pressed. Run it again and tap a button.',
+      };
+    }
+    return {
+      gate: 'Approval card',
+      state: 'passed',
+      detail: `You pressed ${state.pressed.endsWith('approve') ? 'Approve' : 'Deny'} and it reached Cleopatra.`,
+    };
+  } catch (err) {
+    return { gate: 'Approval card', state: 'failed', detail: err instanceof Error ? err.message : String(err) };
+  } finally {
+    await bot.stop().catch(() => {});
   }
 }
 
@@ -134,6 +214,7 @@ function verifyTranscription(): VerifyResult {
 export async function verifyAll(secrets: SecretStore): Promise<VerifyResult[]> {
   return [
     await verifyTelegram(secrets),
+    await verifyCartouche(secrets),
     await verifyDiscord(secrets),
     await verifyCalendar(secrets),
     await verifySandbox(),
