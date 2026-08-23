@@ -1,0 +1,207 @@
+/*
+ * The neon system — Design §2.
+ *
+ * Effect vocabulary, each a named token rather than an ad-hoc value:
+ *   aura   layered halo BEHIND an element, never on text that must meet contrast
+ *   bloom  large soft radial field on the background layer, two per screen maximum
+ *   grain  fine noise over everything, which kills the banding large dark
+ *          gradients produce on 8-bit panels
+ *   pulse  one soft expansion, then still — never a loop
+ *
+ * Layer order, back to front: void → bloom → grid → surfaces → aura → content → grain.
+ */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+
+/* ── background layers ─────────────────────────────────────────── */
+
+.void {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background:
+    radial-gradient(60rem 40rem at 12% -10%, var(--lapis-bloom), transparent 65%),
+    radial-gradient(50rem 36rem at 92% 108%, var(--gold-bloom), transparent 62%),
+    var(--bg-void);
+}
+
+/* Grain sits above everything and is inert to the pointer. */
+.grain {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ── shell ─────────────────────────────────────────────────────── */
+
+.shell { max-width: 62rem; margin: 0 auto; padding: var(--space-7) var(--space-5) var(--space-8); }
+
+.masthead { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-7); }
+
+/* The wordmark: antiquity rendered in light. Classical Roman capitals with an
+   aura are what stop this reading as a generic synthwave dashboard. */
+.wordmark {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.5rem, 4vw, 2.1rem);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  text-shadow: 0 0 24px var(--lapis-halo);
+  margin: 0;
+}
+
+.tagline { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); letter-spacing: .04em; }
+
+/* ── presence orb ──────────────────────────────────────────────── */
+
+.orb-row { display: flex; align-items: center; gap: var(--space-5); margin-bottom: var(--space-7); flex-wrap: wrap; }
+
+.orb {
+  width: 92px; height: 92px; border-radius: 50%;
+  position: relative; flex: none;
+  /* Three stops make a sphere rather than a disc: a specular highlight, the body
+     hue, and a darkened terminator at the far edge. */
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255,255,255,.75), transparent 32%),
+    radial-gradient(circle at 38% 32%, var(--lapis-400), transparent 58%),
+    radial-gradient(circle at 66% 74%, var(--lapis-500) 20%, var(--lapis-600) 78%);
+  box-shadow: var(--glow-lg), inset -10px -12px 26px rgba(5,7,15,.55);
+  animation: breathe var(--motion-ambient) ease-in-out infinite;
+}
+/* The halo lives on a pseudo-element so it can bleed past the sphere's edge. */
+.orb::after {
+  content: '';
+  position: absolute; inset: -34%;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--lapis-halo), transparent 62%);
+  z-index: -1;
+}
+.orb[data-state='waiting'] {
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255,255,255,.8), transparent 30%),
+    radial-gradient(circle at 38% 32%, var(--gold-400), transparent 58%),
+    radial-gradient(circle at 66% 74%, var(--gold-500) 20%, var(--gold-600) 80%);
+  box-shadow: var(--glow-gold), inset -10px -12px 26px rgba(48,28,2,.5);
+  animation-duration: calc(var(--motion-ambient) / 2);
+}
+.orb[data-state='waiting']::after { background: radial-gradient(circle, var(--gold-halo), transparent 62%); }
+/* Stillness reads as wrong, which is the point. */
+.orb[data-state='failed'] {
+  background: radial-gradient(circle at 40% 34%, var(--danger), #5B1512 72%);
+  box-shadow: 0 0 30px rgba(242,114,107,.35);
+  animation: none;
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1);    filter: brightness(1); }
+  50%      { transform: scale(1.04); filter: brightness(1.18); }
+}
+
+.orb-state { font-family: var(--font-display); letter-spacing: .12em; text-transform: uppercase; font-size: 13px; color: var(--accent-text); }
+.orb-detail { color: var(--text-secondary); max-width: 34rem; margin-top: var(--space-2); }
+
+/* ── cards ─────────────────────────────────────────────────────── */
+
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  padding: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+
+.panel-title {
+  font-family: var(--font-display);
+  text-transform: uppercase; letter-spacing: .14em;
+  font-size: 12px; color: var(--text-secondary);
+  margin: 0 0 var(--space-4);
+}
+
+/* ── capability rows ───────────────────────────────────────────── */
+
+.cap { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); }
+.cap:first-of-type { border-top: none; }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; flex: none; }
+.dot[data-status='ready']        { background: var(--success); box-shadow: 0 0 10px var(--success); }
+.dot[data-status='unconfigured'] { background: var(--text-muted); }
+.dot[data-status='degraded']     { background: var(--warning); box-shadow: 0 0 10px var(--warning); }
+.dot[data-status='failed']       { background: var(--danger);  box-shadow: 0 0 10px var(--danger); }
+
+.cap-name { font-weight: 600; }
+/* Unconfigured is dimmed, never error-coloured — new, not broken (Design §8). */
+.cap[data-status='unconfigured'] .cap-name { color: var(--text-secondary); font-weight: 400; }
+.cap-note { font-size: 13px; color: var(--text-muted); }
+.cap-status { margin-left: auto; font-family: var(--font-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); padding-top: 2px; }
+
+/* ── controls ──────────────────────────────────────────────────── */
+
+.field { display: block; margin-bottom: var(--space-4); }
+.label { display: block; font-size: 13px; color: var(--text-secondary); margin-bottom: var(--space-2); }
+
+input[type='password'], input[type='text'] {
+  width: 100%; padding: 10px 12px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  color: var(--text-primary);
+  font-family: var(--font-ui); font-size: 15px;
+}
+input:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: var(--glow-sm);
+}
+
+.btn {
+  font-family: var(--font-ui); font-size: 15px; font-weight: 600;
+  padding: 10px 18px; border-radius: var(--radius-ctl);
+  border: 1px solid transparent; cursor: pointer;
+  background: var(--accent); color: var(--on-accent);
+  box-shadow: var(--glow-md);
+  transition: transform var(--motion-fast) ease-out, filter var(--motion-fast) ease-out;
+}
+.btn:hover { filter: brightness(1.12); }
+.btn:active { transform: translateY(1px); }
+.btn[disabled] { opacity: .5; cursor: not-allowed; box-shadow: none; }
+
+.btn-quiet { background: transparent; color: var(--accent-text); border-color: var(--border-subtle); box-shadow: none; }
+
+.hint { font-size: 13px; color: var(--text-muted); margin-top: var(--space-3); }
+.error { color: var(--danger); font-size: 13px; margin-top: var(--space-3); }
+
+.ops { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); letter-spacing: .04em; margin-top: var(--space-6); }
+
+.banner {
+  border: 1px solid var(--gold-600);
+  border-radius: var(--radius-cartouche);
+  padding: var(--space-4) var(--space-5);
+  background: var(--bg-surface);
+  box-shadow: var(--glow-gold);
+  margin-bottom: var(--space-6);
+  animation: pulse-once var(--motion-slow) ease-out 1;
+}
+@keyframes pulse-once {
+  from { transform: scale(.995); opacity: .7; }
+  to   { transform: scale(1);    opacity: 1; }
+}
+.banner-title { font-family: var(--font-display); letter-spacing: .12em; text-transform: uppercase; font-size: 12px; color: var(--gold-400); margin: 0 0 var(--space-2); }
+
+.skip { display: inline-block; margin-top: var(--space-4); }
+
+code { font-family: var(--font-mono); font-size: .9em; color: var(--accent-text); }

@@ -9,14 +9,15 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc --build",
+    "build": "tsc --build && npm run build --workspace @cleo/ui",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --build --force",
     "spike:telegram": "tsc --build && node packages/gateway/dist/spike/telegram-echo.js",
     "capture": "node scripts/capture-fixtures.mjs",
     "cleo": "node packages/gateway/dist/cli/index.js",
-    "setup": "node scripts/setup.mjs"
+    "setup": "node scripts/setup.mjs",
+    "build:ts": "tsc --build"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

@@ -1,4 +1,9 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { hashPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
+import { SECRET_NAMES, type SecretName } from './secrets/secret-store.js';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
@@ -160,16 +165,75 @@ export class Gateway {
       if (originHost !== host) return reply.code(403).send({ error: 'cross-origin request refused' });
     });
 
-    app.get('/api/health', async () => ({
-      ok: true,
-      setupRequired: !secrets.has('ui.password'),
-      bind: { health: plan.health, reason: plan.reason, tailscaleRefused: plan.tailscaleRefused },
-    }));
+    app.get('/api/health', async () => {
+      // The bind set is fixed at listen time, but the *password* can change while
+      // running — so reporting the startup reason verbatim goes stale the moment
+      // someone completes setup, and tells them something that is no longer true.
+      const hasPassword = secrets.has('ui.password');
+      const boundWithoutPassword = plan.health === 'amber';
+      const restartPending = hasPassword && boundWithoutPassword;
+
+      return {
+        ok: true,
+        setupRequired: !hasPassword,
+        bind: {
+          health: plan.health,
+          reason: restartPending
+            ? 'Password set. Restart Cleopatra to allow remote access over Tailscale.'
+            : plan.reason,
+          tailscaleRefused: plan.tailscaleRefused,
+          restartPending,
+        },
+      };
+    });
 
     app.get('/api/capabilities', async () => ({
       capabilities: capabilities.all(),
       summary: capabilities.summary(),
     }));
+
+    // The one mandatory setup step (D-41). Only settable while unset — changing it
+    // later is an authenticated operation, not an open endpoint.
+    app.post('/api/setup/password', async (req, reply) => {
+      if (secrets.has('ui.password')) {
+        return reply.code(409).send({ error: 'A password is already set.' });
+      }
+      const body = req.body as { password?: unknown } | undefined;
+      const password = typeof body?.password === 'string' ? body.password : '';
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        return reply.code(400).send({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
+      }
+      secrets.set('ui.password', hashPassword(password));
+      return { ok: true };
+    });
+
+    app.post('/api/secrets', async (req, reply) => {
+      const body = req.body as { name?: unknown; value?: unknown } | undefined;
+      const name = String(body?.name ?? '');
+      const value = typeof body?.value === 'string' ? body.value : '';
+
+      if (!(SECRET_NAMES as readonly string[]).includes(name)) {
+        return reply.code(400).send({ error: `Unknown credential: ${name}` });
+      }
+      // Setting the dashboard password goes through the setup route, which hashes.
+      if (name === 'ui.password') {
+        return reply.code(400).send({ error: 'Use the password form.' });
+      }
+      if (!value) return reply.code(400).send({ error: 'Value cannot be empty.' });
+
+      secrets.set(name as SecretName, value);
+      return { ok: true };
+    });
+
+    // Built UI, when it exists. Absent in development, where Vite serves it.
+    const publicDir = fileURLToPath(new URL('./public', import.meta.url));
+    if (existsSync(publicDir)) {
+      void app.register(fastifyStatic, { root: publicDir });
+      app.setNotFoundHandler((req, reply) => {
+        if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+        return reply.sendFile('index.html');
+      });
+    }
 
     return app;
   }
