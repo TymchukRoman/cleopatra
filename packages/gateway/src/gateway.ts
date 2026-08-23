@@ -1,0 +1,194 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
+import type { Logger } from 'pino';
+
+import { Store } from './store/store.js';
+import { SecretStore } from './secrets/secret-store.js';
+import { defaultProtector } from './secrets/protector.js';
+import { CapabilityRegistry } from './capabilities/registry.js';
+import { EventBus } from './bus/bus.js';
+import { TaskQueue } from './queue/queue.js';
+import { TelegramAdapter } from './channels/telegram.js';
+import { DiscordAdapter } from './channels/discord.js';
+import { resolveBindAddresses, findTailscaleIp, type BindPlan } from './http/bind.js';
+import { InstanceLock } from './http/lock.js';
+import { createLogger } from './logging/logger.js';
+import { execFileSync } from 'node:child_process';
+
+/**
+ * The gateway (Blueprint §1).
+ *
+ * The constraint that shapes this file is D-36: it must come all the way up with no
+ * credentials configured at all. Nothing here may throw because a secret is missing.
+ * Every subsystem registers a capability instead, and the UI renders what it finds.
+ */
+
+export interface GatewayOptions {
+  stateDir: string;
+  port?: number;
+  /** Suppress log output. Tests only. */
+  silent?: boolean;
+}
+
+export class Gateway {
+  private constructor(
+    readonly store: Store,
+    readonly secrets: SecretStore,
+    readonly capabilities: CapabilityRegistry,
+    readonly bus: EventBus,
+    readonly queue: TaskQueue,
+    readonly log: Logger,
+    private readonly app: FastifyInstance,
+    private readonly lock: InstanceLock,
+    private readonly plan: BindPlan,
+    private readonly addresses: string[],
+    private readonly port: number,
+  ) {}
+
+  static async start(options: GatewayOptions): Promise<Gateway> {
+    const lock = new InstanceLock(join(options.stateDir, 'cleopatra.lock'));
+    lock.acquire();
+
+    const log = createLogger(options.silent ? { level: 'silent' } : {});
+    const store = Store.open(join(options.stateDir, 'cleopatra.sqlite'));
+    const secrets = new SecretStore(store, defaultProtector());
+    const bus = new EventBus();
+    const queue = new TaskQueue(store, bus);
+    const capabilities = new CapabilityRegistry();
+
+    const telegram = new TelegramAdapter(secrets);
+    const discord = new DiscordAdapter(secrets);
+
+    Gateway.registerCapabilities(capabilities, secrets, telegram, discord, store);
+
+    // A hard kill leaves tasks stranded mid-run. Clear them before accepting more.
+    const orphans = queue.recoverOrphans();
+    if (orphans > 0) log.warn({ orphans }, 'recovered orphaned tasks from a previous run');
+
+    const plan = resolveBindAddresses({
+      hasPassword: secrets.has('ui.password'),
+      tailscaleEnabled: store.getSetting('remote.tailscale') === 'on',
+      tailscaleIp: findTailscaleIp(networkInterfaces() as never),
+    });
+
+    const app = Gateway.buildApp(capabilities, secrets, plan, log);
+
+    const port = options.port ?? 8787;
+    const bound: string[] = [];
+    let actualPort = port;
+    for (const address of plan.addresses) {
+      const listening = await app.listen({ host: address, port: actualPort });
+      bound.push(address);
+      // port 0 means "pick one"; reuse it for the second interface.
+      if (actualPort === 0) actualPort = Number(new URL(listening).port);
+    }
+
+    store.appendAudit({ taskId: null, action: 'service.start', detail: { bound, port: actualPort } });
+    log.info({ bound, port: actualPort, plan: plan.reason }, 'cleopatra listening');
+
+    return new Gateway(store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort);
+  }
+
+  private static registerCapabilities(
+    registry: CapabilityRegistry,
+    secrets: SecretStore,
+    telegram: TelegramAdapter,
+    discord: DiscordAdapter,
+    store: Store,
+  ): void {
+    registry.register('engine.claude', 'Claude', () => {
+      // Reuse an existing machine login if there is one (D-39) before asking for a
+      // token — most owners already ran `claude auth login` for their own use.
+      try {
+        const raw = execFileSync('claude', ['auth', 'status'], {
+          encoding: 'utf8', timeout: 5_000, windowsHide: true,
+        });
+        if (JSON.parse(raw).loggedIn === true) return { status: 'ready' };
+      } catch { /* not installed, not logged in, or too slow — all the same here */ }
+
+      if (secrets.has('claude.token')) return { status: 'ready' };
+      return { status: 'unconfigured', needs: ['claude.token'], setupHref: '/connections/claude' };
+    });
+
+    registry.register('channel.telegram', telegram.label, () => telegram.capability());
+    registry.register('channel.discord', discord.label, () => discord.capability());
+
+    registry.register('ui.auth', 'Dashboard password', () =>
+      secrets.has('ui.password')
+        ? { status: 'ready' }
+        : { status: 'unconfigured', needs: ['ui.password'], setupHref: '/setup' });
+
+    // Local-only is a supported mode, never a broken one (D-40).
+    registry.register('storage.sync', 'Backups', () =>
+      secrets.has('storage.gitRemote')
+        ? { status: 'ready' }
+        : { status: 'unconfigured', needs: ['storage.gitRemote'], setupHref: '/connections/backups' });
+
+    registry.register('remote.tailscale', 'Remote access', () => {
+      if (store.getSetting('remote.tailscale') !== 'on') {
+        return { status: 'unconfigured', needs: [], setupHref: '/connections/remote' };
+      }
+      if (!secrets.has('ui.password')) {
+        return { status: 'degraded', reason: 'refused until a dashboard password is set' };
+      }
+      return findTailscaleIp(networkInterfaces() as never)
+        ? { status: 'ready' }
+        : { status: 'degraded', reason: 'no Tailscale interface found' };
+    });
+  }
+
+  private static buildApp(
+    capabilities: CapabilityRegistry,
+    secrets: SecretStore,
+    plan: BindPlan,
+    log: Logger,
+  ): FastifyInstance {
+    // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
+    // thing that should be writing, and per-request noise is not worth the volume.
+    const app = Fastify({ logger: false });
+    void log;
+
+    // "It's local, so it's safe" is exactly the assumption that produced one-click
+    // RCE in the popular tools (Concerns §6). A browser tab can reach loopback.
+    app.addHook('onRequest', async (req, reply) => {
+      const origin = req.headers.origin;
+      if (!origin) return;
+      const host = req.headers.host ?? '';
+      let originHost: string;
+      try { originHost = new URL(origin).host; } catch { return reply.code(403).send({ error: 'bad origin' }); }
+      if (originHost !== host) return reply.code(403).send({ error: 'cross-origin request refused' });
+    });
+
+    app.get('/api/health', async () => ({
+      ok: true,
+      setupRequired: !secrets.has('ui.password'),
+      bind: { health: plan.health, reason: plan.reason, tailscaleRefused: plan.tailscaleRefused },
+    }));
+
+    app.get('/api/capabilities', async () => ({
+      capabilities: capabilities.all(),
+      summary: capabilities.summary(),
+    }));
+
+    return app;
+  }
+
+  baseUrl(): string {
+    return `http://127.0.0.1:${this.port}`;
+  }
+
+  boundAddresses(): string[] {
+    return [...this.addresses];
+  }
+
+  bindPlan(): BindPlan {
+    return this.plan;
+  }
+
+  async stop(): Promise<void> {
+    await this.app.close();
+    this.store.close();
+    this.lock.release();
+  }
+}
