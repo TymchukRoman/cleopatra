@@ -253,6 +253,9 @@ export class Gateway {
       if (actualPort === 0) actualPort = Number(new URL(listening).port);
     }
     actualPortRef.value = actualPort;
+    // Now that the port is known, record it: `cleo stop` uses it to confirm the
+    // process is Cleopatra before signalling it.
+    lock.annotate({ port: actualPort });
 
     /**
      * Start listening on the channels that are configured.
@@ -544,6 +547,13 @@ export class Gateway {
       return {
         ok: true,
         setupRequired: !hasPassword,
+        /**
+         * So `cleo stop` can prove the process holding the lock is the one
+         * serving Cleopatra, rather than a stranger who inherited a reused pid.
+         * Not sensitive: a pid is already visible to anyone with a process list,
+         * and this route is loopback-only until a password exists (D-41).
+         */
+        pid: process.pid,
         bind: {
           health: plan.health,
           reason: restartPending

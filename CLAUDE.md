@@ -80,6 +80,7 @@ git clone git@github.com:TymchukRoman/cleopatra.git
 cd cleopatra
 npm run setup          # deps · build · link `cleo` · state dirs · self-check
 cleo start             # UI at http://127.0.0.1:8787, nothing configured yet
+cleo stop              # stop it again
 ```
 
 ## Finishing setup — the three things code cannot do

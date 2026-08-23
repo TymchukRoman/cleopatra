@@ -16,6 +16,7 @@ import { runCommand, runUsage } from './run-command.js';
 import { doctor, formatDoctorReport } from './doctor.js';
 import { serviceInstall, serviceUninstall, serviceStatus } from './service.js';
 import { connect } from './connect.js';
+import { stopGateway, formatStopResult } from './stop.js';
 import { verifyAll, formatVerifyReport } from './verify.js';
 import { createInterface } from 'node:readline/promises';
 
@@ -27,6 +28,7 @@ function usage(): never {
   console.error(`cleo — Cleopatra's control CLI
 
   cleo start [--port N]     start the gateway (UI at http://127.0.0.1:8787)
+  cleo stop [--force]       stop the running gateway
   cleo status               capability readiness, as the UI sees it
   cleo doctor               audit the deployment
   cleo secret list          which credentials are set (never their values)
@@ -153,6 +155,15 @@ async function main(): Promise<void> {
 
   switch (subcommand) {
     case 'start': return cmdStart(argv);
+    case 'stop': {
+      const result = await stopGateway({ stateDir: STATE_DIR, force: argv.includes('--force') });
+      console.log(formatStopResult(result));
+      // Stopping something already stopped is not an error — a script that stops
+      // before starting must not fail on a clean machine. Only a refusal or a
+      // genuine failure is worth a non-zero code.
+      process.exit(result.kind === 'stopped' || result.kind === 'not-running' ? 0 : 1);
+      break;
+    }
     case 'status': return cmdStatus();
     case 'doctor': {
       const report = await doctor(STATE_DIR);

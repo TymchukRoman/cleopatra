@@ -1,4 +1,4 @@
-import { openSync, writeSync, closeSync, readFileSync, unlinkSync, mkdirSync } from 'node:fs';
+import { openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 /**
@@ -10,6 +10,11 @@ import { dirname } from 'node:path';
  *
  * `signal 0` does not kill anything; it only asks whether the process exists and is
  * signalable, which is exactly the liveness question.
+ *
+ * The file holds JSON rather than a bare number so that `cleo stop` can *confirm*
+ * the recorded process is Cleopatra before signalling it — a stale lock plus a
+ * reused pid would otherwise have it terminate a stranger. Bare-pid files from
+ * older versions are still read, because upgrades happen with a gateway running.
  */
 
 export class AlreadyRunning extends Error {
@@ -19,6 +24,23 @@ export class AlreadyRunning extends Error {
     this.name = 'AlreadyRunning';
     this.pid = pid;
   }
+}
+
+/** Reads the JSON form, falling back to a bare pid from an older version. */
+function readRecordedPid(path: string): number | null {
+  let raw: string;
+  try { raw = readFileSync(path, 'utf8').trim(); } catch { return null; }
+
+  if (raw.startsWith('{')) {
+    try {
+      const pid = (JSON.parse(raw) as { pid?: unknown }).pid;
+      return typeof pid === 'number' && Number.isInteger(pid) && pid > 0 ? pid : null;
+    } catch {
+      return null;
+    }
+  }
+  const pid = Number(raw);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
 function isAlive(pid: number): boolean {
@@ -40,7 +62,7 @@ export class InstanceLock {
     mkdirSync(dirname(this.path), { recursive: true });
     try {
       const fd = openSync(this.path, 'wx');
-      writeSync(fd, String(process.pid));
+      writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
       closeSync(fd);
       this.held = true;
       return;
@@ -48,14 +70,34 @@ export class InstanceLock {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
 
-    const recorded = Number(readFileSync(this.path, 'utf8').trim());
-    if (Number.isInteger(recorded) && recorded > 0 && isAlive(recorded)) {
+    const recorded = readRecordedPid(this.path);
+    if (recorded !== null && isAlive(recorded)) {
       throw new AlreadyRunning(recorded);
     }
 
     // Stale lock from a crash. Take it.
     unlinkSync(this.path);
     this.acquire();
+  }
+
+  /**
+   * Adds what was only knowable after listening.
+   *
+   * The port is chosen by `listen()` — and with `--port 0` it is not even
+   * predictable — so it cannot go in at acquire time. `cleo stop` needs it to
+   * confirm the process before signalling, which is the whole reason this exists.
+   */
+  annotate(details: { port: number }): void {
+    if (!this.held) return;
+    try {
+      const current = readFileSync(this.path, 'utf8').trim();
+      const base = current.startsWith('{') ? JSON.parse(current) as Record<string, unknown> : {};
+      writeFileSync(this.path, JSON.stringify({
+        ...base,
+        pid: process.pid,
+        port: details.port,
+      }));
+    } catch { /* the lock still holds; only the annotation is missing */ }
   }
 
   release(): void {
