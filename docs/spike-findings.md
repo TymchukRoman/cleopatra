@@ -137,6 +137,40 @@ is, rather than testing `status === 'allowed'`.
 
 ---
 
+## 3b. The deny list rotted, and the assertion caught it (Phase 5)
+
+`toolset.ts` was written on the argument that a deny list is an enumeration and
+enumerations rot — "any CLI upgrade may add a tool the deny list has never heard
+of, and discovering that by noticing Cleopatra *used* it is not an acceptable
+detection mechanism."
+
+That happened, for real, while wiring up chat streaming. The first live chat run
+aborted with four tools available that the deny list did not name:
+
+```
+TaskCreate, TaskGet, TaskList, TaskUpdate
+```
+
+They had not appeared in the Phase S captures. The run's output was discarded, the
+tools were added to `runner-settings.json`, and the next run came back clean.
+
+Two things worth keeping from this:
+
+- **The control worked exactly as designed**, in production rather than in a test,
+  against a gap that no amount of care in writing the deny list would have closed.
+- **The first error message was useless.** It said "that run had tools available it
+  should not have" without naming them, which is not a diagnosis. It now lists
+  them, because this is precisely the failure where knowing *which* tool leaked is
+  the entire fix.
+
+A related bug surfaced in the same session: the gateway resolved its isolation
+config relative to `process.cwd()`, so starting from any other directory silently
+disabled `--settings` and `--strict-mcp-config` altogether. Same class as the
+Phase S workspace bug. Paths are now anchored to the module, and the config files
+are copied next to `dist/` at build time.
+
+---
+
 ## 4. Windows-specific gotchas
 
 - **`spawn(..., {shell: true})` mangles quoted arguments.** The first fixture round

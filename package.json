@@ -9,7 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc --build && npm run build --workspace @cleo/ui",
+    "build": "tsc --build && node scripts/copy-runner-config.mjs && npm run build --workspace @cleo/ui",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --build --force",

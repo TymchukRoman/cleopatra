@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { api, Unauthorized, type CapabilityReport, type Summary, type TaskRow, type AuditEntry } from './api.js';
+import { api, Unauthorized, type CapabilityReport, type TaskRow, type AuditEntry } from './api.js';
 
 /**
  * The Inspect views (Design §8).
@@ -173,17 +173,6 @@ export function ApprovalsView(): ReactElement {
       When I want to do something irreversible — message someone, delete something
       outside my workspace, spend money — it stops here and shows you the exact
       thing it would do.
-    </Empty>
-  );
-}
-
-export function ChatView({ summary }: { summary: Summary | null }): ReactElement {
-  const engineReady = summary ? summary.ready > 0 : false;
-  return (
-    <Empty title={engineReady ? 'No conversation yet' : 'Connect Claude to talk'}>
-      {engineReady
-        ? 'Say something. Long answers stream as they are written, and anything I run shows up as a step you can expand.'
-        : 'Cleopatra needs Claude connected before she can answer. Settings → Connections.'}
     </Empty>
   );
 }

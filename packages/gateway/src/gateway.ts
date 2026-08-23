@@ -3,9 +3,14 @@ import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import fastifyCookie from '@fastify/cookie';
+import fastifyWebsocket from '@fastify/websocket';
+import { runClaude, DEFAULT_CAPS, WORKSPACE_DIR } from './runner/run.js';
+import { assertToolsetSafe, ToolsetViolation } from './runner/toolset.js';
+import { route } from './router/router.js';
 import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
 import { SessionStore } from './http/session.js';
 import { SECRET_NAMES, type SecretName } from './secrets/secret-store.js';
+import { resolve, dirname } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
@@ -30,6 +35,23 @@ import { execFileSync } from 'node:child_process';
  * credentials configured at all. Nothing here may throw because a secret is missing.
  * Every subsystem registers a capability instead, and the UI renders what it finds.
  */
+
+/**
+ * Isolation config, resolved against THIS MODULE rather than process.cwd().
+ *
+ * Phase S hit this once already in the CLI: a relative path silently resolves to
+ * nothing when the process starts from a different directory, the --settings and
+ * --strict-mcp-config flags never take effect, and the run comes up with every
+ * native tool and every host MCP server available.
+ *
+ * It is worth being precise about why this was caught rather than shipped: the
+ * fail-closed toolset assertion (runner/toolset.ts) refused the run and discarded
+ * its output. The deny list was silently absent; the check that the lock engaged
+ * is what noticed.
+ */
+const CONFIG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const RUNNER_SETTINGS = resolve(CONFIG_DIR, 'runner-settings.json');
+const RUNNER_MCP_CONFIG = resolve(CONFIG_DIR, 'runner-mcp.json');
 
 export interface GatewayOptions {
   stateDir: string;
@@ -158,6 +180,7 @@ export class Gateway {
     void log;
     const sessions = new SessionStore();
     void app.register(fastifyCookie);
+    void app.register(fastifyWebsocket);
 
     const SESSION_COOKIE = 'cleo_session';
     /** Reachable before login: health, the one-time setup, and the login itself. */
@@ -301,6 +324,81 @@ export class Gateway {
 
       secrets.set(name as SecretName, value);
       return { ok: true };
+    });
+
+    /**
+     * Chat, streamed (Design §8).
+     *
+     * A websocket rather than SSE because steering — sending a note into a
+     * running task — needs the same connection going the other way, and two
+     * transports for one conversation is a synchronisation bug waiting to happen.
+     *
+     * The run gets NO tools. Wiring the gateway's own MCP server in is Phase 3's
+     * tier engine meeting Phase 1's runner, and until that join is made, a chat
+     * turn that could execute something would be exactly the ungated path D-31
+     * exists to prevent.
+     */
+    app.register(async (scope) => {
+      scope.get('/api/chat', { websocket: true }, (socket, req) => {
+        if (secrets.has('ui.password') && !sessions.verify(req.cookies[SESSION_COOKIE] ?? '')) {
+          socket.close(1008, 'sign in required');
+          return;
+        }
+
+        socket.on('message', (raw: Buffer) => {
+          void (async () => {
+            let prompt = '';
+            try {
+              prompt = String(JSON.parse(raw.toString()).prompt ?? '');
+            } catch { /* malformed frame — ignore rather than crash the socket */ }
+            if (!prompt.trim()) return;
+
+            const send = (type: string, data: unknown): void => {
+              if (socket.readyState === 1) socket.send(JSON.stringify({ type, data }));
+            };
+
+            const decision = route({
+              source: 'webchat', jobProfile: null, trusted: true, textLength: prompt.length,
+            });
+            send('routed', { model: decision.model, effort: decision.effort, reason: decision.reason });
+
+            try {
+              const result = await runClaude({
+                prompt,
+                caps: decision.caps ?? DEFAULT_CAPS,
+                model: decision.model,
+                effort: decision.effort,
+                allowedTools: [],
+                settingsPath: RUNNER_SETTINGS,
+                mcpConfigPath: RUNNER_MCP_CONFIG,
+                cwd: WORKSPACE_DIR,
+                onDelta: (text) => send('delta', text),
+              });
+
+              // The lock is verified before a single byte is trusted.
+              assertToolsetSafe(result.effectiveTools, []);
+
+              send('done', {
+                stoppedBy: result.stoppedBy,
+                turns: result.numTurns,
+                tokens: result.totalTokens,
+                rateLimit: result.rateLimit,
+              });
+            } catch (err) {
+              if (err instanceof ToolsetViolation) {
+                // Name them. "Something was wrong" is not a diagnosis, and this is
+                // exactly the failure where knowing WHICH tool leaked is the fix.
+                log.error({ unexpected: err.unexpected }, 'toolset violation on a chat run');
+                send('error',
+                  `Aborted — that run had ${err.unexpected.length} tool(s) available it should not: ` +
+                  `${err.unexpected.slice(0, 5).join(', ')}. Output discarded.`);
+                return;
+              }
+              send('error', err instanceof Error ? err.message : String(err));
+            }
+          })();
+        });
+      });
     });
 
     // ---- read surfaces for the Control UI --------------------------------

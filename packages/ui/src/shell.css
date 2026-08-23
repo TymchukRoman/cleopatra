@@ -276,3 +276,26 @@
 @media (prefers-reduced-motion: reduce) {
   .meter-fill { transition: none; }
 }
+
+/* ── chat (Design §8) ──────────────────────────────────────────── */
+
+.chat { display: flex; flex-direction: column; gap: var(--space-4); min-height: 60vh; }
+.chat-log { flex: 1; display: flex; flex-direction: column; gap: var(--space-4); }
+
+.msg { max-width: 62ch; }
+.msg-you { align-self: flex-end; text-align: right; }
+
+/* Cleopatra's own presence: a 2px lapis bar, faintly lit. */
+.msg-cleopatra {
+  border-left: 2px solid var(--accent);
+  padding-left: var(--space-4);
+  box-shadow: -6px 0 18px -12px var(--lapis-halo);
+}
+.msg[data-error='true'] { border-left-color: var(--danger); color: var(--danger); }
+
+.msg-text { white-space: pre-wrap; }
+.msg-meta { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: var(--space-2); }
+.msg-speak { margin-top: var(--space-2); padding: 4px 10px; font-size: 12px; }
+
+.chat-compose { display: flex; gap: var(--space-3); position: sticky; bottom: 0; padding: var(--space-3) 0; background: var(--bg-void); }
+.chat-compose input { flex: 1; }
