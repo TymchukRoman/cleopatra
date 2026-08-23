@@ -23,7 +23,7 @@ export const MODELS = {
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** The complete set of fields routing may consider. Asserted by test. */
-export const ROUTING_INPUT_FIELDS = ['source', 'jobProfile', 'trusted', 'textLength'] as const;
+export const ROUTING_INPUT_FIELDS = ['source', 'jobProfile', 'trusted', 'textLength', 'hasTools'] as const;
 
 export interface RoutingInput {
   source: string;
@@ -33,6 +33,16 @@ export interface RoutingInput {
   trusted: boolean;
   /** Length only — never the text itself. */
   textLength: number;
+  /**
+   * Whether the run has tools available.
+   *
+   * Not a preference — an arithmetic fact about turn budgets. A tool-using run
+   * spends a turn deciding, a turn per call, and a turn answering, so a ceiling
+   * calibrated on tool-less replies kills it mid-thought. These caps were set in
+   * Phase 1 before the MCP transport existed, and the first tool-using chat run
+   * died at turn 5 against a ceiling of 4.
+   */
+  hasTools?: boolean;
 }
 
 export interface RoutingDecision {
@@ -44,6 +54,8 @@ export interface RoutingDecision {
 }
 
 const CHEAP_CAPS: RunCaps = { maxTurns: 4, maxTokens: 60_000, wallClockMs: 90_000 };
+/** Same tier, room to actually use a tool: decide, call, read, answer. */
+const CHEAP_TOOL_CAPS: RunCaps = { maxTurns: 12, maxTokens: 120_000, wallClockMs: 180_000 };
 const STANDARD_CAPS: RunCaps = { maxTurns: 8, maxTokens: 150_000, wallClockMs: 180_000 };
 const DEEP_CAPS: RunCaps = { maxTurns: 16, maxTokens: 400_000, wallClockMs: 600_000 };
 
@@ -83,9 +95,11 @@ export function route(input: RoutingInput): RoutingDecision {
     return {
       model: MODELS.fast,
       effort: 'low',
-      caps: CHEAP_CAPS,
+      caps: input.hasTools ? CHEAP_TOOL_CAPS : CHEAP_CAPS,
       decidedBy: 'heuristic',
-      reason: 'Short message — no classifier call needed.',
+      reason: input.hasTools
+        ? 'Short message, tools available — cheap model with room to use them.'
+        : 'Short message — no classifier call needed.',
     };
   }
 

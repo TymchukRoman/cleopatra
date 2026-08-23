@@ -45,9 +45,12 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
           return next;
         }
         if (type === 'done' && last?.role === 'cleopatra') {
-          const d = data as { turns: number; tokens: number; stoppedBy: string };
+          const d = data as { turns: number; tokens: number; stoppedBy: string; text?: string };
           next[next.length - 1] = {
             ...last,
+            // Prefer what streamed; fall back to the assembled text, which is what
+            // a tool-using run may leave when its final turn emits no delta.
+            text: last.text || (d.text ?? ''),
             meta: `${d.turns} turn${d.turns === 1 ? '' : 's'} · ${d.tokens.toLocaleString()} tokens` +
               (d.stoppedBy === 'end' ? '' : ` · stopped: ${d.stoppedBy}`),
           };

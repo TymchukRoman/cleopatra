@@ -171,6 +171,33 @@ are copied next to `dist/` at build time.
 
 ---
 
+## 3c. Wiring the MCP transport (Phase 5)
+
+Three things worth keeping from building the bridge.
+
+**The profile is bound to the run token, not sent with the call.** The MCP server
+is a separate process sharing a machine with untrusted content. If the profile
+travelled in the request body, a subverted one could simply ask for `host-work`.
+It cannot: the gateway looks the profile up from the token it minted, and the
+subprocess has no say.
+
+**An empty schema is worse than no tool.** The MCP SDK bundles Zod 3 and this
+project is on Zod 4, so their schema objects are incompatible. The first attempt
+worked around that by registering tools with an empty schema — which shipped tools
+whose parameters the model could not see. It guessed at argument names and failed
+in a loop until it hit the turn ceiling. Switching to the low-level `Server` API,
+which speaks plain JSON Schema, fixed it: the same request went from 13 flailing
+turns to 2 clean ones.
+
+**Turn ceilings calibrated on tool-less runs kill tool-using ones.** The cheap
+tier allowed 4 turns, set in Phase 1 when nothing had tools. A read-then-answer is
+already 3–4 turns before any thinking. Routing now takes `hasTools` — a fact about
+the run, not a preference — and budgets accordingly. The routing-input guard test
+fired on that addition, which is exactly what it is for: every new field has to be
+harness-controlled rather than content-derived, and acknowledged deliberately.
+
+---
+
 ## 4. Windows-specific gotchas
 
 - **`spawn(..., {shell: true})` mangles quoted arguments.** The first fixture round

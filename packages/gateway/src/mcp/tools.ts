@@ -50,7 +50,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
     hostExec: true,
     runsIn: 'host',
     credentials: ['calendar.oauth'],
-    tools: ['host_exec', 'workspace_read', 'workspace_write', 'launch_app', 'notify_owner'],
+    tools: ['host_exec', 'workspace_read', 'workspace_write', 'workspace_list', 'launch_app', 'notify_owner'],
     network: 'full',
   },
 

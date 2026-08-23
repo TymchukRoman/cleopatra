@@ -47,8 +47,33 @@ describe('route — metadata in, {model, effort, caps} out', () => {
 
   it('exposes exactly which fields it is allowed to see', () => {
     // A guard against someone later "just adding the message text" to routing.
-    expect(ROUTING_INPUT_FIELDS).toEqual(['source', 'jobProfile', 'trusted', 'textLength']);
-    expect(ROUTING_INPUT_FIELDS).not.toContain('text');
-    expect(ROUTING_INPUT_FIELDS).not.toContain('content');
+    // It has already fired once, on `hasTools` — which is legitimate, because it
+    // is decided by the harness rather than derived from the content. Any addition
+    // has to pass that bar and be acknowledged here deliberately.
+    expect(ROUTING_INPUT_FIELDS).toEqual(['source', 'jobProfile', 'trusted', 'textLength', 'hasTools']);
+    for (const forbidden of ['text', 'content', 'body', 'prompt', 'message']) {
+      expect(ROUTING_INPUT_FIELDS).not.toContain(forbidden);
+    }
+  });
+});
+
+describe('turn budgets account for tool use', () => {
+  it('gives a tool-capable run room to decide, call and answer', () => {
+    // Calibrated in Phase 1 with no tools; the first tool-using chat run died at
+    // turn 5 against a ceiling of 4. The ceiling was wrong, not the run.
+    const bare = route({ source: 'webchat', jobProfile: null, trusted: true, textLength: 30 });
+    const tooled = route({ source: 'webchat', jobProfile: null, trusted: true, textLength: 30, hasTools: true });
+    expect(tooled.caps.maxTurns).toBeGreaterThan(bare.caps.maxTurns);
+    expect(tooled.caps.maxTurns).toBeGreaterThanOrEqual(8);
+  });
+
+  it('keeps the cheap MODEL even when it raises the turn budget', () => {
+    const tooled = route({ source: 'webchat', jobProfile: null, trusted: true, textLength: 30, hasTools: true });
+    expect(tooled.model).toBe(MODELS.fast);
+  });
+
+  it('still pins untrusted work to the cheap tier regardless of tools', () => {
+    const r = route({ source: 'webhook', jobProfile: 'research', trusted: false, textLength: 999, hasTools: true });
+    expect(r.model).toBe(MODELS.fast);
   });
 });

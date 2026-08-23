@@ -9,6 +9,13 @@ import { assertToolsetSafe, ToolsetViolation } from './runner/toolset.js';
 import { route } from './router/router.js';
 import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from './tiers/approvals.js';
 import { renderCartouche, renderResolved } from './channels/cartouche.js';
+import { randomUUID } from 'node:crypto';
+import { RunGrants, UnknownRunToken, buildMcpConfig } from './mcp/bridge.js';
+import { registerTools } from './mcp/register.js';
+import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { ToolRegistry, ToolNotAvailable, InvalidToolInput, PROFILES } from './mcp/tools.js';
+import { z } from 'zod';
 import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
 import { SessionStore } from './http/session.js';
 import { SECRET_NAMES, type SecretName } from './secrets/secret-store.js';
@@ -54,6 +61,8 @@ import { execFileSync } from 'node:child_process';
 const CONFIG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNNER_SETTINGS = resolve(CONFIG_DIR, 'runner-settings.json');
 const RUNNER_MCP_CONFIG = resolve(CONFIG_DIR, 'runner-mcp.json');
+/** The stdio MCP server `claude` spawns. Lives beside the compiled gateway. */
+const MCP_SERVER_ENTRYPOINT = resolve(CONFIG_DIR, 'dist', 'mcp', 'server.js');
 
 export interface GatewayOptions {
   stateDir: string;
@@ -97,13 +106,27 @@ export class Gateway {
     const orphans = queue.recoverOrphans();
     if (orphans > 0) log.warn({ orphans }, 'recovered orphaned tasks from a previous run');
 
+    const grants = new RunGrants();
+    const toolRegistry = new ToolRegistry();
+    const actualPortRef = { value: options.port ?? 8787 };
+    void PROFILES;
+
+    registerTools(toolRegistry, {
+      store,
+      workspace: WORKSPACE_DIR,
+      // The one external channel a run may use. Messaging anyone else is tier 3.
+      notifyOwner: async (text) => {
+        store.appendAudit({ taskId: null, action: 'notify.owner', detail: { length: text.length } });
+      },
+    });
+
     const plan = resolveBindAddresses({
       hasPassword: secrets.has('ui.password'),
       tailscaleEnabled: store.getSetting('remote.tailscale') === 'on',
       tailscaleIp: findTailscaleIp(networkInterfaces() as never),
     });
 
-    const app = Gateway.buildApp(capabilities, secrets, store, plan, log);
+    const app = Gateway.buildApp(capabilities, secrets, store, plan, log, grants, toolRegistry, actualPortRef);
 
     const port = options.port ?? 8787;
     const bound: string[] = [];
@@ -114,6 +137,7 @@ export class Gateway {
       // port 0 means "pick one"; reuse it for the second interface.
       if (actualPort === 0) actualPort = Number(new URL(listening).port);
     }
+    actualPortRef.value = actualPort;
 
     store.appendAudit({ taskId: null, action: 'service.start', detail: { bound, port: actualPort } });
     log.info({ bound, port: actualPort, plan: plan.reason }, 'cleopatra listening');
@@ -175,12 +199,17 @@ export class Gateway {
     store: Store,
     plan: BindPlan,
     log: Logger,
+    grants: RunGrants,
+    toolRegistry: ToolRegistry,
+    /** Filled in after listen(); the MCP config needs the real port. */
+    actualPortRef: { value: number },
   ): FastifyInstance {
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
     // thing that should be writing, and per-request noise is not worth the volume.
     const app = Fastify({ logger: false });
     void log;
     const sessions = new SessionStore();
+
     const approvals = new ApprovalBook(store, {
       ttlWakingMs: DEFAULT_APPROVAL_TTL_MS,
       quietHours: { start: '22:00', end: '08:00', timezone: 'Europe/Kyiv' },
@@ -191,6 +220,15 @@ export class Gateway {
     const SESSION_COOKIE = 'cleo_session';
     /** Reachable before login: health, the one-time setup, and the login itself. */
     const OPEN_ROUTES = new Set(['/api/health', '/api/setup/password', '/api/session']);
+    /**
+     * Routes that authenticate themselves with a run token instead of a cookie.
+     *
+     * They are exempt from the session hook, NOT from authentication: the caller is
+     * a spawned MCP subprocess presenting a Bearer run token, and it must not be
+     * able to pick up an ambient browser session. Each one resolves the token and
+     * refuses an unknown one with 401.
+     */
+    const RUN_TOKEN_ROUTES = new Set(['/api/mcp/tools', '/api/mcp/invoke']);
 
     // "It's local, so it's safe" is exactly the assumption that produced one-click
     // RCE in the popular tools (Concerns §6). A browser tab can reach loopback.
@@ -226,7 +264,9 @@ export class Gateway {
     // machine.
     app.addHook('onRequest', async (req, reply) => {
       if (!req.url.startsWith('/api/')) return;
-      if (OPEN_ROUTES.has(req.url.split('?')[0] ?? '')) return;
+      const path = req.url.split('?')[0] ?? '';
+      if (OPEN_ROUTES.has(path)) return;
+      if (RUN_TOKEN_ROUTES.has(path)) return;   // authenticated by run token instead
 
       // The pre-password bypass applies to READS only. It exists so the first-run
       // UI can render what is not configured yet; it must never have let an
@@ -346,7 +386,14 @@ export class Gateway {
      */
     app.register(async (scope) => {
       scope.get('/api/chat', { websocket: true }, (socket, req) => {
-        if (secrets.has('ui.password') && !sessions.verify(req.cookies[SESSION_COOKIE] ?? '')) {
+        // The pre-password bypass elsewhere is for READS. Chat is not a read: it
+        // runs the model and spends quota, so it requires a password to exist AND
+        // a session to hold. You may look around before setup; you may not spend.
+        if (!secrets.has('ui.password')) {
+          socket.close(1008, 'finish setup first');
+          return;
+        }
+        if (!sessions.verify(req.cookies[SESSION_COOKIE] ?? '')) {
           socket.close(1008, 'sign in required');
           return;
         }
@@ -364,9 +411,27 @@ export class Gateway {
             };
 
             const decision = route({
-              source: 'webchat', jobProfile: null, trusted: true, textLength: prompt.length,
+              source: 'webchat', jobProfile: null, trusted: true,
+              textLength: prompt.length,
+              hasTools: true,   // chat runs under host-work and has the gateway's tools
             });
             send('routed', { model: decision.model, effort: decision.effort, reason: decision.reason });
+
+            // Chat is the owner talking to Cleopatra on their own machine, so it
+            // runs under host-work. The grant binds that profile to the token; the
+            // spawned MCP process cannot ask for a different one (D-31).
+            const profile = 'host-work' as const;
+            const taskId = randomUUID();
+            const grant = grants.mint(profile, taskId);
+            const declared = toolRegistry.qualifiedNames(profile);
+
+            const runDir = mkdtempSync(join(tmpdir(), 'cleo-run-'));
+            const mcpConfigPath = join(runDir, 'mcp.json');
+            writeFileSync(mcpConfigPath, JSON.stringify(buildMcpConfig({
+              serverEntrypoint: MCP_SERVER_ENTRYPOINT,
+              gatewayUrl: `http://127.0.0.1:${actualPortRef.value}`,
+              token: grant.token,
+            })), 'utf8');
 
             try {
               const result = await runClaude({
@@ -374,17 +439,23 @@ export class Gateway {
                 caps: decision.caps ?? DEFAULT_CAPS,
                 model: decision.model,
                 effort: decision.effort,
-                allowedTools: [],
+                allowedTools: declared,
                 settingsPath: RUNNER_SETTINGS,
-                mcpConfigPath: RUNNER_MCP_CONFIG,
+                mcpConfigPath,
                 cwd: WORKSPACE_DIR,
                 onDelta: (text) => send('delta', text),
               });
 
-              // The lock is verified before a single byte is trusted.
-              assertToolsetSafe(result.effectiveTools, []);
+              // The lock is verified before a single byte is trusted. The expected
+              // set is exactly what this profile declares — nothing more.
+              assertToolsetSafe(result.effectiveTools, declared);
 
               send('done', {
+                // The assembled text as well as the deltas. A run that used tools
+                // can finish without emitting a text delta for its last turn, and
+                // a UI built only on deltas then shows an empty answer — which
+                // looks like a failure and is not one.
+                text: result.text,
                 stoppedBy: result.stoppedBy,
                 turns: result.numTurns,
                 tokens: result.totalTokens,
@@ -401,6 +472,10 @@ export class Gateway {
                 return;
               }
               send('error', err instanceof Error ? err.message : String(err));
+            } finally {
+              // A token that outlives its run is a standing key (bridge.ts).
+              grants.revoke(grant.token);
+              rmSync(runDir, { recursive: true, force: true });
             }
           })();
         });
@@ -434,6 +509,75 @@ export class Gateway {
     app.get('/api/audit', async (req) => {
       const q = req.query as { limit?: string };
       return { entries: store.readAudit(Math.min(Number(q.limit ?? 200), 1000)) };
+    });
+
+    /**
+     * The MCP bridge (D-31).
+     *
+     * These two routes are the *only* way a spawned run reaches a capability, and
+     * they sit outside the cookie-auth hook deliberately: the caller is a machine
+     * presenting a run token, not a browser presenting a session. The token is
+     * bound to a profile at mint time, so a subprocess cannot ask for a different
+     * one — it does not get a say in what it is allowed to do.
+     */
+    const runGrant = (req: { headers: Record<string, unknown> }): ReturnType<RunGrants['resolve']> => {
+      const header = String(req.headers['authorization'] ?? '');
+      const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+      return grants.resolve(token);
+    };
+
+    app.post('/api/mcp/tools', async (req, reply) => {
+      try {
+        const grant = runGrant(req as never);
+        return {
+          tools: toolRegistry.toolsFor(grant.profile).map((t) => ({
+            name: t.name,
+            description: t.description,
+            // Zod 4 generates this itself — no extra dependency, and no risk of a
+            // converter drifting from the schema actually used for validation.
+            inputSchema: z.toJSONSchema(t.input as never) as Record<string, unknown>,
+          })),
+        };
+      } catch (err) {
+        if (err instanceof UnknownRunToken) return reply.code(401).send({ error: err.message });
+        throw err;
+      }
+    });
+
+    app.post('/api/mcp/invoke', async (req, reply) => {
+      let grant;
+      try {
+        grant = runGrant(req as never);
+      } catch (err) {
+        if (err instanceof UnknownRunToken) return reply.code(401).send({ error: err.message });
+        throw err;
+      }
+
+      const body = req.body as { tool?: unknown; input?: unknown } | undefined;
+      const tool = String(body?.tool ?? '');
+
+      // Logged before invocation, so a call that takes something down still leaves
+      // a record that it was attempted (Concerns §13).
+      store.appendAudit({
+        taskId: grant.taskId,
+        action: 'mcp.invoke',
+        detail: { tool, profile: grant.profile },
+      });
+
+      try {
+        const result = await toolRegistry.invoke(tool, body?.input ?? {}, {
+          profile: grant.profile,
+          taskId: grant.taskId,
+        });
+        return { result };
+      } catch (err) {
+        if (err instanceof ToolNotAvailable || err instanceof InvalidToolInput) {
+          // A refusal is a 200 with a reason: the model should read it and adapt,
+          // not treat it as a transport fault and retry blindly.
+          return { result: { refused: true, reason: err.message } };
+        }
+        return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
+      }
     });
 
     /**

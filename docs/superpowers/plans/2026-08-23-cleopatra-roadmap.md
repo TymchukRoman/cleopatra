@@ -348,11 +348,12 @@ All seven phases are built. 513 tests, 48 files, 33 commits, typecheck clean.
 
 Stated plainly, because "all phases built" would otherwise overclaim:
 
-- **The gateway MCP server has no transport yet.** The tool registry, profile
-  table, tier engine and fail-closed verification all exist and are tested, but
-  nothing yet *serves* those tools to a `claude` subprocess over MCP. Chat
-  therefore runs with an empty toolset. This is the join between 1.1 and Phase 3,
-  and it is the single largest remaining piece of real work.
+- ~~The gateway MCP server has no transport yet.~~ **Built and proven.** A run
+  now spawns a thin stdio MCP server that authenticates back with a per-run token,
+  the gateway resolves the profile from that token, and `ToolRegistry.invoke`
+  validates and executes. Verified end to end: a chat run read a workspace file
+  through `mcp__cleo__workspace_read` and the audit ledger recorded every call.
+  The tier engine is in the call path.
 - **Both channel adapters are unverified against live tokens.** They share a test
   suite and fail loudly when unconfigured; nobody has watched a Telegram message
   arrive.
