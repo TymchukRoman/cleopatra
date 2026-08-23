@@ -16,6 +16,7 @@ import { runCommand, runUsage } from './run-command.js';
 import { doctor, formatDoctorReport } from './doctor.js';
 import { serviceInstall, serviceUninstall, serviceStatus } from './service.js';
 import { connect } from './connect.js';
+import { verifyAll, formatVerifyReport } from './verify.js';
 import { createInterface } from 'node:readline/promises';
 
 export const STATE_DIR =
@@ -33,6 +34,7 @@ function usage(): never {
   cleo secret rm <name>     remove a credential
   cleo run <prompt>         drive the runner directly (debugging)
   cleo connect <service>    guided setup: telegram | discord | claude
+  cleo verify               prove each configured service against the real thing
   cleo service install      start automatically at logon
   cleo service uninstall    stop starting automatically
   cleo service status       is it registered?
@@ -166,6 +168,19 @@ async function main(): Promise<void> {
 ${result.message}
 `);
         process.exit(result.ok ? 0 : 1);
+      } finally {
+        store.close();
+      }
+      break;
+    }
+    case 'verify': {
+      const { store, secrets } = openSecrets();
+      try {
+        const results = await verifyAll(secrets);
+        console.log(formatVerifyReport(results));
+        // Skipped is not a failure — it is an open gate, and the exit code says so
+        // only when something configured is actually broken.
+        process.exit(results.some((r) => r.state === 'failed') ? 1 : 0);
       } finally {
         store.close();
       }
