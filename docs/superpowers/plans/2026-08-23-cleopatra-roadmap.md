@@ -330,6 +330,55 @@ Being explicit so nobody reaches for them later:
 
 ---
 
+## Completion record — 2026-08-23
+
+All seven phases are built. 513 tests, 48 files, 33 commits, typecheck clean.
+
+| Phase | Steps | State |
+|---|---|---|
+| S | 7 | Built. Fixtures and findings kept; spike code removed. |
+| 0 | 14 | Built. Fresh clone → UI with zero credentials, executed. |
+| 1 | 10 | Built. Boundary, injection and canary suites pass. |
+| 2 | 8 | Built. |
+| 3 | 11 | Built. Permission-escape suite passes. |
+| 4 | 7 | Built. |
+| 5 | 12 | Built. Chat streams live; cartouche wired to real approvals. |
+
+### What is genuinely not finished
+
+Stated plainly, because "all phases built" would otherwise overclaim:
+
+- **The gateway MCP server has no transport yet.** The tool registry, profile
+  table, tier engine and fail-closed verification all exist and are tested, but
+  nothing yet *serves* those tools to a `claude` subprocess over MCP. Chat
+  therefore runs with an empty toolset. This is the join between 1.1 and Phase 3,
+  and it is the single largest remaining piece of real work.
+- **Both channel adapters are unverified against live tokens.** They share a test
+  suite and fail loudly when unconfigured; nobody has watched a Telegram message
+  arrive.
+- **The sandbox tier is unverified against a running daemon.** Container specs are
+  unit-tested (that is where the security properties live), Dockerfiles are
+  written, but Docker Desktop was not running on this machine.
+- **Calendar is an interface with no Google client behind it.**
+- **Whisper transcription (D-35) is decided but not built.**
+- **Phase 0's endurance gate cannot be met in a session.** "Survives a week of
+  uptime, a restart storm, and a sleep/resume cycle" needs the thing left running.
+  The fresh-clone half of that gate is verified; the endurance half is not.
+
+### Two findings worth carrying forward
+
+The fail-closed toolset assertion caught a real leak in production — four CLI
+tools (`TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`) that no Phase S capture
+contained and no deny list had named. That is the exact scenario it was written
+for, and it worked.
+
+Twice now, a path resolved against `process.cwd()` has silently disabled a
+security control — the runner workspace in Phase S, the isolation config in Phase
+5. Both were caught by assertions rather than by review. Anchor paths to their
+module.
+
+---
+
 ## Self-review against the spec
 
 **Coverage.** Blueprint §1 → Phase 0.1–0.2, 1.1–1.2 · §2 → 0.3–0.5, 3.3, 5.9 · §3 →
