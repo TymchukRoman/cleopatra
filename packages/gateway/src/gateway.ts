@@ -166,7 +166,14 @@ export class Gateway {
       return { status: 'unconfigured', needs: ['claude.token'], setupHref: '/connections/claude' };
     });
 
-    registry.register('channel.telegram', telegram.label, () => telegram.capability());
+    registry.register('channel.telegram', telegram.label, () => {
+      const state = telegram.capability();
+      // A token with no owner id is a bot anyone can talk to. Degraded, not ready.
+      if (state.status !== 'unconfigured' && !secrets.has('channel.ownerId')) {
+        return { status: 'degraded', reason: 'no owner id set — run `cleo connect telegram`' };
+      }
+      return state;
+    });
     registry.register('channel.discord', discord.label, () => discord.capability());
 
     registry.register('ui.auth', 'Dashboard password', () =>

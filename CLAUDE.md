@@ -82,6 +82,21 @@ npm run setup          # deps · build · link `cleo` · state dirs · self-chec
 cleo start             # UI at http://127.0.0.1:8787, nothing configured yet
 ```
 
+## Finishing setup — the three things code cannot do
+
+Everything else is built and tested. These need a human because they need an
+account, a file, or elapsed time:
+
+```bash
+cleo connect telegram    # @BotFather token + your numeric id, verified live
+cleo connect discord     # Developer Portal token, verified live
+node scripts/soak.mjs --report   # progress toward Phase 0's uptime gate
+```
+
+Calendar needs a Google OAuth project; transcription needs a whisper.cpp model on
+disk (`CLEO_WHISPER_MODEL`). Both report `unconfigured` and degrade cleanly until
+then — nothing breaks while they are unset.
+
 ## Commands
 
 ```bash

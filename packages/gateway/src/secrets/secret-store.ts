@@ -11,6 +11,7 @@ export const SECRET_NAMES = [
   'ui.password',          // argon2id hash, not a reversible secret (D-34)
   'claude.token',
   'telegram.botToken',
+  'channel.ownerId',        // numeric id, never a username (Concerns §3)
   'discord.botToken',
   'storage.gitRemote',
   'storage.gitToken',

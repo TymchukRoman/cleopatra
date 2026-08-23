@@ -15,6 +15,7 @@ import { defaultProtector } from '../secrets/protector.js';
 import { runCommand, runUsage } from './run-command.js';
 import { doctor, formatDoctorReport } from './doctor.js';
 import { serviceInstall, serviceUninstall, serviceStatus } from './service.js';
+import { connect } from './connect.js';
 import { createInterface } from 'node:readline/promises';
 
 export const STATE_DIR =
@@ -31,6 +32,7 @@ function usage(): never {
   cleo secret set <name>    set a credential, read from stdin or prompted
   cleo secret rm <name>     remove a credential
   cleo run <prompt>         drive the runner directly (debugging)
+  cleo connect <service>    guided setup: telegram | discord | claude
   cleo service install      start automatically at logon
   cleo service uninstall    stop starting automatically
   cleo service status       is it registered?
@@ -154,6 +156,19 @@ async function main(): Promise<void> {
       const report = await doctor(STATE_DIR);
       console.log(formatDoctorReport(report));
       process.exit(report.some((c) => c.level === 'red') ? 1 : 0);
+      break;
+    }
+    case 'connect': {
+      const { store, secrets } = openSecrets();
+      try {
+        const result = await connect(argv[0] ?? '', secrets);
+        console.log(`
+${result.message}
+`);
+        process.exit(result.ok ? 0 : 1);
+      } finally {
+        store.close();
+      }
       break;
     }
     case 'secret': return cmdSecret(argv);
