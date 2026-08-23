@@ -59,6 +59,57 @@ describe('Gateway boot with zero credentials (D-36 — the Phase 0 gate)', () =>
     expect(body.bind.health).toBe('amber');
   });
 
+  it('locks the API once a password exists', async () => {
+    gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
+
+    // Before setup: open, because there is nothing to authenticate against and the
+    // bind is loopback-only anyway (D-41).
+    expect((await fetch(`${gateway.baseUrl()}/api/capabilities`)).status).toBe(200);
+
+    const setup = await fetch(`${gateway.baseUrl()}/api/setup/password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'correct-horse-battery' }),
+    });
+    expect(setup.status).toBe(200);
+    // Setting the password signs you in — no bounce to a login form.
+    expect(setup.headers.getSetCookie().join(';')).toContain('cleo_session');
+
+    // A fresh client with no cookie is now refused.
+    expect((await fetch(`${gateway.baseUrl()}/api/capabilities`)).status).toBe(401);
+  });
+
+  it('refuses a second password once one is set', async () => {
+    gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
+    const body = JSON.stringify({ password: 'correct-horse-battery' });
+    const headers = { 'content-type': 'application/json' };
+    await fetch(`${gateway.baseUrl()}/api/setup/password`, { method: 'POST', headers, body });
+    const second = await fetch(`${gateway.baseUrl()}/api/setup/password`, { method: 'POST', headers, body });
+    expect(second.status).toBe(409);
+  });
+
+  it('signs in with the right password and refuses the wrong one', async () => {
+    gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
+    const headers = { 'content-type': 'application/json' };
+    await fetch(`${gateway.baseUrl()}/api/setup/password`, {
+      method: 'POST', headers, body: JSON.stringify({ password: 'correct-horse-battery' }),
+    });
+
+    const bad = await fetch(`${gateway.baseUrl()}/api/session`, {
+      method: 'POST', headers, body: JSON.stringify({ password: 'wrong' }),
+    });
+    expect(bad.status).toBe(401);
+
+    const good = await fetch(`${gateway.baseUrl()}/api/session`, {
+      method: 'POST', headers, body: JSON.stringify({ password: 'correct-horse-battery' }),
+    });
+    expect(good.status).toBe(200);
+
+    const cookie = good.headers.getSetCookie()[0]?.split(';')[0] ?? '';
+    const authed = await fetch(`${gateway.baseUrl()}/api/capabilities`, { headers: { cookie } });
+    expect(authed.status).toBe(200);
+  });
+
   it('rejects a cross-origin request even on loopback (Concerns §6)', async () => {
     gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
     const res = await fetch(`${gateway.baseUrl()}/api/capabilities`, {

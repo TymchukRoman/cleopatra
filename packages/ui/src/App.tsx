@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type CapabilityReport, type Health, type Summary } from './api.js';
+import { api, Unauthorized, type CapabilityReport, type Health, type Summary } from './api.js';
 
 /**
  * The first-run Control UI (Design §8, D-36).
@@ -119,6 +119,53 @@ function SetupGate({ onDone }: { onDone: () => void }): React.ReactElement {
   );
 }
 
+function SignIn({ onDone }: { onDone: () => void }): React.ReactElement {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.signIn(password);
+      onDone();
+    } catch {
+      // One message whatever went wrong — never confirm which half was right.
+      setError('Incorrect password.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Orb state="idle" label="Locked" detail="Sign in to see what Cleopatra has been doing." />
+      <form className="panel" onSubmit={submit}>
+        <h2 className="panel-title">Sign in</h2>
+        <label className="field">
+          <span className="label">Dashboard password</span>
+          <input
+            type="password"
+            value={password}
+            autoComplete="current-password"
+            autoFocus
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        <button className="btn" type="submit" disabled={!password || busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+        {error && <p className="error">{error}</p>}
+        <p className="hint">
+          Forgotten it? Remove the stored hash with <code>cleo secret rm ui.password</code>
+          {' '}from this machine, then restart and set a new one.
+        </p>
+      </form>
+    </>
+  );
+}
+
 function Capabilities({ caps, summary }: { caps: CapabilityReport[]; summary: Summary }): React.ReactElement {
   const [open, setOpen] = useState<string | null>(null);
   const [value, setValue] = useState('');
@@ -199,15 +246,19 @@ export function App(): React.ReactElement {
   const [caps, setCaps] = useState<CapabilityReport[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [h, c] = await Promise.all([api.health(), api.capabilities()]);
+      const h = await api.health();
       setHealth(h);
+      const c = await api.capabilities();
       setCaps(c.capabilities);
       setSummary(c.summary);
+      setLocked(false);
       setError(null);
     } catch (err) {
+      if (err instanceof Unauthorized) { setLocked(true); setError(null); return; }
       setError(err instanceof Error ? err.message : String(err));
     }
   }, []);
@@ -236,7 +287,9 @@ export function App(): React.ReactElement {
 
         {health?.setupRequired && <SetupGate onDone={() => void load()} />}
 
-        {health && !health.setupRequired && (
+        {locked && !health?.setupRequired && <SignIn onDone={() => void load()} />}
+
+        {health && !health.setupRequired && !locked && (
           <Orb
             state={summary?.failed ? 'failed' : 'idle'}
             label={summary?.failed ? 'Something is wrong' : 'Idle'}
@@ -248,7 +301,7 @@ export function App(): React.ReactElement {
           />
         )}
 
-        {health?.bind.health === 'amber' && !health.setupRequired && (
+        {health?.bind.health === 'amber' && !health.setupRequired && !locked && (
           <div className="banner">
             <h2 className="banner-title">
               {health.bind.restartPending ? 'Restart to finish' : 'Remote access is off'}

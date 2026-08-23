@@ -2,7 +2,9 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { hashPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
+import fastifyCookie from '@fastify/cookie';
+import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
+import { SessionStore } from './http/session.js';
 import { SECRET_NAMES, type SecretName } from './secrets/secret-store.js';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -153,6 +155,12 @@ export class Gateway {
     // thing that should be writing, and per-request noise is not worth the volume.
     const app = Fastify({ logger: false });
     void log;
+    const sessions = new SessionStore();
+    void app.register(fastifyCookie);
+
+    const SESSION_COOKIE = 'cleo_session';
+    /** Reachable before login: health, the one-time setup, and the login itself. */
+    const OPEN_ROUTES = new Set(['/api/health', '/api/setup/password', '/api/session']);
 
     // "It's local, so it's safe" is exactly the assumption that produced one-click
     // RCE in the popular tools (Concerns §6). A browser tab can reach loopback.
@@ -163,6 +171,46 @@ export class Gateway {
       let originHost: string;
       try { originHost = new URL(origin).host; } catch { return reply.code(403).send({ error: 'bad origin' }); }
       if (originHost !== host) return reply.code(403).send({ error: 'cross-origin request refused' });
+    });
+
+    // Auth runs after the origin check, and only once a password exists — before
+    // that there is nothing to authenticate against, and the bind is loopback-only
+    // anyway (D-41), so the unauthenticated window is reachable only from this
+    // machine.
+    app.addHook('onRequest', async (req, reply) => {
+      if (!req.url.startsWith('/api/')) return;
+      if (OPEN_ROUTES.has(req.url.split('?')[0] ?? '')) return;
+      if (!secrets.has('ui.password')) return;
+
+      const token = req.cookies[SESSION_COOKIE];
+      if (!token || !sessions.verify(token)) {
+        return reply.code(401).send({ error: 'sign in required' });
+      }
+    });
+
+    app.post('/api/session', async (req, reply) => {
+      const stored = secrets.get('ui.password');
+      if (!stored) return reply.code(409).send({ error: 'No password is set yet.' });
+
+      const body = req.body as { password?: unknown } | undefined;
+      const password = typeof body?.password === 'string' ? body.password : '';
+
+      if (!verifyPassword(password, stored)) {
+        // One message for both wrong-password and no-such-account cases.
+        return reply.code(401).send({ error: 'Incorrect password.' });
+      }
+
+      return reply
+        .setCookie(SESSION_COOKIE, sessions.create(), {
+          httpOnly: true, sameSite: 'strict', path: '/', secure: false,
+        })
+        .send({ ok: true });
+    });
+
+    app.delete('/api/session', async (req, reply) => {
+      const token = req.cookies[SESSION_COOKIE];
+      if (token) sessions.revoke(token);
+      return reply.clearCookie(SESSION_COOKIE, { path: '/' }).send({ ok: true });
     });
 
     app.get('/api/health', async () => {
@@ -204,7 +252,13 @@ export class Gateway {
         return reply.code(400).send({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
       }
       secrets.set('ui.password', hashPassword(password));
-      return { ok: true };
+      // Log the owner straight in — bouncing them to a sign-in form immediately
+      // after choosing a password is friction with no security value.
+      return reply
+        .setCookie(SESSION_COOKIE, sessions.create(), {
+          httpOnly: true, sameSite: 'strict', path: '/', secure: false,
+        })
+        .send({ ok: true });
     });
 
     app.post('/api/secrets', async (req, reply) => {
