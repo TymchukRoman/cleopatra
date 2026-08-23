@@ -346,25 +346,27 @@ All seven phases are built. 513 tests, 48 files, 33 commits, typecheck clean.
 
 ### What is genuinely not finished
 
-Stated plainly, because "all phases built" would otherwise overclaim:
+Everything the roadmap specified is built and tested. Three things remain that
+code cannot close, stated precisely rather than waved at:
 
-- ~~The gateway MCP server has no transport yet.~~ **Built and proven.** A run
-  now spawns a thin stdio MCP server that authenticates back with a per-run token,
-  the gateway resolves the profile from that token, and `ToolRegistry.invoke`
-  validates and executes. Verified end to end: a chat run read a workspace file
-  through `mcp__cleo__workspace_read` and the audit ledger recorded every call.
-  The tier engine is in the call path.
-- **Both channel adapters are unverified against live tokens.** They share a test
-  suite and fail loudly when unconfigured; nobody has watched a Telegram message
-  arrive.
-- **The sandbox tier is unverified against a running daemon.** Container specs are
-  unit-tested (that is where the security properties live), Dockerfiles are
-  written, but Docker Desktop was not running on this machine.
-- **Calendar is an interface with no Google client behind it.**
-- **Whisper transcription (D-35) is decided but not built.**
-- **Phase 0's endurance gate cannot be met in a session.** "Survives a week of
-  uptime, a restart storm, and a sleep/resume cycle" needs the thing left running.
-  The fresh-clone half of that gate is verified; the endurance half is not.
+- **No live Telegram or Discord token has ever been used.** A local HTTP server
+  speaks the Bot API and a real grammY `Bot` runs the full production path against
+  it — allowlist, group rejection, rate limiting, slash-command routing, cartouche
+  delivery. What is unverified is only that `api.telegram.org` behaves as
+  documented. Getting a token takes about a minute with @BotFather.
+- **Phase 0's endurance gate is half-closed.** The restart storm runs: ten
+  start/stop cycles, state surviving, orphan recovery, lock behaviour, the ledger
+  staying append-only, and the bind posture recomputed identically each time. "A
+  week of uptime" is elapsed time and stays open until the service has been left
+  running.
+- **Calendar and transcription are written but never exercised.** The Google
+  client needs an OAuth project; whisper.cpp needs a model file on disk. Both
+  report `unconfigured` and degrade cleanly until then.
+
+The sandbox is no longer on this list. Docker was started, both images build, and
+every security property is verified against a live daemon — read-only root, uid
+10001, no Docker socket, no route off the host for `cleo-exec`, and a scratch
+volume that is genuinely writable.
 
 ### Two findings worth carrying forward
 
@@ -377,6 +379,11 @@ Twice now, a path resolved against `process.cwd()` has silently disabled a
 security control — the runner workspace in Phase S, the isolation config in Phase
 5. Both were caught by assertions rather than by review. Anchor paths to their
 module.
+
+**A promise about a container is not a property of a container.** The spec test
+confirmed "one explicit writable volume" for weeks while that volume was, in
+practice, owned by root and unwritable by the container. Unit-testing a
+specification is worth doing and is not the same as running the thing.
 
 ---
 
