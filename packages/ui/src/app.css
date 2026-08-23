@@ -80,7 +80,7 @@ body {
     radial-gradient(circle at 32% 26%, rgba(255,255,255,.75), transparent 32%),
     radial-gradient(circle at 38% 32%, var(--lapis-400), transparent 58%),
     radial-gradient(circle at 66% 74%, var(--lapis-500) 20%, var(--lapis-600) 78%);
-  box-shadow: var(--glow-lg), inset -10px -12px 26px rgba(5,7,15,.55);
+  box-shadow: var(--glow-lg), var(--orb-shade);
   animation: breathe var(--motion-ambient) ease-in-out infinite;
 }
 /* The halo lives on a pseudo-element so it can bleed past the sphere's edge. */
@@ -96,14 +96,14 @@ body {
     radial-gradient(circle at 32% 26%, rgba(255,255,255,.8), transparent 30%),
     radial-gradient(circle at 38% 32%, var(--gold-400), transparent 58%),
     radial-gradient(circle at 66% 74%, var(--gold-500) 20%, var(--gold-600) 80%);
-  box-shadow: var(--glow-gold), inset -10px -12px 26px rgba(48,28,2,.5);
+  box-shadow: var(--glow-gold), var(--orb-shade-gold);
   animation-duration: calc(var(--motion-ambient) / 2);
 }
 .orb[data-state='waiting']::after { background: radial-gradient(circle, var(--gold-halo), transparent 62%); }
 /* Stillness reads as wrong, which is the point. */
 .orb[data-state='failed'] {
-  background: radial-gradient(circle at 40% 34%, var(--danger), #5B1512 72%);
-  box-shadow: 0 0 30px rgba(242,114,107,.35);
+  background: radial-gradient(circle at 40% 34%, var(--danger), var(--danger-deep) 72%);
+  box-shadow: var(--glow-danger);
   animation: none;
 }
 

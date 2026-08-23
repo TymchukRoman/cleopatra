@@ -42,6 +42,11 @@
   --glow-md:   0 6px 24px var(--lapis-halo);
   --glow-lg:   0 12px 48px var(--lapis-halo);
   --glow-gold: 0 6px 28px var(--gold-halo);
+  --glow-danger: 0 4px 20px rgba(179, 37, 30, .22);
+  /* The orb's terminator — the shaded far edge that makes it a sphere. */
+  --orb-shade: inset -10px -12px 26px rgba(120, 110, 95, .28);
+  --orb-shade-gold: inset -10px -12px 26px rgba(120, 92, 20, .22);
+  --danger-deep: #7A1B16;
   --grain-opacity: 0;
 
   --radius-ctl: 6px;  --radius-card: 10px;  --radius-cartouche: 16px;
@@ -89,6 +94,10 @@
   --glow-md:   0 0 24px var(--lapis-halo), 0 0 48px var(--lapis-bloom);
   --glow-lg:   0 0 40px var(--lapis-halo), 0 0 96px var(--lapis-bloom);
   --glow-gold: 0 0 28px var(--gold-halo), 0 0 64px var(--gold-bloom);
+  --glow-danger: 0 0 30px rgba(242, 114, 107, .35);
+  --orb-shade: inset -10px -12px 26px rgba(5, 7, 15, .55);
+  --orb-shade-gold: inset -10px -12px 26px rgba(48, 28, 2, .5);
+  --danger-deep: #5B1512;
   --grain-opacity: 0.035;
 }
 
