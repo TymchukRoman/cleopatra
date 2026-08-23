@@ -79,7 +79,7 @@ export class Gateway {
       tailscaleIp: findTailscaleIp(networkInterfaces() as never),
     });
 
-    const app = Gateway.buildApp(capabilities, secrets, plan, log);
+    const app = Gateway.buildApp(capabilities, secrets, store, plan, log);
 
     const port = options.port ?? 8787;
     const bound: string[] = [];
@@ -148,6 +148,7 @@ export class Gateway {
   private static buildApp(
     capabilities: CapabilityRegistry,
     secrets: SecretStore,
+    store: Store,
     plan: BindPlan,
     log: Logger,
   ): FastifyInstance {
@@ -301,6 +302,41 @@ export class Gateway {
       secrets.set(name as SecretName, value);
       return { ok: true };
     });
+
+    // ---- read surfaces for the Control UI --------------------------------
+    // All behind the auth hook above; none of them mutate anything.
+
+    app.get('/api/tasks', async (req) => {
+      const q = req.query as { state?: string; limit?: string };
+      const tasks = store.listTasks({
+        ...(q.state ? { state: q.state as never } : {}),
+        limit: Math.min(Number(q.limit ?? 100), 500),
+      });
+      return {
+        tasks: tasks.map((t: { id: string; state: string; source: string; attempts: number; createdAt: string; updatedAt: string }) => ({
+          id: t.id, state: t.state, source: t.source,
+          attempts: t.attempts, createdAt: t.createdAt, updatedAt: t.updatedAt,
+        })),
+      };
+    });
+
+    app.get('/api/tasks/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const task = store.getTask(id);
+      if (!task) return reply.code(404).send({ error: 'No such task.' });
+      return { task, history: store.taskHistory(id) };
+    });
+
+    app.get('/api/audit', async (req) => {
+      const q = req.query as { limit?: string };
+      return { entries: store.readAudit(Math.min(Number(q.limit ?? 200), 1000)) };
+    });
+
+    app.get('/api/secrets', async () => ({
+      // Names and timestamps only. Values are write-only in the UI, never
+      // displayed back — not even masked with a reveal (Design §8).
+      secrets: secrets.list(),
+    }));
 
     // Built UI, when it exists. Absent in development, where Vite serves it.
     const publicDir = fileURLToPath(new URL('./public', import.meta.url));

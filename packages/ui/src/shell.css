@@ -1,0 +1,223 @@
+/*
+ * The app shell — Design §4.
+ *
+ * Eight destinations in three groups (D-20). The original "exactly six" left two
+ * specified surfaces homeless: job *definitions* (Tasks shows runs, not
+ * definitions) and the Digest, which Home now absorbs.
+ */
+
+.app {
+  display: grid;
+  grid-template-columns: 232px 1fr;
+  min-height: 100vh;
+}
+
+/* ── rail ──────────────────────────────────────────────────────── */
+
+.rail {
+  border-right: 1px solid var(--border-subtle);
+  padding: var(--space-5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+}
+
+.rail-brand {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 0 var(--space-3) var(--space-5);
+  text-shadow: 0 0 18px var(--lapis-halo);
+}
+
+.rail-group {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: var(--space-4) var(--space-3) var(--space-2);
+}
+
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 9px var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--motion-fast) ease-out, background var(--motion-fast) ease-out;
+}
+.rail-item:hover { color: var(--text-primary); background: var(--bg-surface); }
+
+/* The active item is the only place the rail glows. */
+.rail-item[aria-current='page'] {
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  box-shadow: var(--glow-sm);
+}
+.rail-item[aria-current='page'] .rail-mark { background: var(--accent); box-shadow: var(--glow-sm); }
+
+.rail-mark {
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: transparent;
+  flex: none;
+}
+
+.rail-badge {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--gold-500);
+  color: var(--on-accent);
+  box-shadow: var(--glow-gold);
+}
+
+.rail-spacer { flex: 1; }
+
+/* ── main ──────────────────────────────────────────────────────── */
+
+.main { padding: var(--space-6) var(--space-7) var(--space-8); max-width: 1100px; }
+
+.view-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+  flex-wrap: wrap;
+}
+
+.view-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin: 0;
+}
+
+.view-sub { color: var(--text-secondary); font-size: 14px; }
+
+/* ── the three designed states (Design §5) ─────────────────────── */
+
+.state {
+  padding: var(--space-7) var(--space-5);
+  text-align: center;
+  color: var(--text-secondary);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-card);
+}
+.state-title { color: var(--text-primary); margin-bottom: var(--space-2); }
+.state-error { border-style: solid; border-color: var(--danger); }
+
+/* Skeletons mirror the final layout rather than spinning. */
+.skeleton {
+  height: 14px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--bg-surface), var(--bg-raised), var(--bg-surface));
+  background-size: 200% 100%;
+  animation: sweep 1.4s linear infinite;
+  margin-bottom: var(--space-3);
+}
+@keyframes sweep {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+/* ── data tables ───────────────────────────────────────────────── */
+
+.rows { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rows th {
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-weight: 400;
+  padding: 0 var(--space-3) var(--space-3);
+}
+.rows td { padding: var(--space-3); border-top: 1px solid var(--border-subtle); }
+.rows tbody tr:hover { background: var(--bg-surface); }
+.mono { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+
+.pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.pill[data-state='done'] { color: var(--success); border-color: var(--success); }
+.pill[data-state='failed'] { color: var(--danger); border-color: var(--danger); }
+.pill[data-state='running'] { color: var(--accent-text); border-color: var(--accent); box-shadow: var(--glow-sm); }
+.pill[data-state='awaiting_approval'] { color: var(--gold-400); border-color: var(--gold-600); }
+
+/* ── command palette (Design §5) ───────────────────────────────── */
+
+.palette-backdrop {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(5, 7, 15, .6);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding-top: 12vh;
+}
+.palette {
+  width: min(560px, 92vw);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--glow-lg);
+  overflow: hidden;
+}
+.palette input {
+  border: none; border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0; background: transparent; font-size: 16px; padding: var(--space-4);
+}
+.palette input:focus-visible { outline: none; box-shadow: none; }
+.palette-item {
+  display: block; width: 100%; text-align: left;
+  padding: var(--space-3) var(--space-4);
+  background: transparent; border: none; color: var(--text-secondary);
+  font: inherit; cursor: pointer;
+}
+.palette-item[data-active='true'] { background: var(--bg-surface); color: var(--text-primary); }
+
+/* ── responsive (Design §4) ────────────────────────────────────── */
+
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; }
+  .rail {
+    position: fixed; bottom: 0; top: auto; left: 0; right: 0;
+    height: auto; flex-direction: row; overflow-x: auto;
+    border-right: none; border-top: 1px solid var(--border-subtle);
+    background: var(--bg-app); z-index: 20; padding: var(--space-2);
+  }
+  .rail-brand, .rail-group, .rail-spacer { display: none; }
+  .rail-item { flex-direction: column; gap: 2px; font-size: 11px; padding: var(--space-2); }
+  .main { padding: var(--space-5) var(--space-4) 88px; }
+  /* Ambient layers drop on small screens — battery over atmosphere. */
+  .void { background: var(--bg-void); }
+  .grain { display: none; }
+}

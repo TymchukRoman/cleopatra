@@ -30,7 +30,21 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface TaskRow {
+  id: string; state: string; source: string;
+  attempts: number; createdAt: string; updatedAt: string;
+}
+
+export interface AuditEntry {
+  taskId: string | null; action: string; detail: unknown; at: string;
+}
+
+export interface SecretInfo { name: string; setAt: string }
+
 export const api = {
+  tasks: () => json<{ tasks: TaskRow[] }>('/api/tasks'),
+  audit: () => json<{ entries: AuditEntry[] }>('/api/audit'),
+  secrets: () => json<{ secrets: SecretInfo[] }>('/api/secrets'),
   health: () => json<Health>('/api/health'),
   capabilities: () => json<{ capabilities: CapabilityReport[]; summary: Summary }>('/api/capabilities'),
   setPassword: (password: string) =>
