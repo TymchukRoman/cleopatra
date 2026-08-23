@@ -14,6 +14,7 @@ import { SecretStore, SECRET_NAMES, type SecretName } from '../secrets/secret-st
 import { defaultProtector } from '../secrets/protector.js';
 import { runCommand, runUsage } from './run-command.js';
 import { doctor, formatDoctorReport } from './doctor.js';
+import { serviceInstall, serviceUninstall, serviceStatus } from './service.js';
 import { createInterface } from 'node:readline/promises';
 
 export const STATE_DIR =
@@ -30,6 +31,9 @@ function usage(): never {
   cleo secret set <name>    set a credential, read from stdin or prompted
   cleo secret rm <name>     remove a credential
   cleo run <prompt>         drive the runner directly (debugging)
+  cleo service install      start automatically at logon
+  cleo service uninstall    stop starting automatically
+  cleo service status       is it registered?
 
 State directory: ${STATE_DIR}
 Nothing here needs a credential to run. Start it first, configure after.`);
@@ -153,6 +157,15 @@ async function main(): Promise<void> {
       break;
     }
     case 'secret': return cmdSecret(argv);
+    case 'service': {
+      const action = argv[0];
+      if (action === 'install') { console.log(serviceInstall()); return; }
+      if (action === 'uninstall') { console.log(serviceUninstall()); return; }
+      if (action === 'status') { console.log(serviceStatus()); return; }
+      console.error('Usage: cleo service <install|uninstall|status>');
+      process.exit(2);
+      break;
+    }
     case 'run': {
       if (argv.length === 0) runUsage();
       return runCommand(argv);

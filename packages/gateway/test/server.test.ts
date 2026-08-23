@@ -68,7 +68,9 @@ describe('Gateway boot with zero credentials (D-36 — the Phase 0 gate)', () =>
 
     const setup = await fetch(`${gateway.baseUrl()}/api/setup/password`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      // A browser always sends Origin on a state-changing request; the gateway now
+      // requires it, so the test has to behave like one.
+      headers: { 'content-type': 'application/json', origin: gateway.baseUrl() },
       body: JSON.stringify({ password: 'correct-horse-battery' }),
     });
     expect(setup.status).toBe(200);
@@ -82,7 +84,7 @@ describe('Gateway boot with zero credentials (D-36 — the Phase 0 gate)', () =>
   it('refuses a second password once one is set', async () => {
     gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
     const body = JSON.stringify({ password: 'correct-horse-battery' });
-    const headers = { 'content-type': 'application/json' };
+    const headers = { 'content-type': 'application/json', origin: gateway.baseUrl() };
     await fetch(`${gateway.baseUrl()}/api/setup/password`, { method: 'POST', headers, body });
     const second = await fetch(`${gateway.baseUrl()}/api/setup/password`, { method: 'POST', headers, body });
     expect(second.status).toBe(409);
@@ -90,7 +92,7 @@ describe('Gateway boot with zero credentials (D-36 — the Phase 0 gate)', () =>
 
   it('signs in with the right password and refuses the wrong one', async () => {
     gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
-    const headers = { 'content-type': 'application/json' };
+    const headers = { 'content-type': 'application/json', origin: gateway.baseUrl() };
     await fetch(`${gateway.baseUrl()}/api/setup/password`, {
       method: 'POST', headers, body: JSON.stringify({ password: 'correct-horse-battery' }),
     });
@@ -108,6 +110,31 @@ describe('Gateway boot with zero credentials (D-36 — the Phase 0 gate)', () =>
     const cookie = good.headers.getSetCookie()[0]?.split(';')[0] ?? '';
     const authed = await fetch(`${gateway.baseUrl()}/api/capabilities`, { headers: { cookie } });
     expect(authed.status).toBe(200);
+  });
+
+  it('refuses a state-changing request with no Origin header at all', async () => {
+    // The hole a security review caught: an absent Origin used to skip the check
+    // entirely, leaving the password bootstrap and credential writes reachable by
+    // anything that simply omitted the header.
+    gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
+    const res = await fetch(`${gateway.baseUrl()}/api/setup/password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'correct-horse-battery' }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('refuses an unauthenticated credential write even before a password is set', async () => {
+    // The pre-password bypass is for READS only — it exists so the first-run UI can
+    // render, never so a stranger on loopback can plant a bot token.
+    gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
+    const res = await fetch(`${gateway.baseUrl()}/api/secrets`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: gateway.baseUrl() },
+      body: JSON.stringify({ name: 'telegram.botToken', value: 'planted' }),
+    });
+    expect(res.status).toBe(401);
   });
 
   it('rejects a cross-origin request even on loopback (Concerns §6)', async () => {

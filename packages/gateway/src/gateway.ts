@@ -164,10 +164,27 @@ export class Gateway {
 
     // "It's local, so it's safe" is exactly the assumption that produced one-click
     // RCE in the popular tools (Concerns §6). A browser tab can reach loopback.
+    //
+    // The subtle part is the ABSENT header. An earlier version returned early when
+    // Origin was missing, which meant anything that simply omitted it skipped the
+    // check — so for state-changing methods the header is now REQUIRED, not merely
+    // validated when present. Browsers always send it on those; something that
+    // does not is not a browser and does not get a free pass.
+    const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
     app.addHook('onRequest', async (req, reply) => {
-      const origin = req.headers.origin;
-      if (!origin) return;
       const host = req.headers.host ?? '';
+      const origin = req.headers.origin;
+      const mutating = STATE_CHANGING.has(req.method);
+
+      if (!origin) {
+        if (!mutating) return;
+        // Sec-Fetch-Site: same-origin is an equally good same-site proof, and some
+        // same-origin fetches legitimately omit Origin.
+        if (req.headers['sec-fetch-site'] === 'same-origin') return;
+        return reply.code(403).send({ error: 'origin header required for this request' });
+      }
+
       let originHost: string;
       try { originHost = new URL(origin).host; } catch { return reply.code(403).send({ error: 'bad origin' }); }
       if (originHost !== host) return reply.code(403).send({ error: 'cross-origin request refused' });
@@ -180,7 +197,13 @@ export class Gateway {
     app.addHook('onRequest', async (req, reply) => {
       if (!req.url.startsWith('/api/')) return;
       if (OPEN_ROUTES.has(req.url.split('?')[0] ?? '')) return;
-      if (!secrets.has('ui.password')) return;
+
+      // The pre-password bypass applies to READS only. It exists so the first-run
+      // UI can render what is not configured yet; it must never have let an
+      // unauthenticated caller WRITE a credential, which is what an earlier
+      // version allowed. Setup and sign-in are the only mutating routes reachable
+      // before a password exists, and both are in OPEN_ROUTES above.
+      if (!secrets.has('ui.password') && !STATE_CHANGING.has(req.method)) return;
 
       const token = req.cookies[SESSION_COOKIE];
       if (!token || !sessions.verify(token)) {
