@@ -1,0 +1,75 @@
+import type { Store } from '../store/store.js';
+import type { Protector } from './protector.js';
+
+/**
+ * Every credential Cleopatra can hold (D-39).
+ *
+ * A closed set on purpose: a typo in a secret name should fail loudly rather than
+ * quietly create a ghost entry that nothing ever reads.
+ */
+export const SECRET_NAMES = [
+  'ui.password',          // argon2id hash, not a reversible secret (D-34)
+  'claude.token',
+  'telegram.botToken',
+  'discord.botToken',
+  'storage.gitRemote',
+  'storage.gitToken',
+  'storage.ageKey',
+  'calendar.oauth',
+] as const;
+
+export type SecretName = (typeof SECRET_NAMES)[number];
+
+export interface SecretInfo {
+  name: SecretName;
+  setAt: string;
+}
+
+/**
+ * Credentials live here and nowhere else. There is no `.env` — a template that gets
+ * filled in is a template that gets committed (D-39).
+ *
+ * `get` returns null for anything unset. That is the whole of D-36: nothing may
+ * throw because a credential is missing, because a fresh clone has none of them and
+ * still has to start.
+ */
+export class SecretStore {
+  constructor(
+    private readonly store: Store,
+    private readonly protector: Protector,
+  ) {}
+
+  private assertKnown(name: string): asserts name is SecretName {
+    if (!(SECRET_NAMES as readonly string[]).includes(name)) {
+      throw new Error(`Unknown secret name: ${name}`);
+    }
+  }
+
+  has(name: SecretName): boolean {
+    return this.store.getSecretRow(name) !== null;
+  }
+
+  get(name: SecretName): string | null {
+    const row = this.store.getSecretRow(name);
+    if (!row) return null;
+    return this.protector.unprotect(row.ciphertext);
+  }
+
+  set(name: SecretName, value: string): void {
+    this.assertKnown(name);
+    this.store.putSecretRow(name, this.protector.protect(value));
+    // The action is auditable; the value is not in the audit entry.
+    this.store.appendAudit({ taskId: null, action: 'secret.set', detail: { name } });
+  }
+
+  delete(name: SecretName): void {
+    this.assertKnown(name);
+    this.store.deleteSecretRow(name);
+    this.store.appendAudit({ taskId: null, action: 'secret.delete', detail: { name } });
+  }
+
+  /** Names and timestamps only — values are never listed, not even masked. */
+  list(): SecretInfo[] {
+    return this.store.listSecretRows().map((r) => ({ name: r.name as SecretName, setAt: r.setAt }));
+  }
+}

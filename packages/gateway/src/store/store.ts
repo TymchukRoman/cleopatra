@@ -98,6 +98,13 @@ const MIGRATIONS: Migration[] = [
       CREATE TRIGGER audit_ledger_no_delete BEFORE DELETE ON audit_ledger
         BEGIN SELECT RAISE(ABORT, 'audit_ledger is append-only'); END;
 
+      -- Ciphertext only. The plaintext never touches this file (D-39).
+      CREATE TABLE secrets (
+        name       TEXT PRIMARY KEY,
+        ciphertext TEXT NOT NULL,
+        set_at     TEXT NOT NULL
+      );
+
       CREATE TABLE rejected_senders (
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
         channel  TEXT NOT NULL,
@@ -285,6 +292,45 @@ export class Store {
       | { value: string }
       | undefined;
     return row?.value ?? null;
+  }
+
+  // ---- secrets --------------------------------------------------------------
+  // Ciphertext in, ciphertext out. Wrapping and unwrapping is the SecretStore's
+  // job; this layer must never see a plaintext credential.
+
+  getSecretRow(name: string): { name: string; ciphertext: string; setAt: string } | null {
+    const row = this.db.prepare('SELECT * FROM secrets WHERE name = ?').get(name) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      name: String(row['name']),
+      ciphertext: String(row['ciphertext']),
+      setAt: String(row['set_at']),
+    };
+  }
+
+  putSecretRow(name: string, ciphertext: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO secrets (name, ciphertext, set_at) VALUES (?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET ciphertext = excluded.ciphertext, set_at = excluded.set_at`,
+      )
+      .run(name, ciphertext, now());
+  }
+
+  deleteSecretRow(name: string): void {
+    this.db.prepare('DELETE FROM secrets WHERE name = ?').run(name);
+  }
+
+  /** Names and timestamps. Callers that want values go through SecretStore. */
+  listSecretRows(): { name: string; ciphertext: string; setAt: string }[] {
+    const rows = this.db.prepare('SELECT * FROM secrets ORDER BY name').all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      name: String(r['name']),
+      ciphertext: String(r['ciphertext']),
+      setAt: String(r['set_at']),
+    }));
   }
 
   recordRejectedSender(channel: string, sender: string): void {
