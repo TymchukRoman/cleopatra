@@ -124,8 +124,18 @@ export function crossBoundary<T>(extract: ExtractSchema<T>, data: unknown): T {
   return parsed.data as T;
 }
 
+/** The shape a fetched page is allowed to become on the other side. */
+export interface PageExtractShape {
+  url: string;
+  title: string;
+  headline?: string | undefined;
+  wordCount: number;
+  fetchedAt: string;
+  contentType: 'html' | 'pdf' | 'text' | 'unknown';
+}
+
 /** The extract a fetched web page is allowed to become. */
-export const PageExtract = defineExtract(
+export const PageExtract: ExtractSchema<PageExtractShape> = defineExtract(
   'page',
   z.object({
     url: z.string().max(2048),
