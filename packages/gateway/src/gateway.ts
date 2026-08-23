@@ -145,7 +145,7 @@ export class Gateway {
     const telegram = new TelegramAdapter(secrets);
     const discord = new DiscordAdapter(secrets);
     const sandbox = new SandboxRuntime();
-    const sync = resolveSync(secrets);
+    const sync = resolveSync(secrets, options.stateDir);
 
     // Memory lives beside the database, as plaintext markdown: it is the tier that
     // goes to git in the clear, so its history has to be reviewable as diffs (D-06).

@@ -10,7 +10,7 @@ const facts = (over: Partial<RawFacts> = {}): RawFacts => ({
   dockerAvailable: true,
   sleepDisabled: true,
   storageConfigured: false,
-  ageKeyPresent: false,
+  backupKeyPresent: false,
   ...over,
 });
 
@@ -54,8 +54,8 @@ describe('doctor checks', () => {
     expect(check?.level).toBe('green');
   });
 
-  it('is red when backups are configured but the age key is missing', () => {
-    const check = evaluateChecks(facts({ storageConfigured: true, ageKeyPresent: false }))
+  it('is red when backups are configured but the encryption key is missing', () => {
+    const check = evaluateChecks(facts({ storageConfigured: true, backupKeyPresent: false }))
       .find((c) => c.id === 'age-key');
     expect(check?.level).toBe('red');
   });

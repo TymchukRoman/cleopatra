@@ -15,7 +15,7 @@ export const SECRET_NAMES = [
   'discord.botToken',
   'storage.gitRemote',
   'storage.gitToken',
-  'storage.ageKey',
+  'storage.backupKey',
   'calendar.oauth',
 ] as const;
 

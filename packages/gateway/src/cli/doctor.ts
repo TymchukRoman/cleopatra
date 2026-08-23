@@ -37,7 +37,7 @@ export interface RawFacts {
   dockerAvailable: boolean;
   sleepDisabled: boolean;
   storageConfigured: boolean;
-  ageKeyPresent: boolean;
+  backupKeyPresent: boolean;
 }
 
 export function evaluateChecks(f: RawFacts): Check[] {
@@ -119,13 +119,13 @@ export function evaluateChecks(f: RawFacts): Check[] {
   checks.push(
     !f.storageConfigured
       ? { id: 'age-key', label: 'Backup encryption key', level: 'green', detail: 'backups off — nothing to encrypt' }
-      : f.ageKeyPresent
+      : f.backupKeyPresent
         ? { id: 'age-key', label: 'Backup encryption key', level: 'green', detail: 'present' }
         : {
             id: 'age-key',
             label: 'Backup encryption key',
             level: 'red',
-            detail: 'Backups are configured but no age key is set. Transcripts would be pushed in the clear.',
+            detail: 'Backups are configured but no encryption key is set. Transcripts would be pushed in the clear.',
           },
   );
 
@@ -148,14 +148,14 @@ function gather(stateDir: string): RawFacts {
 
   let hasPassword = false;
   let storageConfigured = false;
-  let ageKeyPresent = false;
+  let backupKeyPresent = false;
   const dbPath = join(stateDir, 'cleopatra.sqlite');
   if (existsSync(dbPath)) {
     const store = Store.open(dbPath);
     const secrets = new SecretStore(store, defaultProtector());
     hasPassword = secrets.has('ui.password');
     storageConfigured = secrets.has('storage.gitRemote');
-    ageKeyPresent = secrets.has('storage.ageKey');
+    backupKeyPresent = secrets.has('storage.backupKey');
     store.close();
   }
 
@@ -186,7 +186,7 @@ function gather(stateDir: string): RawFacts {
     dockerAvailable: tryExec('docker', ['version', '--format', '{{.Server.Version}}']) !== null,
     sleepDisabled,
     storageConfigured,
-    ageKeyPresent,
+    backupKeyPresent,
   };
 }
 

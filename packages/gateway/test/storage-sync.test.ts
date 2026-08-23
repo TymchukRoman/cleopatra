@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { LocalOnly, resolveSync } from '../src/sync/storage-sync.js';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  LocalOnly, GitMirror, resolveSync, encryptSnapshot, decryptSnapshot, redactRemote,
+} from '../src/sync/storage-sync.js';
 import { Store } from '../src/store/store.js';
 import { SecretStore } from '../src/secrets/secret-store.js';
 import { InMemoryProtector } from '../src/secrets/protector.js';
@@ -27,22 +33,142 @@ describe('LocalOnly (D-40 — a supported mode, not a stub)', () => {
   });
 });
 
+const STATE = mkdtempSync(join(tmpdir(), 'cleo-sync-state-'));
+
 describe('resolveSync', () => {
   it('picks LocalOnly when no remote is configured — the default', () => {
-    expect(resolveSync(secrets).kind).toBe('local');
+    expect(resolveSync(secrets, STATE).kind).toBe('local');
   });
 
   it('picks GitMirror once a remote and key exist', () => {
     secrets.set('storage.gitRemote', 'git@github.com:me/state.git');
-    secrets.set('storage.ageKey', 'AGE-SECRET-KEY-TEST');
-    expect(resolveSync(secrets).kind).toBe('git');
+    secrets.set('storage.backupKey', 'a-long-backup-passphrase');
+    expect(resolveSync(secrets, STATE).kind).toBe('git');
   });
 
   it('refuses GitMirror with a remote but no encryption key', () => {
     // Pushing transcripts in the clear is worse than not backing them up.
     secrets.set('storage.gitRemote', 'git@github.com:me/state.git');
-    const sync = resolveSync(secrets);
+    const sync = resolveSync(secrets, STATE);
     expect(sync.kind).toBe('local');
     expect(sync.capability().status).toBe('degraded');
+  });
+});
+
+
+describe('snapshot encryption — the encrypted tier of D-06', () => {
+  const passphrase = 'correct horse battery staple';
+
+  it('round-trips, because an untested restore is not a backup', () => {
+    const original = Buffer.from('SQLite format 3 …task records and the ledger…');
+    expect(decryptSnapshot(encryptSnapshot(original, passphrase), passphrase)).toEqual(original);
+  });
+
+  it('produces different ciphertext for the same input', () => {
+    // A fresh salt and IV every time. Identical nightly snapshots that encrypt
+    // identically would leak "nothing changed" to anyone reading the repository.
+    const a = encryptSnapshot(Buffer.from('x'), passphrase);
+    const b = encryptSnapshot(Buffer.from('x'), passphrase);
+    expect(a.equals(b)).toBe(false);
+  });
+
+  it('refuses the wrong passphrase rather than returning noise', () => {
+    const blob = encryptSnapshot(Buffer.from('secret'), passphrase);
+    expect(() => decryptSnapshot(blob, 'not the passphrase')).toThrow();
+  });
+
+  it('refuses a tampered snapshot', () => {
+    // GCM authenticates. The file sits in a repository a third party can write to,
+    // so "it decrypted" has to mean "nobody changed it".
+    const blob = encryptSnapshot(Buffer.from('secret'), passphrase);
+    blob[blob.length - 1] ^= 0xff;
+    expect(() => decryptSnapshot(blob, passphrase)).toThrow();
+  });
+
+  it('refuses a file that is not a snapshot at all', () => {
+    expect(() => decryptSnapshot(Buffer.from('just some bytes'), passphrase)).toThrow(/not a Cleopatra snapshot/);
+  });
+});
+
+describe('GitMirror against a real repository', () => {
+  const passphrase = 'a-long-backup-passphrase';
+
+  function scratch(): { state: string; remote: string; work: string } {
+    const root = mkdtempSync(join(tmpdir(), 'cleo-mirror-'));
+    const state = join(root, 'state');
+    const remote = join(root, 'remote.git');
+    const work = join(root, 'work');
+
+    mkdirSync(join(state, 'memory'), { recursive: true });
+    writeFileSync(join(state, 'memory', 'owner.md'), '# Owner\n\nPrefers short answers.\n');
+    writeFileSync(join(state, 'cleopatra.sqlite'), 'SQLite format 3 pretend database');
+    execFileSync('git', ['init', '--bare', '--initial-branch=main', remote]);
+
+    return { state, remote, work };
+  }
+
+  it('pushes memory in the clear and the database encrypted', async () => {
+    const { state, remote, work } = scratch();
+    const mirror = new GitMirror({ remote, passphrase, stateDir: state, workDir: work });
+
+    const result = await mirror.push('test');
+    expect(result.pushed).toBe(true);
+
+    // Read the pushed tree back out of the bare repo — the only proof that
+    // matters is what actually landed on the other end.
+    const files = execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'main'], {
+      encoding: 'utf8',
+    }).split('\n').filter(Boolean);
+
+    expect(files).toContain('memory/owner.md');
+    expect(files).toContain('snapshot.enc');
+
+    const plaintext = execFileSync('git', ['--git-dir', remote, 'show', 'main:memory/owner.md'], {
+      encoding: 'utf8',
+    });
+    expect(plaintext).toContain('Prefers short answers');
+  });
+
+  it('never pushes anything that looks like a credential', async () => {
+    const { state, remote, work } = scratch();
+    // A secret sitting in the state directory must not be swept up by the copy.
+    writeFileSync(join(state, 'secrets.json'), '{"telegram.botToken":"123:AAH"}');
+
+    await new GitMirror({ remote, passphrase, stateDir: state, workDir: work }).push('test');
+    const files = execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'main'], {
+      encoding: 'utf8',
+    });
+    expect(files).not.toContain('secrets.json');
+  });
+
+  it('reports an unchanged run as nothing to do, not as a failure', async () => {
+    const { state, remote, work } = scratch();
+    const mirror = new GitMirror({ remote, passphrase, stateDir: state, workDir: work });
+
+    await mirror.push('first');
+    const second = await mirror.push('second');
+
+    expect(second.pushed).toBe(false);
+    expect(second.reason.toLowerCase()).toContain('nothing changed');
+  });
+
+  it('reports a broken remote without taking anything down', async () => {
+    const { state, work } = scratch();
+    const mirror = new GitMirror({
+      remote: 'https://user:hunter2@example.invalid/nope.git',
+      passphrase, stateDir: state, workDir: work,
+    });
+
+    const result = await mirror.push('test');
+    expect(result.pushed).toBe(false);
+    // And the token in the remote URL must not survive into the message.
+    expect(result.reason).not.toContain('hunter2');
+  });
+});
+
+describe('redactRemote', () => {
+  it('strips credentials out of a git error', () => {
+    expect(redactRemote("fatal: could not read from 'https://x-access-token:ghp_secret@github.com/me/s.git'"))
+      .not.toContain('ghp_secret');
   });
 });
