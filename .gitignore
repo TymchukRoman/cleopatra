@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.log
+state/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.vault/
+*.age
+coverage/
+.vite/

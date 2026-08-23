@@ -1,0 +1,843 @@
+# Cleopatra — Decision Log
+
+Every binding choice made about Cleopatra, with the reasoning that produced it and
+the consequences that follow. Where a decision overrides something written in
+`cleopatra-feature-blueprint.md`, `cleopatra-security-concerns.md`, or
+`cleopatra-design-requirements.md`, it says so — **this file wins.** Those three
+documents have been updated to match; this one records *why*.
+
+Format: **Decision** → what we do. **Because** → the reasoning. **Costs** → what we
+give up or now owe. **Supersedes** → what it overrides.
+
+Status legend: **[settled]** decided by the owner · **[resolved]** delegated to
+Cleopatra's judgement and now fixed · **[open]** still needs an answer.
+
+---
+
+## Platform & runtime
+
+### D-01 — Cleopatra runs as a native Windows service on the primary PC **[settled]**
+
+**Decision.** The gateway, scheduler, and Claude Code runner are a native Node
+process on Windows 11, supervised as a Windows Service. Docker Desktop is present
+and used, but Cleopatra does not live inside it — she reaches *into* it.
+
+**Because.** D-02 requires that she drive `cmd`/PowerShell and locally installed
+Windows applications. A process inside a Linux container physically cannot do that:
+it has its own kernel, its own filesystem, and no path to the Windows shell. Any
+containerised design would have quietly deleted the requirement. Everything else
+followed from picking the requirement over the posture.
+
+**Costs.**
+- The machine must not sleep or hibernate, or scheduled jobs, the heartbeat, and
+  the digest silently stop. Power plan must be set to never sleep; this is now a
+  `cleo doctor` check, not a footnote.
+- The Linux ops vocabulary in the concerns doc (`systemd`, `chmod 600`, `ss -tlnp`,
+  cgroup limits) no longer applies literally. Windows equivalents are specified in
+  `cleopatra-tech-stack.md` §6 and the concerns doc has been rewritten accordingly.
+- Blast radius is the owner's primary machine. That is the trade D-02 makes
+  explicit; D-02's compensating controls are what make it survivable.
+
+**Supersedes.** Concerns §5 "Not on your primary machine, ideally"; §12's systemd
+unit; every Linux-specific verification command in the launch checklist.
+
+---
+
+### D-02 — Relaxed isolation: host shell and local apps allowed, tiers do the work **[settled]**
+
+**Decision.** Cleopatra may execute host commands and drive locally installed
+applications. Isolation is no longer a wall around the process; it is a wall
+between *runs*. Specifically:
+
+| Profile | Runs where | May read untrusted content | May exec on host | Network |
+|---|---|---|---|---|
+| `owner-work` | Windows host | **no** | yes, tiered | full |
+| `untrusted-read` | Docker container | yes | **never** | broad, no credentials |
+| `sandbox-exec` | Docker container | yes | **never** | allowlisted only |
+| `router` | Windows host | **no** | no | Anthropic only |
+
+Anything fetched, scraped, browsed, or parsed enters through `untrusted-read` and
+leaves as a **structured extract** — never as raw text handed to a host-exec run.
+
+**Because.** The original design bought safety with a sandbox. Removing the sandbox
+does not remove the need for safety, it relocates it: the load is now carried
+entirely by concerns §1's three-way rule (untrusted input + private data + external
+action never co-occur). That rule was always the real defence; the container was
+belt-and-braces. Keeping the rule and dropping the container is coherent. Dropping
+both is not.
+
+**Costs.**
+- The read/act split stops being good practice and becomes **load-bearing**. A bug
+  that lets raw fetched text reach a host-exec run is now a full compromise, not a
+  degraded one. This is the single highest-value thing for tests to cover
+  (concerns §15).
+- "Danger zone" must be enumerated in code, not left to judgement. See D-03.
+- Cleopatra runs under the owner's Windows account with the owner's privileges.
+  A separate low-privilege local account is the recommended hardening but is not
+  assumed, because it would break access to the owner's installed applications —
+  which is the point of the requirement.
+
+**Supersedes.** Concerns §5 "Own workspace, nothing else" and "Containerize the
+execution layer" as blanket rules; both now apply per-profile.
+
+---
+
+### D-03 — The danger zone, enumerated **[resolved]**
+
+**Decision.** With host execution allowed, "restricted in the danger zone" needs a
+list rather than a vibe. Tier 3 (blocked until the owner approves the exact payload)
+is exactly:
+
+- Sending a message to **any human who is not the owner**, on any channel.
+- Posting anything publicly.
+- Spending money, or any action against a payment or banking surface.
+- Deleting or overwriting anything **outside** Cleopatra's workspace.
+- Any write to the Windows registry, services, scheduled tasks, firewall, or
+  user accounts.
+- Installing, uninstalling, or updating software.
+- Any command touching credential stores: `%USERPROFILE%\.ssh`, `.aws`, browser
+  profiles, password-manager data, Cleopatra's own secret store, or the Claude
+  credential.
+- Any outbound network call from a host-exec run to a destination not on the
+  allowlist.
+- Git `push --force`, history rewrites, or any destructive git operation on the
+  storage repo.
+
+Tier 2 (runs, then reports, with a **Revert** affordance — D-14): writes inside the
+workspace, creating calendar events, launching a local application, read-only
+commands with side effects (e.g. `git fetch`), file conversion, generating reports.
+
+Tier 1 (runs silently): reading, searching, fetching, listing, computing.
+
+**Because.** A tier system enforced by the harness is only as good as its
+enumeration. "Dangerous" evaluated by a model at runtime is a prompt-injection
+target; a static list in code is not.
+
+**Costs.** The list will be wrong at the edges and must be revisited whenever a
+capability is added — the same rule the concerns doc already applies to channels,
+tools, and credentials.
+
+---
+
+### D-04 — Stack: TypeScript on Node 22 LTS **[resolved]**
+
+**Decision.** One language end to end. Node 22 LTS for the gateway; Vite + React 19
+for the Control UI; Fastify, SQLite, croner, Pino, Zod, dockerode, Playwright. Full
+detail and rationale in `cleopatra-tech-stack.md`.
+
+**Because.** Three things pointed the same way. The gateway is subprocess
+orchestration and I/O, not computation — Node's concurrency model fits exactly, and
+raw throughput is irrelevant when every task is gated behind a `claude` CLI call
+that takes seconds. The best Telegram client (grammY) and the best Discord client
+(discord.js) are both TypeScript-native, and no other ecosystem has both at that
+quality. And the official Claude Agent SDK — the blueprint's stated upgrade path
+from the CLI — exists in TypeScript and Python only, so choosing Go or Rust would
+close a door the blueprint deliberately left open.
+
+**Costs.** Node is not the strongest choice for crash-only reliability; the
+supervision, single-instance locking, and idempotency requirements in concerns §12
+have to be built rather than inherited. Accepted, and specified.
+
+---
+
+## Data
+
+### D-05 — SQLite is the primary store **[resolved]**
+
+**Decision.** All operational state — tasks, sessions, messages, job runs, approvals,
+audit ledger, quota accounting — lives in SQLite in WAL mode, accessed through a
+single writer process.
+
+**Because.** Concerns §9 asks for a schema, a single writer per store, validation on
+load, and transactional integrity. SQLite provides all four as properties rather than
+as discipline, in one file, with no service to run — which is also the cheapest
+possible answer to "easy to run" and to the 15-minute wipe-and-rebuild in §5.
+
+**Costs.** None material at single-user scale. If concurrency ever demands more, the
+migration path is Postgres and the schema is written to survive it.
+
+---
+
+### D-06 — Git is the backup and version layer, not the database **[settled, modified]**
+
+**Decision.** A private GitHub repository holds:
+
+- **Plaintext, committed on change:** standing profile, skills, job definitions,
+  memory documents, configuration (secrets excluded), prompt templates.
+- **`age`-encrypted, committed on schedule:** conversation history, task records,
+  the audit ledger, and SQLite snapshots.
+- **Never:** secrets, tokens, the Claude credential, the `age` private key.
+
+**Because.** The original proposal — GitHub as the storage engine — has the right
+instinct and the wrong layer. Git is superb at exactly what the blueprint needs
+versioned: documents a human reviews as diffs. The weekly "dreaming" consolidation
+(blueprint §4) approving a memory rewrite *is* a git diff; making that literal is
+a real simplification. Git is equally bad at what a database does: no transactions,
+no queries, a commit per message would bloat the repo without bound, and
+**history is permanent** — which breaks the 30-day retention rule in concerns §10
+and means one accidentally-committed secret survives every deletion short of a
+history rewrite and force-push.
+
+The hybrid encryption split answers the remaining objection. Concerns §10 warns
+against a third party holding the agent's memory; under this split GitHub holds the
+owner's preferences and job definitions in the clear — useful, low-sensitivity,
+worth reading as diffs — and everything genuinely radioactive as ciphertext.
+
+**Costs.**
+- Key management becomes real: the `age` private key must exist outside the repo,
+  be backed up somewhere the repo is not, and appear in the revocation runbook.
+- An untested restore is not a backup. Restore-from-clone is a `cleo doctor` check and
+  a launch-checklist line.
+- Encrypted snapshots are opaque to GitHub's UI by design; reviewing task history
+  happens in Cleopatra, not on github.com.
+
+**Supersedes.** Concerns §10's blanket prohibition on syncing state to a third
+party, for the plaintext tier only.
+
+---
+
+### D-07 — Three storage tiers, by consequence of loss **[resolved]**
+
+**Decision.**
+
+| Tier | Contents | Store | Lost on wipe? |
+|---|---|---|---|
+| Durable | profile, skills, jobs, memory docs, audit ledger | SQLite + git | no |
+| Operational | tasks, sessions, messages, quota ledger | SQLite, snapshotted to git | last snapshot only |
+| Ephemeral | working context, caches, scratch, container volumes | local disk, no backup | yes, harmlessly |
+
+**Because.** This is the owner's own framing — back up what hurts to lose, let the
+rest be disposable — and it maps cleanly onto concerns §9's namespace separation.
+
+---
+
+## Model, quota & cost
+
+### D-08 — Budgets are denominated in quota, not dollars **[settled]**
+
+**Decision.** Cleopatra runs on a Claude subscription. There is no per-task dollar
+figure to enforce, so every ceiling is expressed in units that are actually
+observable: **turns**, **tokens**, **wall-clock seconds**, **tasks per window**, and
+**share of the rolling usage window consumed**. Any dollar figure shown in the UI is
+labelled as an estimate and never used as a gate.
+
+**Because.** The concerns doc's cost machinery assumed API-key billing with cost
+fields in the runner's JSON output. Under subscription auth that number is imputed
+at best and absent at worst. A budget ceiling that cannot be measured is not a
+control; it is a comment.
+
+**Costs.** Anomaly detection (concerns §11) loses its cleanest signal. It is
+re-based on token counts and turn counts per job, which are observable and stable
+enough to alert on.
+
+**Supersedes.** Every `--max-budget-usd` reference and every dollar-denominated cap
+in concerns §7 and §11.
+
+---
+
+### D-09 — The quota governor reserves headroom for the human **[resolved]**
+
+**Decision.** Cleopatra and the owner draw from the same rolling usage windows.
+The governor therefore:
+
+- Tracks consumption per window and projects exhaustion.
+- Holds a **reserve floor** (default 30% of the window) that background work may
+  not touch. Past it, scheduled and heartbeat tasks queue; owner-initiated chat
+  still runs.
+- Prefers the cheapest viable tier as the window fills, and defers deferrable work
+  to the next window rather than degrading quality silently.
+- Says so in chat when it defers something. Silent deferral is indistinguishable
+  from a bug.
+
+**Because.** Concerns §11 already identifies the failure — "an enthusiastic
+overnight loop can rate-limit your own morning" — but leaves it as a warning. Under
+D-08 it is the *only* budget that exists, so it needs a mechanism.
+
+---
+
+## Channels & interaction
+
+### D-10 — Telegram and Discord are both first-class from the start **[settled]**
+
+**Decision.** Both adapters ship in Phase 0 against one shared channel interface.
+Neither is a "later channel."
+
+**Because.** Owner requirement. Building two adapters against the interface from day
+one also proves the interface is real, which is the whole justification for the
+gateway pattern in blueprint §1 — a channel abstraction with one implementation is
+an untested assumption.
+
+**Costs.** Two bot tokens, two allowlists, two rate limiters, two rendering paths
+for the cartouche, two sets of platform formatting limits. Doubles the
+channel-authentication surface in concerns §3; both get the same treatment.
+
+**Supersedes.** Blueprint §2 "One chat channel done well."
+
+---
+
+### D-11 — The cartouche is Approve / Deny **[settled]**
+
+**Decision.** No Edit button. To change a payload, deny it and re-instruct.
+
+**Because.** Owner requirement, and it removes a genuinely awkward problem: Edit
+implied a payload editor for every payload type, and had no coherent form inside a
+Telegram or Discord inline keyboard. Deny-and-re-instruct is one more round trip and
+zero ambiguity about what was approved.
+
+**Costs.** Slightly more friction on near-miss payloads. Acceptable — the cartouche
+is meant to be deliberate.
+
+**Supersedes.** Design §8 and §9's three-button cartouche.
+
+---
+
+### D-12 — Email integration is removed entirely **[settled]**
+
+**Decision.** No email reading, drafting, sending, or Gmail push triggers. The
+capability is out of scope, not deferred.
+
+**Because.** Owner requirement.
+
+**Consequences that had to be repaired.**
+- Email was the concerns doc's canonical prompt-injection vector. The threat model
+  is unchanged in substance but re-pointed at what now carries untrusted content:
+  **fetched web pages, downloaded documents and PDFs, RSS items, webhook payloads,
+  forwarded chat messages, and filenames.** The attack is identical; only the
+  envelope changed.
+- Email-send was also the canonical tier-3 example. Replaced by D-03's list, headed
+  by messaging a non-owner human on Telegram or Discord.
+- The morning digest loses "inbox highlights" and is now: calendar, watch-list
+  changes, follow-ups due, overnight agent activity, and the ops footer.
+- Gmail push via Pub/Sub is gone, which incidentally removes the last thing that
+  wanted a public HTTPS endpoint. See D-13.
+
+**Supersedes.** Blueprint §5 email bullet, §3 Gmail push, Phase 3's email drafts;
+concerns §2's email examples and §4's Gmail scope guidance.
+
+---
+
+### D-13 — Everything is outbound-only; no public endpoint exists **[resolved]**
+
+**Decision.** Telegram and Discord both connect by long-polling / gateway websocket,
+never webhook mode. Inbound triggers that would need a public URL are either
+converted to a pull model or dropped. Nothing binds to anything but `127.0.0.1`.
+
+**Because.** Webhook mode needs a publicly reachable HTTPS endpoint, which concerns
+§6 and blueprint §9 forbid outright. With email gone (D-12), no remaining
+requirement needs one, so the conflict resolves cleanly instead of being traded off.
+
+**Costs.** Marginally higher latency and a persistent outbound connection per
+channel. Irrelevant at this scale.
+
+---
+
+### D-14 — Undo and Revert are different mechanisms with different names **[resolved]**
+
+**Decision.**
+
+- **Undo** — for actions the owner takes in the UI while present. Executes
+  immediately, offers a 5–10 second Undo, then commits. Unchanged from design §5.
+- **Revert** — for tier-2 actions Cleopatra takes unattended. Reports what she did,
+  and attaches a **Revert** control that stays live for as long as the action is
+  technically reversible, not for ten seconds. Appears on the action's chat message,
+  its task row, and its audit entry.
+
+**Because.** Design §5's "undo over confirm" is a presence-assuming pattern; a
+calendar event created at 03:00 has nobody watching a toast. Two different problems
+were sharing one word. Splitting them also satisfies design §10's rule that one
+action has exactly one verb across the product — which the merged version violated.
+
+**Costs.** Tier-2 tools must declare their inverse operation, or declare themselves
+irreversible and be re-tiered. This is a useful forcing function, not overhead.
+
+---
+
+### D-15 — Approval expiry pauses during quiet hours **[resolved]**
+
+**Decision.**
+
+- Default expiry is **24 hours of waking time**. The clock **pauses during quiet
+  hours** and resumes when they end.
+- Expiry always resolves to **deny**. There is no configuration that lets an
+  approval expire into approval.
+- On expiry Cleopatra edits the original card to its resolved state
+  ("⌛ Expired — not sent"), reports it in the next digest, and offers one-tap
+  **Re-request**.
+- A task may declare a **hard deadline** that overrides the pause, shown on the card
+  as an absolute time ("must go before 09:00 Thu"). Lapsing a hard deadline still
+  denies.
+
+**Because.** The original 6-hour expiry plus silent quiet-hours notifications meant
+an approval could arrive at 23:00, be silenced by design, and auto-deny before the
+owner woke — a mechanism whose only reachable outcome overnight was failure.
+Auto-deny is fail-safe, so this was an annoyance rather than a hazard, but a control
+that always fires the same way is not a control.
+
+---
+
+### D-16 — Voice may initiate; voice may never approve tier 3 **[resolved]**
+
+**Decision.** Spoken commands can start any task and can confirm tier-2 actions via
+verbatim read-back. Tier-3 approval is **only** ever granted through the visual
+cartouche, in the Control UI or in a chat channel. Cleopatra's spoken response is
+"I've put it in your approvals" — never "shall I send it?"
+
+**Because.** Two independent reasons, either sufficient. First, the tier-3 rule is
+that the owner approves the **exact final payload** — the literal text and
+recipient, not a summary of intent. That guarantee cannot be delivered acoustically:
+nobody verifies a 400-word payload by ear, and a spoken summary is precisely the
+thing the rule exists to forbid. Second, voice is the least authenticated channel in
+the system — anyone within earshot, a recording, a television — and tier 3 is where
+authentication matters most. The blueprint's own "fresh, exact spoken confirmation"
+mitigation raises the bar on replay but does nothing about payload verification.
+
+**Costs.** Fully hands-free irreversible actions are impossible by construction.
+That is the intended outcome.
+
+**Supersedes.** Blueprint §2's voice-confirmation pattern for tier-3 actions.
+
+---
+
+## Design
+
+### D-17 — Full neon aesthetic; the anti-pattern list is replaced, not deleted **[settled]**
+
+**Decision.** The Control UI adopts the luminous "AI command center" look: emissive
+glow, gradient fields, an animated presence orb, particle depth, hero stat tiles,
+and animated meters. Design §12's anti-pattern list is replaced by a much shorter
+one (D-19).
+
+**Because.** Owner requirement, chosen with the trade-off stated. This is a personal
+tool whose owner has to enjoy looking at it every day; "calm technology" is a
+defensible default, not a moral position, and it loses to the person who owns the
+machine.
+
+**Costs.** Design §1's "calm technology" and "content first, chrome last" principles
+no longer describe the product and have been rewritten rather than left to rot.
+Decorative motion is now permitted, which makes the `prefers-reduced-motion`
+implementation load-bearing rather than polite — see D-19.
+
+**Supersedes.** Design §1 principles 1, 2, 3 and 6; §2's "no neon gradients"
+prohibition; §7's motion restrictions; §12's anti-pattern list.
+
+---
+
+### D-18 — The neon has an identity: lapis and gold, not generic cyan **[resolved]**
+
+**Decision.** The glow system uses exactly two emissive hues — **Egyptian blue
+lapis** (`#4C6FFF` core) and **Egyptian gold** (`#F5C24B`) — plus status colors.
+No cyan, no magenta, no purple. The wordmark is set in a classical Roman capital
+face (Cinzel) with an aura; UI is Inter; data is JetBrains Mono. The presence orb
+encodes agent state rather than decorating.
+
+**Because.** The failure mode of the neon direction is looking like every other AI
+dashboard: cyan-on-purple, generic, anonymous. Lapis and gold is the actual palette
+of the thing the product is named after, it is already half-present in the original
+Egyptian-blue accent, and antiquity rendered in light is a look nobody else is
+running. The orb earns its place twice — it is the most decorative object in the
+product *and* the fastest way to read system state from across the room.
+
+**Costs.** Two emissive hues is a tighter constraint than "neon" usually implies and
+will occasionally feel limiting. That constraint is what keeps it from looking
+templated.
+
+---
+
+### D-19 — Four rules survive the redesign **[resolved]**
+
+**Decision.** However luminous the surface gets, these hold:
+
+1. **WCAG 2.2 AA contrast floors, verified in CI.** Glow is decoration painted
+   *behind* text; the text/background token pair still has to pass. Neon that fails
+   contrast is just unreadable neon.
+2. **`prefers-reduced-motion` collapses all ambient motion** — orb breathing,
+   particles, gradient sweeps, pulses — to static states. Non-negotiable, and now
+   more important than before, because there is far more motion to collapse.
+3. **Full keyboard operability with visible focus.** Focus rings get the aura
+   treatment; they do not get quieter.
+4. **No dark patterns in the cartouche.** Approve and Deny keep equal visual weight.
+   Deny is never dimmer, never smaller, never gray-on-gray. No countdown-pressure
+   styling. This is a safety control wearing a design costume, and it is the one
+   place the aesthetic yields.
+
+Additionally: every number displayed is real telemetry with a source the user can
+click through to. The tiles may glow; they may not invent.
+
+**Because.** These four are not taste. Three are accessibility obligations that
+survive any visual direction, and the fourth is the mechanism that makes the entire
+tier-3 approval system meaningful. Everything else in the old anti-pattern list was
+aesthetic preference and has gone.
+
+---
+
+### D-20 — Navigation is eight grouped destinations **[resolved]**
+
+**Decision.** The left rail carries eight destinations in three groups:
+
+- **Operate** — Home · Chat · Approvals
+- **Inspect** — Tasks · Jobs · Memory · Logs
+- **Settings** (pinned bottom)
+
+**Because.** The original "exactly six" left two specified surfaces homeless:
+scheduled job *definitions* (which the blueprint makes central and the design doc
+writes microcopy for) and the Digest screen. Tasks-as-specified shows runs, not
+definitions, so folding jobs into it would have lost the create/edit/pause surface
+the blueprint requires. Home absorbs the Digest and becomes the neon centerpiece.
+Grouping keeps the rail scannable at eight without nesting past one level.
+
+**Supersedes.** Design §4 "exactly six destinations."
+
+---
+
+## Corrections
+
+### D-21 — Blueprint §11 said "Phase 6" **[resolved]**
+
+There are six phases numbered 0 through 5. The release gate is **Phase 5**. Fixed.
+
+---
+
+## Scope & setup — second round
+
+### D-22 — Calendar stays, read and write **[settled]**
+
+**Decision.** Google Calendar survives the email cut. Reads are tier-1; event
+creation and modification are tier-2 with a Revert.
+
+**Because.** Calendar is the backbone of the morning digest — without it the digest
+is weather, follow-ups and agent activity, which is not worth waking up for. The
+OAuth cost that made email expensive buys much more here, and the injection surface
+is far smaller: an event title is a few dozen characters, not an attacker-authored
+document. Treat invite text as untrusted content anyway (§2).
+
+**Costs.** One Google OAuth app, two scopes, a token refresh path, and a revocation
+runbook entry. Calendar is now the only cloud personal-data integration in the
+product, which makes it the only one whose outage matters.
+
+---
+
+### D-23 — Voice is output only **[settled]**
+
+**Decision.** Cleopatra can *speak* — read the digest or a reply aloud on demand —
+and cannot *listen*. No wake word, no microphone anywhere, no two-way talk mode, no
+outbound calls, no paired-device mic, no STT.
+
+**Because.** Owner requirement, and it deletes an entire category of problem rather
+than mitigating it. D-16 built a careful rule about voice never granting tier-3
+approval; with no voice input, the rule has nothing to govern and the whole
+voice-authentication surface — anyone in earshot, replay, a television — ceases to
+exist. Output-only keeps the pleasant part at a fraction of the cost.
+
+**Implementation.** Control UI reads aloud via the browser's Web Speech API (zero
+dependencies). Where an actual audio file is needed — a voice note pushed to
+Telegram or Discord — the gateway synthesises with the Windows speech API, which is
+offline and adds no third party. A cloud TTS provider is an optional quality upgrade
+and an explicitly recorded new third party if ever taken.
+
+**Supersedes.** D-16, which is now moot but stays on the record: if voice input is
+ever added, its rule is already written.
+
+---
+
+### D-24 — Browser automation is contained and never authenticated **[settled]**
+
+**Decision.** Playwright runs in its own container with a throwaway profile. It
+reads public pages, follows links, fills public forms, and screenshots. It logs into
+nothing — not the owner's accounts, and not accounts created for her.
+
+**Because.** The value of browsing is reaching sites without APIs; the danger is
+holding a session an injected page can steal. Removing all credentials removes the
+prize, so a hostile page that fully compromises the browser container gets a
+throwaway profile and a scratch volume. This is the single cheapest large risk
+reduction available in the whole design.
+
+**Costs.** Anything behind a login is out of reach. When that bites, the answer is a
+deliberate, separately-recorded decision, not a quiet exception.
+
+---
+
+### D-25 — She runs under the owner's Windows account **[settled]**
+
+**Decision.** No dedicated low-privilege account. Cleopatra runs as the owner, with
+the tier list (D-03) as the boundary.
+
+**Because.** Owner requirement, and consistent with D-02: a separate account would
+hide exactly the per-user application installs she is meant to drive. The blast
+radius is the owner's machine and everything on it, which the blast-radius inventory
+(Concerns §16) now has to state plainly rather than imply.
+
+**Costs.** `%USERPROFILE%\.ssh`, browser profiles, and credential directories are
+reachable by the OS and blocked only by the tier list. That list is therefore a
+security control, not a convenience, and its enforcement needs test coverage equal
+to the approval flow's. Never run the service elevated.
+
+---
+
+### D-26 — Local app control is CLI and launching, not GUI automation **[settled]**
+
+**Decision.** She may run executables, scripts and CLI tools, and may launch
+installed applications with arguments (open this file in that program). She may
+**not** drive graphical interfaces — no synthetic clicks, no keystroke injection, no
+UIAutomation, no AutoHotkey.
+
+**Because.** Owner requirement, and it happens to be the right engineering call.
+Every permitted action is a command line: deterministic, idempotent-checkable,
+loggable verbatim in the audit ledger, and showable *exactly* in an approval card —
+which is what tier 3 requires. GUI automation satisfies none of those. It breaks on
+any UI change, can't be represented honestly to a human for approval ("she will
+click near here"), and is the least testable thing in the box.
+
+**Costs.** Applications with no command-line surface are out of reach. Accepted.
+
+**Consequence.** No UI-automation dependency enters the stack — no pywinauto, no
+AutoHotkey, no UIAutomation bindings. Host control is `child_process` and nothing
+more.
+
+---
+
+### D-27 — Remote access via Tailscale **[settled]**
+
+**Decision.** The gateway binds to loopback **and** the Tailscale interface. The
+Control UI is reachable from the owner's phone and laptop anywhere, over WireGuard,
+with nothing publicly exposed.
+
+**Because.** Owner requirement, and the only option that satisfies both "I want to
+look at the dashboard" and Concerns §6. Chat already works from anywhere; this is
+about the visual surface, which is a stated priority (D-17).
+
+**Costs.**
+- A new interface to get wrong. `cleo doctor` must assert the bind set is exactly
+  {loopback, tailscale0} and nothing else — a bind to `0.0.0.0` that *happens* to
+  include Tailscale is the failure mode, and it looks identical from the phone.
+- Tailscale is now a dependency and a third party holding the coordination layer
+  (not traffic). Worth stating; it is a widely-audited one.
+- UI auth and origin checks matter more, not less: "it's on my tailnet" is the same
+  bad argument as "it's on localhost" (Concerns §6).
+
+---
+
+### D-28 — Build order: vertical slice, then the phases **[settled]**
+
+**Decision.** Before Phase 0, a deliberately throwaway spike — **Phase S** — that
+gets one message end to end: Telegram → allowlist → `claude -p` → reply, with a
+SQLite task row and a structured log. Then the phases proceed as written, with
+Phase 0 rebuilding the spike properly rather than growing it.
+
+**Because.** Owner requirement. A week of building an echo bot before the first real
+reply is a good way to discover a wrong assumption late; getting one path working
+end to end surfaces the runner's actual behaviour — output shape, session handling,
+latency, subscription auth quirks — while it is still cheap to react to.
+
+**The one hard rule for the spike.** It gets **no tools at all**:
+`--allowedTools` empty, no host execution, no sandbox, no writes. The tier engine
+does not exist yet, and the moment of maximum temptation to "just let it run a
+command to see if it works" is precisely when nothing is there to stop it. A spike
+that can only talk is a spike that cannot hurt anything.
+
+**Costs.** Some throwaway work, deliberately. The spike is not a foundation and must
+not be treated as one — Phase 0's gate still has to be met by code that was written
+to meet it.
+
+---
+
+### D-29 — The CLI's real flag surface, verified **[resolved]**
+
+Checked against the installed `claude` **2.1.241**. This closes the open item and
+corrects two things the earlier documents assumed:
+
+| Assumed | Reality |
+|---|---|
+| `--max-turns` | **Does not exist.** Turn caps must be enforced by the wrapper counting turns in the `stream-json` stream and killing the child. |
+| `--max-budget-usd` | **Exists** (`--print` only). Kept as a secondary belt; D-08 still stands, because its behaviour under subscription auth is unverified and a dollar cap that silently never fires is worse than none. |
+| effort control | **`--effort low\|medium\|high\|xhigh\|max` exists.** The router's `{model, effort}` output maps directly onto `--model` and `--effort` — §7 is buildable as written rather than approximated. |
+| subscription headless auth | **`claude setup-token`** creates a long-lived token for exactly this use. This is the supported path for D-01 and should be what onboarding walks through. |
+| our `doctor` command | `claude doctor` already exists. Ours is namespaced as **`cleo doctor`** — no rename needed, but the docs must not say "run `doctor`" unqualified. |
+
+Confirmed present and safe to depend on: `--print`, `--output-format
+text\|json\|stream-json`, `--input-format`, `--allowedTools`, `--disallowedTools`,
+`--model`, `--effort`, `--permission-mode`, `--resume`, `--session-id`,
+`--fork-session`, `--settings`, `--mcp-config`, `--strict-mcp-config`,
+`--append-system-prompt`, `--add-dir`, `--agents`. Pin this version (Concerns §14)
+and re-verify on every upgrade; a flag disappearing is exactly how a silent security
+regression enters.
+
+---
+
+### D-30 — All four workload categories are in scope **[settled]**
+
+**Decision.** Daily briefing and reminders, research and monitoring, dev work on
+this machine, and personal ops / file wrangling — all four.
+
+**Because.** Owner requirement. Recorded because it changes priorities rather than
+features: two of the four (dev work, personal ops) sit entirely behind the tier
+engine and host execution, which the phase sequence places at Phase 3. Half of what
+Cleopatra is *for* is therefore gated on Phase 3, and its schedule should be read
+that way.
+
+**The adjacency to watch.** "Research and monitoring" and "dev work on this machine"
+in the same product is precisely the dangerous pair: she reads attacker-authored web
+content *and* runs commands on the owner's machine. They must never be the same run
+(§5's profile table), and the boundary suite is the test that proves it. If any
+single feature request ever seems to need both at once, that request is the bug.
+
+---
+
+## Structural resolutions — closing the review gaps
+
+The verification pass found four mechanisms the documents assumed but never
+specified, plus one contradiction. Resolved here so the implementation plan has no
+holes to fall into.
+
+### D-31 — The gateway is an MCP server, and the only one **[resolved]**
+
+**Decision.** Cleopatra's capabilities are not native Claude Code tools. They are MCP
+tools served by the gateway process itself. Every runner invocation is:
+
+```
+claude -p --strict-mcp-config --mcp-config <gateway-mcp.json>
+        --allowedTools "mcp__cleo__<tools for this profile>"
+        --disallowedTools "Bash Write Edit Read Glob Grep WebFetch WebSearch"
+        --model <router> --effort <router> --output-format stream-json
+```
+
+Native file, shell, and web tools are denied outright. Anything Cleopatra can do
+arrives back in the gateway as an MCP request, where the tier engine runs *before*
+anything executes.
+
+**Because.** The tier engine, the read/act boundary, and the audit ledger all assume
+the gateway sees every capability call before it happens, and nothing said how. Of
+the three mechanisms Claude Code offers — `--allowedTools` patterns, `PreToolUse`
+hooks, and MCP — only MCP puts the gateway *in the call path* rather than adjacent to
+it. `--strict-mcp-config` (verified present, D-29) makes it airtight: no other
+server can be loaded, including by anything the model reads.
+
+**What it collapses.** One mechanism answers four questions at once:
+- The profile table (§5) becomes a per-profile MCP tool list — data, not code paths.
+- The audit ledger writes at the MCP boundary, so "every consequential action is
+  logged" is structural rather than remembered at each call site.
+- Sandbox containers are reachable *only* through gateway-owned tools, so the
+  untrusted boundary is enforced in exactly one place and the boundary suite has one
+  thing to test.
+- Third-party MCP servers (Concerns §8) are proxied by the gateway rather than
+  connected directly by the runner, so they inherit tiering and logging for free.
+
+**Costs.** Every capability is now an MCP tool with a schema — more upfront
+ceremony than calling a function. That ceremony is the audit trail, so it is the
+feature. Also: `PreToolUse` hooks remain available as a cheap second belt and should
+be configured to hard-deny the native tools, in case an `--allowedTools` typo ever
+lets one through.
+
+---
+
+### D-32 — Pending approvals kill the child and resume by session ID **[resolved]**
+
+**Decision.** When a run requests a tier-3 action, the gateway records the approval
+with the run's `session_id`, returns a "pending" result to the MCP call, and lets the
+child process exit. On decision, a fresh `claude --resume <session_id>` continues the
+work with the outcome injected as the tool result — approved with the payload,
+denied with the reason, or expired.
+
+**Because.** Approvals live up to 24 waking hours (D-15). Holding a child process
+that long costs memory for nothing, dies on every service restart, and cannot survive
+a reboot — which on a personal Windows machine is a weekly event, not an edge case.
+`--resume` and `--session-id` both exist (D-29), so the durable option is also the
+available one.
+
+**Costs.** Resuming re-reads the session's context, which consumes quota. Budget one
+resume per approval and count it in the task's usage; a task with many tier-3 actions
+is a task that should have batched them, and the accounting will show that.
+
+**Consequence.** `approvals` needs `session_id`, `tool_call_id`, `payload`,
+`tier`, `profile`, `expires_at`, `quiet_hours_paused_ms`, and `decision`. Restart
+recovery reads pending approvals and does *not* re-run their tasks.
+
+---
+
+### D-33 — The task state machine **[resolved]**
+
+**Decision.** Eleven states, not four:
+
+```
+queued ──▶ routing ──▶ running ──┬──▶ done
+   ▲                    │  ▲     ├──▶ failed ──▶ queued   (retry, bounded)
+   │                    │  │     └──▶ cancelled
+   │                    │  └───────── steering  (note injected, resumes)
+   │                    ▼
+   │            awaiting_approval ──┬──▶ running   (approved, --resume)
+   │                    │           ├──▶ cancelled (denied)
+   │                    │           └──▶ expired
+   └──── deferred_quota ◀── (governor refuses dequeue)
+                        └──▶ paused (owner, /pause)
+```
+
+**Because.** The documented `queued → running → done/failed` cannot express the
+features already specified: approvals pause a run (D-32), the quota governor defers
+work without failing it (D-09), long tasks are steerable and stoppable mid-flight
+(Blueprint §8), and expiry is a distinct outcome from denial (D-15). Every one of
+those is a state the UI must render and the queue must recover into after a restart.
+
+**Costs.** More transitions to test. Each legal transition gets a unit test; illegal
+ones must throw rather than silently pass — a task that moves from `expired` back to
+`running` is exactly the bug that sends a message the owner declined.
+
+---
+
+### D-34 — Control UI auth: password, argon2, signed cookie **[resolved]**
+
+**Decision.** A password set during onboarding, hashed with argon2id into the DPAPI
+store. Login issues a signed, `HttpOnly`, `SameSite=Strict` session cookie. Every
+request additionally checks `Origin`/`Host` against an allowlist of the loopback and
+Tailscale origins. Sessions expire and are revocable from Settings.
+
+**Because.** "Behind auth even locally" appears four times across the documents and
+was never given a mechanism. Tailscale identity is deliberately *not* the only
+factor: a compromised device on the tailnet is still on the tailnet, which is exactly
+the argument Concerns §6 already makes about localhost. Defence in depth means the
+network boundary and the auth boundary fail independently.
+
+**Costs.** One more secret for the owner to hold, and a login screen on a personal
+tool. Both are cheap next to a browser tab on the tailnet reaching the approval queue.
+
+---
+
+### D-35 — Voice notes are transcribed; that is not "voice input" **[resolved]**
+
+**Decision.** Voice notes sent to Telegram or Discord are transcribed locally
+(Whisper, offline) and treated as the message body, so mention detection and slash
+commands work on them exactly as OpenClaw does it. This does **not** reopen D-23:
+there is still no microphone, no wake word, no ambient listening, and no
+speech-originated tier-3 approval.
+
+**Because.** D-23 removed ambient listening and acoustic approval. A voice note is
+neither — it is a message the owner deliberately recorded, sent, and authenticated
+through the channel allowlist, and refusing it would be an odd gap in a chat-first
+product. The blueprint already specified it; the contradiction was in the wording of
+D-23, not in the intent.
+
+**Costs.** A local Whisper model (~1GB) and its inference time. No third party, no
+API key, nothing leaves the machine — which is why local is the only acceptable form.
+
+**Reversible.** If the transcription quality disappoints, dropping it costs one
+adapter branch and a "type it instead" reply.
+
+---
+
+## Still open
+
+- **[open] Google Cloud project for calendar.** D-22 needs an OAuth client. Whose
+  project, which consent screen, and where the refresh token lives are setup details
+  for the onboarding wizard.
+- **[open] State repo location.** D-06 assumes a private GitHub repo; the account and
+  repo name are unset, and the `age` key's offline backup location is undecided.
+- **[open] Quiet hours, timezone, digest time.** Config with sensible defaults
+  (Europe/Kyiv, 07:00 digest, 22:00–08:00 quiet) — confirm at onboarding rather than
+  guess in code.
+- **[open] Cloud TTS.** D-23 defaults to the offline Windows voice. Whether the
+  quality is good enough to live with, or worth adding a paid third party for, is a
+  judgement to make after hearing it.
+
+---
+
+*This log is append-mostly. Superseding a decision means adding a new one that says
+so, not editing the old one silently — the reasoning that turned out to be wrong is
+the useful part.*

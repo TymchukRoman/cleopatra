@@ -1,0 +1,70 @@
+# Cleopatra
+
+Single-user, self-hosted personal AI agent. Native Windows service, Claude Code CLI
+as the engine, Telegram + Discord as the interface, neon Control UI.
+
+## Documents — read before changing behaviour
+
+| File | What it governs |
+|---|---|
+| `docs/cleopatra-decisions.md` | Binding decisions. **Wins on any conflict.** |
+| `docs/cleopatra-feature-blueprint.md` | Feature surface |
+| `docs/cleopatra-security-concerns.md` | Constraints and threat model |
+| `docs/cleopatra-design-requirements.md` | UI/UX and the neon system |
+| `docs/cleopatra-tech-stack.md` | Stack, topology, enforcement points |
+| `docs/superpowers/plans/` | Roadmap and per-phase plans |
+
+Decisions are referenced as `D-nn` throughout the code and docs. When you change
+something a decision governs, update the decision — do not silently diverge.
+
+## Invariants — never violate these
+
+1. **No profile both reads untrusted content and executes on the host.** (D-02)
+   This is *the* security model. Everything else supports it.
+2. **All capability goes through the gateway MCP server.** Native `Bash`, `Write`,
+   `Edit`, `Read`, `Glob`, `Grep`, `WebFetch`, `WebSearch` are denied on every
+   runner invocation. (D-31)
+3. **Untrusted content leaves the sandbox only as a schema-validated extract.**
+   A free-text `summary` field is a smuggling channel — typed fields only. (Concerns §2)
+4. **Tier 3 requires the exact payload and an Approve/Deny cartouche.** No Edit, no
+   bulk approve. (D-11)
+5. **Bind set is exactly loopback + Tailscale**, asserted by interface list. (D-27)
+6. **Host control is `child_process` only.** No GUI automation dependency ever
+   enters this tree. (D-26)
+7. **The browser is never authenticated.** (D-24)
+8. **Budgets are turns/tokens/wall-clock, never dollars as a gate.** (D-08)
+9. **Secrets never enter prompts or logs.** Pino `redact` is configured at logger
+   construction; there is no code path around it. (Concerns §10)
+
+## Engine facts (verified against `claude` 2.1.241 — re-verify on upgrade)
+
+- **`--max-turns` does not exist.** Turn/token ceilings are enforced by the wrapper
+  parsing `stream-json` and killing the child.
+- `--effort low|medium|high|xhigh|max` exists — the router maps onto it directly.
+- `--strict-mcp-config` is what makes D-31 airtight.
+- **Never use `--bare`** — it forces `ANTHROPIC_API_KEY` auth and breaks the
+  subscription login this project depends on.
+- The stream emits `rate_limit_event` with `{status, resetsAt, rateLimitType}`.
+  The quota governor reads window state rather than inferring it.
+- Auth is `claude.ai` / pro. `total_cost_usd` *is* reported but is imputed — record
+  and display it, never gate on it.
+
+## Conventions
+
+- TypeScript strict ESM, Node 22+ (LTS preferred for the service — see
+  `docs/spike-findings.md`).
+- `packages/shared` holds types and Zod schemas used by both gateway and UI.
+- Tests are `packages/*/test/**/*.test.ts`, run with `npm test`.
+- Write the failing test first. Security controls without a test that fails first
+  are decoration.
+- Pin every dependency to an exact version. Auto-update is off. (Concerns §14)
+- Fixtures in `tests/fixtures/stream-json/` are real captured CLI output — use them
+  instead of spending quota in tests.
+
+## Commands
+
+```bash
+npm test              # vitest
+npm run typecheck     # tsc --build --force
+npm run build         # tsc --build
+```
