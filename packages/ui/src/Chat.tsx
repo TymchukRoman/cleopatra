@@ -13,6 +13,8 @@ import { speak, speechSupported, stopSpeaking } from './speech.js';
  * product, and a UI that hints otherwise would be lying about what it does.
  */
 
+type Link = 'connecting' | 'open' | 'lost';
+
 interface Message {
   role: 'you' | 'cleopatra';
   text: string;
@@ -25,6 +27,7 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  const [link, setLink] = useState<Link>('connecting');
   const socketRef = useRef<WebSocket | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -32,6 +35,9 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const socket = new WebSocket(`${protocol}://${window.location.host}/api/chat`);
     socketRef.current = socket;
+    let everOpened = false;
+
+    socket.onopen = () => { everOpened = true; setLink('open'); };
 
     socket.onmessage = (event: MessageEvent<string>) => {
       const { type, data } = JSON.parse(event.data) as { type: string; data: unknown };
@@ -66,7 +72,25 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
       if (type === 'done' || type === 'error') setBusy(false);
     };
 
-    socket.onclose = () => setBusy(false);
+    /**
+     * A dropped socket must never be silent.
+     *
+     * Sessions live in memory, so restarting the gateway invalidates every
+     * browser session. The server then refuses the upgrade and the browser reports
+     * a bare 1006 with no reason — which, swallowed, looks to the person typing
+     * like the app simply ignoring them. It has to say what happened.
+     */
+    socket.onclose = () => {
+      setBusy(false);
+      setLink('lost');
+      if (!everOpened) {
+        setMessages((prev) => [...prev, {
+          role: 'cleopatra',
+          text: 'I could not open the connection. That usually means the gateway restarted and signed you out — reload and sign in again.',
+          error: true,
+        }]);
+      }
+    };
     return () => socket.close();
   }, []);
 
@@ -76,6 +100,14 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     e.preventDefault();
     const text = draft.trim();
     if (!text || busy || !socketRef.current) return;
+    if (link !== 'open') {
+      setMessages((prev) => [...prev, {
+        role: 'cleopatra',
+        text: 'Not connected. Reload the page and sign in again.',
+        error: true,
+      }]);
+      return;
+    }
 
     setMessages((prev) => [...prev, { role: 'you', text }, { role: 'cleopatra', text: '' }]);
     socketRef.current.send(JSON.stringify({ prompt: text }));
@@ -128,14 +160,23 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
         <input
           type="text"
           value={draft}
-          placeholder={engineReady ? 'Say something…' : 'Connect Claude first'}
+          placeholder={
+            link === 'lost' ? 'Disconnected — reload to sign in again'
+              : link === 'connecting' ? 'Connecting…'
+              : engineReady ? 'Say something…' : 'Connect Claude first'
+          }
           aria-label="Message"
-          disabled={!engineReady}
+          disabled={!engineReady || link !== 'open'}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <button className="btn" type="submit" disabled={!draft.trim() || busy || !engineReady}>
-          {busy ? 'Thinking…' : 'Send'}
+        <button className="btn" type="submit" disabled={!draft.trim() || busy || !engineReady || link !== 'open'}>
+          {busy ? 'Thinking…' : link === 'lost' ? 'Disconnected' : 'Send'}
         </button>
+        {link === 'lost' && (
+          <button className="btn btn-quiet" type="button" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        )}
       </form>
     </div>
   );
