@@ -4,7 +4,8 @@ import { api, Unauthorized, type CapabilityReport, type Health, type Summary } f
 import { Orb } from './Orb.js';
 import { Capabilities } from './Capabilities.js';
 import { StatTiles, QuotaMeter, Sparkline } from './Metrics.js';
-import { TasksView, LogsView, JobsView, MemoryView, ApprovalsView, Loading } from './views.js';
+import { TasksView, LogsView, JobsView, MemoryView, Loading } from './views.js';
+import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
 
 /**
@@ -179,7 +180,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
         {!booting && view === 'chat' && (
           <Chat engineReady={caps.some((c) => c.id === 'engine.claude' && c.state.status === 'ready')} />
         )}
-        {!booting && view === 'approvals' && <ApprovalsView />}
+        {!booting && view === 'approvals' && <Approvals />}
         {!booting && view === 'tasks' && <TasksView />}
         {!booting && view === 'jobs' && <JobsView />}
         {!booting && view === 'memory' && <MemoryView caps={caps} />}

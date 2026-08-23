@@ -41,7 +41,18 @@ export interface AuditEntry {
 
 export interface SecretInfo { name: string; setAt: string }
 
+export interface Cartouche {
+  id: string;
+  tool: string;
+  text: string;
+  buttons: { label: string; action: 'approve' | 'deny'; value: string }[];
+  createdAt: string;
+}
+
 export const api = {
+  approvals: () => json<{ approvals: Cartouche[] }>('/api/approvals'),
+  decideApproval: (id: string, decision: 'approve' | 'deny') =>
+    json<{ ok: true }>(`/api/approvals/${id}/${decision}`, { method: 'POST', body: JSON.stringify({}) }),
   tasks: () => json<{ tasks: TaskRow[] }>('/api/tasks'),
   audit: () => json<{ entries: AuditEntry[] }>('/api/audit'),
   secrets: () => json<{ secrets: SecretInfo[] }>('/api/secrets'),

@@ -299,3 +299,51 @@
 
 .chat-compose { display: flex; gap: var(--space-3); position: sticky; bottom: 0; padding: var(--space-3) 0; background: var(--bg-void); }
 .chat-compose input { flex: 1; }
+
+/* ── the cartouche (Design §2, §8) ─────────────────────────────── */
+
+.cartouche {
+  border: 1px solid var(--gold-600);
+  border-radius: var(--radius-cartouche);
+  padding: var(--space-5);
+  background: var(--bg-surface);
+  box-shadow: var(--glow-gold);
+  margin-bottom: var(--space-5);
+  /* Once, then still. A looping pulse is countdown pressure (Design §12). */
+  animation: cartouche-arrive var(--motion-slow) ease-out 1;
+}
+@keyframes cartouche-arrive {
+  from { transform: scale(.99); opacity: .75; }
+  to   { transform: scale(1);   opacity: 1; }
+}
+
+.cartouche-title {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--gold-400);
+  margin: 0 0 var(--space-4);
+}
+
+/* The exact payload, monospaced so it is read precisely. */
+.cartouche-payload {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  padding: var(--space-4);
+  margin: 0 0 var(--space-4);
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.cartouche-actions { display: flex; gap: var(--space-3); }
+/* Equal weight, both of them. Deny is never quieter than Approve. */
+.cartouche-btn { flex: 1; max-width: 200px; background: var(--bg-raised); color: var(--text-primary); border: 1px solid var(--gold-600); box-shadow: none; }
+.cartouche-btn:hover { border-color: var(--gold-400); box-shadow: var(--glow-gold); }

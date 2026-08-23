@@ -7,6 +7,8 @@ import fastifyWebsocket from '@fastify/websocket';
 import { runClaude, DEFAULT_CAPS, WORKSPACE_DIR } from './runner/run.js';
 import { assertToolsetSafe, ToolsetViolation } from './runner/toolset.js';
 import { route } from './router/router.js';
+import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from './tiers/approvals.js';
+import { renderCartouche, renderResolved } from './channels/cartouche.js';
 import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
 import { SessionStore } from './http/session.js';
 import { SECRET_NAMES, type SecretName } from './secrets/secret-store.js';
@@ -179,6 +181,10 @@ export class Gateway {
     const app = Fastify({ logger: false });
     void log;
     const sessions = new SessionStore();
+    const approvals = new ApprovalBook(store, {
+      ttlWakingMs: DEFAULT_APPROVAL_TTL_MS,
+      quietHours: { start: '22:00', end: '08:00', timezone: 'Europe/Kyiv' },
+    });
     void app.register(fastifyCookie);
     void app.register(fastifyWebsocket);
 
@@ -428,6 +434,40 @@ export class Gateway {
     app.get('/api/audit', async (req) => {
       const q = req.query as { limit?: string };
       return { entries: store.readAudit(Math.min(Number(q.limit ?? 200), 1000)) };
+    });
+
+    /**
+     * Approvals (D-11, D-15).
+     *
+     * The list is rendered through the SAME renderer the chat channels use, so a
+     * rule cannot be honoured in one surface and quietly dropped in another — the
+     * exact-payload guarantee is the point of the whole tier, and it would be
+     * worth nothing if the web view summarised instead.
+     */
+    app.get('/api/approvals', async () => {
+      approvals.tick();      // expire anything past its waking budget first
+      return {
+        approvals: approvals.pending().map((a) => ({
+          id: a.id,
+          tool: a.tool,
+          ...renderCartouche(a, DEFAULT_APPROVAL_TTL_MS),
+          createdAt: a.createdAt,
+        })),
+      };
+    });
+
+    app.post('/api/approvals/:id/:decision', async (req, reply) => {
+      const { id, decision } = req.params as { id: string; decision: string };
+      const body = req.body as { reason?: string } | undefined;
+
+      try {
+        const settled = decision === 'approve'
+          ? approvals.approve(id)
+          : approvals.deny(id, body?.reason ?? 'Denied from the dashboard.');
+        return { ok: true, resolved: renderResolved(settled) };
+      } catch (err) {
+        return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
+      }
     });
 
     app.get('/api/secrets', async () => ({

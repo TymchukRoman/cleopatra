@@ -166,13 +166,3 @@ export function MemoryView({ caps }: { caps: CapabilityReport[] }): ReactElement
     </Empty>
   );
 }
-
-export function ApprovalsView(): ReactElement {
-  return (
-    <Empty title="Nothing waiting on you">
-      When I want to do something irreversible — message someone, delete something
-      outside my workspace, spend money — it stops here and shows you the exact
-      thing it would do.
-    </Empty>
-  );
-}
