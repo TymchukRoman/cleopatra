@@ -1,0 +1,34 @@
+{
+  "capturedAt": "2026-08-23T13:58:13.895Z",
+  "cli": "2.1.241",
+  "fixtures": [
+    {
+      "name": "simple-reply",
+      "lines": 11,
+      "hasResult": true,
+      "note": "Baseline: one turn, short output, clean end_turn.",
+      "real": true
+    },
+    {
+      "name": "refusal-no-tools",
+      "lines": 16,
+      "hasResult": true,
+      "note": "Tools denied. Proves the allowlist is visible in system/init and that a tool-less run degrades to prose rather than erroring.",
+      "real": true
+    },
+    {
+      "name": "long-stream",
+      "lines": 12,
+      "hasResult": true,
+      "note": "Many content_block_delta events — exercises the splitter across chunk boundaries and the streaming path.",
+      "real": true
+    },
+    {
+      "name": "resume",
+      "lines": 11,
+      "hasResult": true,
+      "note": "Continuation via --resume, to confirm session_id round-trips (D-32 depends on this working).",
+      "real": true
+    }
+  ]
+}

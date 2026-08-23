@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [],
+    "deny": [
+      "Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "Read", "Glob", "Grep",
+      "WebFetch", "WebSearch", "Task", "Skill", "ToolSearch", "LSP",
+      "CronCreate", "CronDelete", "CronList",
+      "EnterWorktree", "ExitWorktree",
+      "ListAgents", "SendMessage", "PushNotification", "RemoteTrigger",
+      "Monitor", "TaskOutput", "TaskStop",
+      "ScheduleWakeup", "ReportFindings", "DesignSync",
+      "Artifact", "AskUserQuestion", "SendUserFile", "EndConversation",
+      "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"
+    ]
+  },
+  "hooks": {},
+  "enableAllProjectMcpServers": false,
+  "disableAllHooks": true
+}
