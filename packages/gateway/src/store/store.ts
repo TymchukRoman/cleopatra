@@ -133,6 +133,20 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    sql: `
+      -- Dashboard sessions, so a service restart does not sign the owner out.
+      -- The TOKEN is never stored: only its SHA-256, so a stolen database file
+      -- still carries no live session with it (D-34).
+      CREATE TABLE ui_sessions (
+        token_hash TEXT PRIMARY KEY,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_ui_sessions_expiry ON ui_sessions(expires_at);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -401,6 +415,41 @@ export class Store {
     } catch {
       return [];
     }
+  }
+
+  // ---- dashboard sessions ---------------------------------------------------
+
+  putSessionHash(tokenHash: string, expiresAt: string): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO ui_sessions (token_hash, expires_at, created_at) VALUES (?, ?, ?)')
+      .run(tokenHash, expiresAt, now());
+  }
+
+  /** Expiry as stored, or null when the hash is unknown. */
+  getSessionExpiry(tokenHash: string): string | null {
+    const row = this.db
+      .prepare('SELECT expires_at FROM ui_sessions WHERE token_hash = ?')
+      .get(tokenHash) as { expires_at?: string } | undefined;
+    return row?.expires_at ?? null;
+  }
+
+  deleteSessionHash(tokenHash: string): void {
+    this.db.prepare('DELETE FROM ui_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  deleteAllSessions(): void {
+    this.db.prepare('DELETE FROM ui_sessions').run();
+  }
+
+  /** Sweeps what has aged out. Cheap, and keeps the table from growing forever. */
+  deleteExpiredSessions(at: string = now()): number {
+    return this.db.prepare('DELETE FROM ui_sessions WHERE expires_at <= ?').run(at).changes;
+  }
+
+  /** Hashes only — there is nothing else in there to list (asserted by a test). */
+  listSessionTokens(): string[] {
+    return (this.db.prepare('SELECT token_hash FROM ui_sessions').all() as { token_hash: string }[])
+      .map((r) => r.token_hash);
   }
 
   recordRejectedSender(channel: string, sender: string): void {

@@ -841,6 +841,17 @@ ones must throw rather than silently pass — a task that moves from `expired` b
 
 ### D-34 — Control UI auth: password, argon2, signed cookie **[resolved]**
 
+> **Amended 2026-08-24: sessions are durable, stored as hashes.** They lived only
+> in memory, on the reasoning that a restart signing you out is fine for a local
+> tool and that a stolen database then carries no live session. The first half did
+> not survive contact with D-01: as a Windows service, Cleopatra restarts on every
+> reboot, upgrade and crash, and each one signed the owner out — surfacing on the
+> chat page as "I could not open the connection", which reads as a broken app
+> rather than an expired session. Only the SHA-256 of the token is now written, so
+> the second half of the reasoning is kept exactly: a stolen database yields
+> hashes, and a hash is not a session. (Also: the password hash is scrypt, not
+> argon2id — see `http/password.ts` for why.)
+
 **Decision.** A password set during onboarding — which under D-36 is now the very
 first thing the UI asks for — hashed with argon2id into the DPAPI store. Login issues a signed, `HttpOnly`, `SameSite=Strict` session cookie. Every
 request additionally checks `Origin`/`Host` against an allowlist of the loopback and

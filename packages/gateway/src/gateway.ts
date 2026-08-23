@@ -19,7 +19,7 @@ import { QuotaGovernor } from './quota/governor.js';
 import { ToolRegistry, ToolNotAvailable, InvalidToolInput } from './mcp/tools.js';
 import { z } from 'zod';
 import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH } from './http/password.js';
-import { SessionStore } from './http/session.js';
+import { SessionStore, DEFAULT_SESSION_TTL_MS } from './http/session.js';
 import { SECRET_NAMES, type SecretName } from './secrets/secret-store.js';
 import { resolve, dirname } from 'node:path';
 import { networkInterfaces } from 'node:os';
@@ -438,7 +438,8 @@ export class Gateway {
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
     // thing that should be writing, and per-request noise is not worth the volume.
     const app = Fastify({ logger: false });
-    const sessions = new SessionStore();
+    // Durable, so a service restart does not sign the owner out (D-01, D-34).
+    const sessions = new SessionStore({ ttlMs: DEFAULT_SESSION_TTL_MS }, store);
 
     void app.register(fastifyCookie);
     void app.register(fastifyWebsocket);

@@ -73,23 +73,27 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     };
 
     /**
-     * A dropped socket must never be silent.
+     * A dropped socket must never be silent — and must say WHICH thing went wrong.
      *
-     * Sessions live in memory, so restarting the gateway invalidates every
-     * browser session. The server then refuses the upgrade and the browser reports
-     * a bare 1006 with no reason — which, swallowed, looks to the person typing
-     * like the app simply ignoring them. It has to say what happened.
+     * The server closes with 1008 and a reason when the session is not valid, and
+     * the browser reports a bare 1006 when it could not connect at all. Those need
+     * different sentences: one is "sign in again", the other is "she is not
+     * running". An earlier version printed the sign-in message for both, which
+     * sent people to re-authenticate against a gateway that was simply down.
      */
-    socket.onclose = () => {
+    socket.onclose = (event: CloseEvent) => {
       setBusy(false);
       setLink('lost');
-      if (!everOpened) {
-        setMessages((prev) => [...prev, {
-          role: 'cleopatra',
-          text: 'I could not open the connection. That usually means the gateway restarted and signed you out — reload and sign in again.',
-          error: true,
-        }]);
-      }
+      if (everOpened) return;
+
+      const signedOut = event.code === 1008;
+      setMessages((prev) => [...prev, {
+        role: 'cleopatra',
+        text: signedOut
+          ? `${event.reason || 'Your session is no longer valid'} — reload the page and sign in again.`
+          : 'I could not reach the gateway. Check that it is running (`cleo start`), then reload.',
+        error: true,
+      }]);
     };
     return () => socket.close();
   }, []);
@@ -103,7 +107,7 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     if (link !== 'open') {
       setMessages((prev) => [...prev, {
         role: 'cleopatra',
-        text: 'Not connected. Reload the page and sign in again.',
+        text: 'Not connected right now. Reload the page — if that does not help, check that the gateway is running.',
         error: true,
       }]);
       return;
