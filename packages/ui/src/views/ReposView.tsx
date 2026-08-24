@@ -47,6 +47,24 @@ export function ReposView(): ReactElement {
     }
   }
 
+  /**
+   * Said out loud, never swallowed.
+   *
+   * This button did nothing at all until recently — every no-body DELETE came
+   * back 400 — and the failure went into an unhandled rejection where only the
+   * console could see it. A refusal the owner cannot read is the same as no
+   * response.
+   */
+  async function remove(id: string): Promise<void> {
+    setProblem(null);
+    try {
+      await api.remove(id);
+      reload();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   if (loading) return <Loading />;
   if (error) return <Failed reason={error} />;
 
@@ -101,7 +119,7 @@ export function ReposView(): ReactElement {
             </span>
             <button
               type="button" className="link-remove" aria-label={`Remove ${repo.name}`}
-              onClick={() => void api.remove(repo.id).then(reload)}
+              onClick={() => void remove(repo.id)}
             >
               ×
             </button>

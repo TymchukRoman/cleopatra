@@ -38,7 +38,27 @@ export class FieldErrors extends Error {
 }
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...init });
+  /**
+   * Only claim a JSON body when there is one.
+   *
+   * This header used to be set on every request, and it broke **every
+   * state-changing call that has no body** — thirteen of them: every delete
+   * button in the product, plus Run now, Backup now and Sign out. Fastify
+   * refuses a JSON content-type with nothing after it
+   * (`FST_ERR_CTP_EMPTY_JSON_BODY`), so each one came back 400 and the button
+   * appeared to do nothing at all.
+   *
+   * It had been worked around twice, per call, by sending `body: '{}'`. That is
+   * why approvals kept working — which made the rest look like eleven unrelated
+   * bugs rather than one.
+   */
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      ...(init?.body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...init?.headers,
+    },
+  });
   if (res.status === 401) throw new Unauthorized();
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText })) as
@@ -161,6 +181,13 @@ export interface LinkRecord {
   id: string; url: string; label: string | null; title: string;
   category: string; service: string; icon: string; classified: boolean;
   projectId: string | null; addedAt: string;
+  /**
+   * The owner's own words (issue 4).
+   *
+   * Optional in the type because a gateway older than the tags column will not
+   * send it, and every consumer must treat that as untagged rather than crash.
+   */
+  tags?: string[];
 }
 
 export const links = {
@@ -168,10 +195,20 @@ export const links = {
     json<{ links: LinkRecord[] }>(`/api/links${projectId ? `?projectId=${projectId}` : ''}`),
   // Answers with the activity, not the link: filing involves a container and a
   // model, and the page follows it on the feed rather than holding the socket.
-  add: (url: string, label?: string, projectId?: string) =>
+  add: (url: string, label?: string, projectId?: string, tags?: string) =>
     json<{ activity: Activity }>('/api/links', {
       method: 'POST',
-      body: JSON.stringify({ url, ...(label ? { label } : {}), ...(projectId ? { projectId } : {}) }),
+      body: JSON.stringify({
+        url,
+        ...(label ? { label } : {}),
+        ...(projectId ? { projectId } : {}),
+        ...(tags?.trim() ? { tags } : {}),
+      }),
+    }),
+  /** Retags without re-filing — a manual tag is something you think of later. */
+  retag: (id: string, tags: string | string[]) =>
+    json<{ ok: true }>(`/api/links/${id}`, {
+      method: 'PATCH', body: JSON.stringify({ tags }),
     }),
   remove: (id: string) => json<{ ok: true }>(`/api/links/${id}`, { method: 'DELETE' }),
 };
@@ -260,9 +297,15 @@ export interface WorkflowRecord {
   state: 'planning' | 'running' | 'done' | 'failed' | 'stopped';
   steps: WorkflowStep[]; stoppedBy: string | null; createdAt: string;
   updatedAt?: string;
-  /** Who was hired for this task, and why. Empty on runs from before the crew. */
-  crew: string[];
-  reason: string;
+  /**
+   * Who was hired for this task, and why.
+   *
+   * Optional in the type because a gateway older than the crew does not send
+   * them — and the page must render a session recorded before they existed
+   * rather than throwing on a missing field.
+   */
+  crew?: string[];
+  reason?: string;
 }
 
 /**

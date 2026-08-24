@@ -7,6 +7,7 @@ import {
 } from './link-extract.js';
 import type { LocalModel } from '../engines/local.js';
 import type { WebFetch } from '../mcp/fetch-tool.js';
+import { normaliseTags } from './tags.js';
 import type { Store } from '../store/store.js';
 
 /**
@@ -36,6 +37,14 @@ export interface LinkRecord {
   classified: boolean;
   /** Null for the general link book; set when the link belongs to a project. */
   projectId: string | null;
+  /**
+   * The owner's own words (issue 4).
+   *
+   * Never written from anything a page said. The category is the model's one
+   * guess; these are the things it cannot know, and a free-text field a fetched
+   * page could write into would be a smuggling channel (Concerns §2).
+   */
+  tags: string[];
   addedAt: string;
 }
 
@@ -57,7 +66,7 @@ const SYSTEM = [
 ].join('\n');
 
 /** A sensible record when nothing could be learned about the link. */
-function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'addedAt' | 'projectId'> {
+function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'addedAt' | 'projectId' | 'tags'> {
   let host = url;
   try { host = new URL(url).host.replace(/^www\./, ''); } catch { /* keep the raw string */ }
 
@@ -84,6 +93,17 @@ export class LinkBook {
   }
 
   /**
+   * Replaces a link's tags.
+   *
+   * Separate from `add` because the point of a manual tag is that you think of
+   * it later — re-filing the link to change one would re-fetch the page and
+   * re-run the classifier to store a word the owner already typed.
+   */
+  retag(id: string, tags: string | string[]): boolean {
+    return this.deps.store.setLinkTags(id, normaliseTags(tags));
+  }
+
+  /**
    * Files a link, classifying it when that is possible.
    *
    * `taskId` is only for the sandbox run's label, so a fetch can be traced in the
@@ -92,6 +112,8 @@ export class LinkBook {
   async add(input: {
     url: string;
     label?: string | undefined;
+    /** Owner-authored, comma-separated or already a list. */
+    tags?: string | string[] | undefined;
     taskId?: string;
     projectId?: string | null;
     /** Narration for the activity card. Filing a link has four visible stages. */
@@ -114,13 +136,16 @@ export class LinkBook {
       ...base,
       id: randomUUID(),
       projectId: input.projectId ?? null,
+      tags: normaliseTags(input.tags),
       addedAt: new Date().toISOString(),
     };
 
     report(`Opening ${parsed.host}`);
     const classified = await this.classify(parsed.toString(), input.taskId ?? 'link', report);
-    const finished = classified
-      ? { ...record, ...classified, label: input.label ?? null, classified: true }
+    const finished: LinkRecord = classified
+      // `record.tags` last on purpose: the extract has no tag field and must not
+      // be able to grow one by being spread over the owner's.
+      ? { ...record, ...classified, label: input.label ?? null, classified: true, tags: record.tags }
       : record;
 
     report(classified ? `Filed under ${finished.category}` : 'Could not read it — filing it anyway');

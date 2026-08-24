@@ -128,7 +128,15 @@ export function resolveRunOptions(input: {
 
 /** The choices a picker can offer. Built from what exists, never hardcoded. */
 export function modelChoices(engine: EngineName): { id: string; label: string }[] {
-  if (engine === 'local') return [{ id: LOCAL_MODEL_ID, label: 'Qwen3 14B (local)' }];
+  // "Auto" first on every engine, including the one with a single model. The
+  // picker's value is `auto` until something else is chosen, and a list with no
+  // entry matching that leaves the select showing a value it does not contain.
+  if (engine === 'local') {
+    return [
+      { id: AUTO, label: 'Auto — the local model' },
+      { id: LOCAL_MODEL_ID, label: 'Qwen3 14B (local)' },
+    ];
+  }
   return [
     { id: AUTO, label: 'Auto — she decides' },
     { id: MODELS.frontier, label: 'Opus 5 — frontier' },

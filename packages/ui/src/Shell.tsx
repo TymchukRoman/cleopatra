@@ -10,6 +10,7 @@ import { Home } from './Home.js';
 import { LinksView } from './views/LinksView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
+import { ErrorBoundary } from './ErrorBoundary.js';
 import { ProjectsView } from './views/ProjectsView.js';
 import { ReposView } from './views/ReposView.js';
 import { RepoPage } from './views/RepoPage.js';
@@ -245,6 +246,11 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
 
         <main className="app-content">
           <div className="app-measure">
+          {/* Keyed on the route, so a view that threw gets a fresh attempt when
+              you navigate back rather than staying a tombstone. One view's crash
+              must not blank the whole dashboard — that is what "the repo page is
+              not working" looked like from the outside. */}
+          <ErrorBoundary where={view} key={`${view}/${routeId ?? ''}`}>
           {booting && <Loading />}
 
           {!booting && view === 'home' && (
@@ -280,6 +286,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'settings' && summary && (
             <SettingsView caps={caps} summary={summary} onChanged={() => void load()} />
           )}
+          </ErrorBoundary>
           </div>
         </main>
       </div>

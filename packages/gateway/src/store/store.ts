@@ -382,9 +382,32 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_approvals_status ON approvals(status, created_at);
     `,
   },
+  {
+    version: 9,
+    sql: `
+      -- Tags the owner writes themselves (issue 4). The category is the model's
+      -- one guess; a tag is the owner's own word and there can be several.
+      --
+      -- Added rather than backfilled: links already on disk are untagged, which
+      -- is a true statement about them, and JSON '[]' is what the reader gets
+      -- for a NULL anyway.
+      ALTER TABLE links ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
+
+/** A tags column, however old or damaged, as a list of strings. */
+function readTags(value: unknown): string[] {
+  if (typeof value !== 'string' || !value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 /** JSON that came out of our own column. Corrupt is possible; throwing is not. */
 function safeParse(text: string): unknown {
@@ -1070,20 +1093,23 @@ export class Store {
     id: string; url: string; label: string | null; title: string;
     category: string; service: string; icon: string; classified: boolean;
     projectId?: string | null;
+    /** Owner-authored. Never written from anything a page said. */
+    tags?: string[];
   }): void {
     // Re-pasting a link updates it rather than making a second copy — the url is
     // the identity, and a duplicate list is a list nobody trusts.
     this.db.prepare(`
-      INSERT INTO links (id, url, label, title, category, service, icon, classified, project_id, added_at)
-      VALUES (@id, @url, @label, @title, @category, @service, @icon, @classified, @projectId, @addedAt)
+      INSERT INTO links (id, url, label, title, category, service, icon, classified, project_id, tags, added_at)
+      VALUES (@id, @url, @label, @title, @category, @service, @icon, @classified, @projectId, @tags, @addedAt)
       ON CONFLICT(url) DO UPDATE SET
         label = excluded.label, title = excluded.title, category = excluded.category,
         service = excluded.service, icon = excluded.icon, classified = excluded.classified,
-        project_id = excluded.project_id
+        project_id = excluded.project_id, tags = excluded.tags
     `).run({
       ...row,
       classified: row.classified ? 1 : 0,
       projectId: row.projectId ?? null,
+      tags: JSON.stringify(row.tags ?? []),
       addedAt: now(),
     });
   }
@@ -1091,7 +1117,7 @@ export class Store {
   listLinks(filter: { projectId?: string | null } = {}): {
     id: string; url: string; label: string | null; title: string;
     category: string; service: string; icon: string; classified: boolean;
-    projectId: string | null; addedAt: string;
+    projectId: string | null; tags: string[]; addedAt: string;
   }[] {
     const rows = (filter.projectId === undefined
       ? this.db.prepare('SELECT * FROM links ORDER BY category, added_at DESC').all()
@@ -1109,8 +1135,18 @@ export class Store {
       icon: String(r['icon']),
       classified: Number(r['classified']) === 1,
       projectId: (r['project_id'] as string | null) ?? null,
+      // Always a list. Every consumer maps over it, and a row written before the
+      // column existed must read as untagged rather than as undefined.
+      tags: readTags(r['tags']),
       addedAt: String(r['added_at']),
     }));
+  }
+
+  /** Replaces a link's tags without touching anything the classifier decided. */
+  setLinkTags(id: string, tags: string[]): boolean {
+    return this.db
+      .prepare('UPDATE links SET tags = ? WHERE id = ?')
+      .run(JSON.stringify(tags), id).changes > 0;
   }
 
   deleteLink(id: string): boolean {

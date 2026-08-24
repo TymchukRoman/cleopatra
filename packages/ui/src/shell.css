@@ -582,3 +582,18 @@
 .session-turn__brief summary { cursor: pointer; }
 .session-turn__brief p { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); border-left: 1px solid var(--border-2); white-space: pre-wrap; }
 .session-turn__said { margin: 0; font-size: 13px; color: var(--text-1); white-space: pre-wrap; }
+
+
+/* ── link tags, and telling the owner a job started ────────────── */
+
+/* The owner's own word, beside the model's one guess. Quieter than a badge:
+   there can be several, and several badges reads as an alert. */
+.link-tag { flex: none; font-size: 11px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--r-sm); padding: 1px 7px; }
+.link-tag-edit { flex: none; background: none; border: 0; padding: 0 var(--sp-2); cursor: pointer; color: var(--text-3); font-size: 11px; }
+.link-tag-edit:hover { color: var(--text-1); text-decoration: underline; }
+/* Its own row under the link, so opening it never reflows the list. */
+.link-tag-form { flex-basis: 100%; display: flex; gap: var(--sp-2); align-items: center; padding-top: var(--sp-2); }
+.link-tag-form .clp-input { flex: 1; min-width: 0; max-width: 420px; }
+
+/* A control that starts unattended work has to say that it started it. */
+.jobs-note { margin: 0 0 var(--sp-3); font-size: 13px; color: var(--text-2); }

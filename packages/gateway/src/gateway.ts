@@ -42,6 +42,7 @@ import { GeneratedTools } from './tools-creator/registry.js';
 import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
 import { ToolSpec, validateValues, type ToolValue } from './tools-creator/spec.js';
 import { RunOptionsChoice, modelChoices, effortChoices, AUTO } from './router/run-options.js';
+import { normaliseTags } from './links/tags.js';
 import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { ProjectBook } from './projects/projects.js';
@@ -1219,11 +1220,37 @@ export class Gateway {
      * synchronously — a typo deserves an immediate refusal, not a card that
      * fails ten seconds later — and everything slow happens after the reply.
      */
+    /**
+     * Retagging, without re-filing (issue 4).
+     *
+     * A manual tag is something you think of later, and re-filing to store one
+     * would re-fetch the page and re-run the classifier to save a word the owner
+     * had already typed.
+     */
+    app.patch('/api/links/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = req.body as { tags?: unknown } | undefined;
+      if (body?.tags === undefined) {
+        return reply.code(400).send({ error: 'Nothing to change.' });
+      }
+      if (!links.retag(id, body.tags as string | string[])) {
+        return reply.code(404).send({ error: 'No such link.' });
+      }
+      return { ok: true };
+    });
+
     app.post('/api/links', async (req, reply) => {
-      const body = req.body as { url?: unknown; label?: unknown; projectId?: unknown } | undefined;
+      const body = req.body as
+        { url?: unknown; label?: unknown; projectId?: unknown; tags?: unknown } | undefined;
       const url = typeof body?.url === 'string' ? body.url.trim() : '';
       const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim() : undefined;
       const projectId = typeof body?.projectId === 'string' ? body.projectId : null;
+      // Owner-authored, so it is taken as typed and only normalised (issue 4).
+      const tags = normaliseTags(
+        Array.isArray(body?.tags) || typeof body?.tags === 'string'
+          ? body.tags as string | string[]
+          : undefined,
+      );
       if (!url) return reply.code(400).send({ error: 'A link needs a URL.' });
 
       let host: string;
@@ -1241,7 +1268,7 @@ export class Gateway {
         { kind: 'link.add', label: `Filing ${host}`, projectId },
         async (report) => {
           const link = await links.add({
-            url, ...(label ? { label } : {}), projectId, onStep: report,
+            url, ...(label ? { label } : {}), tags, projectId, onStep: report,
           });
           return {
             detail: link.classified

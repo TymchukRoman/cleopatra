@@ -62,11 +62,25 @@ export function ChatOptions({ conversationId, onChange }: {
   onChange: (choice: RunOptionsChoice) => void;
 }): ReactElement {
   const [catalog, setCatalog] = useState<RunOptionsCatalog | null>(null);
+  /**
+   * Why there are no choices, when there are none.
+   *
+   * This used to be `.catch(() => setCatalog(null))` and the panel simply did
+   * not render — reported as "model picker shows zero options", with nothing on
+   * screen to say the endpoint had 404'd because the service was older than the
+   * page. A picker that cannot explain itself is worse than no picker.
+   */
+  const [unavailable, setUnavailable] = useState<string | null>(null);
   const [choice, setChoice] = useState<RunOptionsChoice>(() => load(conversationId));
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    void api.get().then(setCatalog).catch(() => setCatalog(null));
+    void api.get()
+      .then((c) => { setCatalog(c); setUnavailable(null); })
+      .catch((err: unknown) => {
+        setCatalog(null);
+        setUnavailable(err instanceof Error ? err.message : String(err));
+      });
   }, []);
 
   // Switching conversations loads that thread's choice rather than carrying the
@@ -117,6 +131,17 @@ export function ChatOptions({ conversationId, onChange }: {
         <span aria-hidden="true">{open ? '▾' : '▸'}</span>
         <span className="chat-options__summary">{summarise(choice, catalog)}</span>
       </button>
+
+      {open && !catalog && (
+        <div className="chat-options__panel">
+          <p className="chat-options__hint">
+            I could not read what is available{unavailable ? `: ${unavailable}` : ''}.
+            Auto still works, so you can carry on talking. If this started after an
+            update, the service is probably still running the older build — restart
+            it with <code>cleo stop &amp;&amp; cleo start</code>.
+          </p>
+        </div>
+      )}
 
       {open && catalog && (
         <div className="chat-options__panel">

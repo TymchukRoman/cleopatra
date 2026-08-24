@@ -231,12 +231,26 @@ function when(iso: string | null): string {
 export function JobsView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => agenda.jobs());
   const [busy, setBusy] = useState<string | null>(null);
+  /**
+   * What the last action did.
+   *
+   * "Run now" used to be a button that returned an activity nobody rendered and
+   * threw its failures into an unhandled rejection — so when every no-body POST
+   * was coming back 400, it looked exactly like a button that did nothing. A
+   * control that starts unattended work has to say that it started it.
+   */
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
 
-  async function act(key: string, run: () => Promise<unknown>): Promise<void> {
+  async function act(key: string, run: () => Promise<unknown>, said: string): Promise<void> {
     setBusy(key);
+    setNote(null);
     try {
       await run();
+      setNote({ text: said, bad: false });
       reload();
+    } catch (err) {
+      // Said out loud rather than swallowed or thrown into the console.
+      setNote({ text: err instanceof Error ? err.message : String(err), bad: true });
     } finally { setBusy(null); }
   }
 
@@ -253,6 +267,10 @@ export function JobsView(): ReactElement {
         </div>
       )}
 
+      {note && (
+        <p className={note.bad ? 'clp-field__error' : 'jobs-note'} role="status">{note.text}</p>
+      )}
+
       <div className="jobs-head">
         <h3 className="clp-caps section-title">Schedule</h3>
         {/* Pausing existed as a chat command and nowhere else, so the one screen
@@ -260,7 +278,11 @@ export function JobsView(): ReactElement {
         <button
           className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
           disabled={busy === 'pause'}
-          onClick={() => void act('pause', () => agenda.setPaused(!data.paused))}
+          onClick={() => void act(
+            'pause',
+            () => agenda.setPaused(!data.paused),
+            data.paused ? 'Background work resumed.' : 'Background work paused.',
+          )}
         >
           {data.paused ? 'Resume background work' : 'Pause background work'}
         </button>
@@ -287,7 +309,11 @@ export function JobsView(): ReactElement {
                   <button
                     className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
                     disabled={busy === j.name}
-                    onClick={() => void act(j.name, () => agenda.runJob(j.name))}
+                    onClick={() => void act(
+                      j.name,
+                      () => agenda.runJob(j.name),
+                      `${j.name} is running — it will show up on Home when it finishes.`,
+                    )}
                   >
                     Run now
                   </button>
@@ -319,7 +345,7 @@ export function JobsView(): ReactElement {
                   <button
                     className="link-remove" type="button" aria-label={`Drop ${t.what}`}
                     disabled={busy === t.id}
-                    onClick={() => void act(t.id, () => agenda.dropTracker(t.id))}
+                    onClick={() => void act(t.id, () => agenda.dropTracker(t.id), 'Dropped.')}
                   >
                     ×
                   </button>

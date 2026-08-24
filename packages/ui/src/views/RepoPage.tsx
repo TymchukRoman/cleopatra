@@ -109,6 +109,12 @@ function Step({ step }: { step: WorkflowStep }): ReactElement {
 }
 
 function Session({ run }: { run: WorkflowRecord }): ReactElement {
+  // Both defaulted at the point of use rather than trusted from the wire: this
+  // component renders whatever the gateway sent, and the gateway is a separate
+  // long-running process that is often older than the page.
+  const crew = run.crew ?? [];
+  const steps = run.steps ?? [];
+
   return (
     <article className="session">
       <header className="session__head">
@@ -116,10 +122,14 @@ function Session({ run }: { run: WorkflowRecord }): ReactElement {
         <h3 className="session__task">{run.task}</h3>
       </header>
 
-      {run.crew.length > 0 && (
+      {/* A session recorded before the crew existed simply has none. Reading
+          `.length` off the missing field threw during render and unmounted the
+          whole dashboard — a missing field is a missing line, never a blank
+          page. */}
+      {crew.length > 0 && (
         <p className="session__crew">
           <span className="clp-caps">Crew</span>{' '}
-          {run.crew.map((r) => ROLE_TITLE[r] ?? r).join(' · ')}
+          {crew.map((r) => ROLE_TITLE[r] ?? r).join(' · ')}
           {run.reason && <span className="session__reason"> — {run.reason}</span>}
         </p>
       )}
@@ -131,7 +141,7 @@ function Session({ run }: { run: WorkflowRecord }): ReactElement {
       )}
 
       <div className="session__turns">
-        {run.steps.map((step, i) => <Step key={`${step.role}-${i}`} step={step} />)}
+        {steps.map((step, i) => <Step key={`${step.role}-${i}`} step={step} />)}
       </div>
     </article>
   );
@@ -155,7 +165,7 @@ export function RepoPage({ id }: { id: string }): ReactElement {
 
   const sessions = (data?.workflows ?? [])
     .filter((w) => w.repoId === id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
 
   // Newest by default: it is almost always the one just started.
   const active = sessions.find((s) => s.id === openSession) ?? sessions[0];
@@ -222,7 +232,9 @@ export function RepoPage({ id }: { id: string }): ReactElement {
                   <span className="clp-badge clp-badge--soft" data-state={session.state}>
                     {session.state}
                   </span>
-                  <span className="clp-num">{session.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                  <span className="clp-num">
+                    {(session.createdAt ?? '').slice(0, 16).replace('T', ' ')}
+                  </span>
                 </span>
               </button>
             ))}

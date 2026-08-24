@@ -274,7 +274,14 @@ export function ToolPage({ name }: { name: string }): ReactElement {
   }
 
   async function remove(): Promise<void> {
-    await api.remove(name).catch(() => { /* already gone */ });
+    try {
+      await api.remove(name);
+    } catch (err) {
+      // Navigating away from a delete that failed would report success by
+      // implication — the tool is still there and the list will still show it.
+      window.alert(err instanceof Error ? err.message : String(err));
+      return;
+    }
     go('tools');
   }
 

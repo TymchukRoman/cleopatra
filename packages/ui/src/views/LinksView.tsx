@@ -16,6 +16,13 @@ import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js'
  * Filing happens in the background and is narrated (issues 7 and 8): opening a
  * page in a container and asking a model about it is seconds on a good day, and
  * before this the form simply sat there with a disabled button.
+ *
+ * **Tags are the owner's, the category is the model's.** There is one category
+ * and it is a guess; there can be several tags and they are the things a
+ * classifier cannot know — "read-later", "for the boiler job". They can be typed
+ * when the link is added and edited afterwards, because the useful tag is
+ * usually the one you think of later. Nothing a fetched page says can ever
+ * become one (Concerns §2).
  */
 
 const GLYPH: Record<string, string> = {
@@ -47,8 +54,12 @@ export function LinksView(): ReactElement {
   const { runningOfKind, byId } = useActivities();
   const [url, setUrl] = useState('');
   const [label, setLabel] = useState('');
+  const [tags, setTags] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** Which link's tags are being edited, and the draft for it. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draftTags, setDraftTags] = useState('');
 
   // The list refreshes when the filing finishes, wherever it was started from.
   useActivityOutcome(pending, () => reload());
@@ -59,10 +70,13 @@ export function LinksView(): ReactElement {
 
     setProblem(null);
     try {
-      const { activity } = await api.add(url.trim(), label.trim() || undefined);
+      const { activity } = await api.add(
+        url.trim(), label.trim() || undefined, undefined, tags.trim() || undefined,
+      );
       setPending(activity.id);
       setUrl('');
       setLabel('');
+      setTags('');
     } catch (err) {
       // A bad URL is refused synchronously — a typo deserves an answer now.
       setProblem(err instanceof Error ? err.message : String(err));
@@ -70,8 +84,26 @@ export function LinksView(): ReactElement {
   }
 
   async function remove(id: string): Promise<void> {
-    await api.remove(id).catch(() => { /* already gone */ });
+    try {
+      await api.remove(id);
+    } catch (err) {
+      // Never swallowed. This button did nothing at all for weeks because every
+      // no-body DELETE came back 400 and the failure was caught and dropped.
+      setProblem(err instanceof Error ? err.message : String(err));
+      return;
+    }
     reload();
+  }
+
+  async function saveTags(id: string): Promise<void> {
+    setProblem(null);
+    try {
+      await api.retag(id, draftTags);
+      setEditing(null);
+      reload();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (
@@ -82,6 +114,9 @@ export function LinksView(): ReactElement {
         />
         <input className="clp-input" type="text" value={label} placeholder="Label (optional)"
           onChange={(e) => setLabel(e.target.value)} aria-label="Label"
+        />
+        <input className="clp-input" type="text" value={tags} placeholder="Tags, comma-separated"
+          onChange={(e) => setTags(e.target.value)} aria-label="Tags"
         />
         <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!url.trim()}>
           Add
@@ -115,14 +150,49 @@ export function LinksView(): ReactElement {
                   {link.label ?? link.title}
                 </a>
                 <span className="link-service">{link.service}</span>
+
+                {/* The owner's words, beside the model's one guess. */}
+                {(link.tags ?? []).map((tag) => (
+                  <span className="link-tag" key={tag}>{tag}</span>
+                ))}
+
                 {/* Says it plainly rather than pretending the guess was good. */}
                 {!link.classified && <span className="clp-badge clp-badge--soft clp-badge--warn">unfiled</span>}
+
+                <button
+                  type="button" className="link-tag-edit"
+                  aria-label={`Edit tags for ${link.title}`}
+                  onClick={() => {
+                    setEditing(editing === link.id ? null : link.id);
+                    setDraftTags((link.tags ?? []).join(', '));
+                  }}
+                >
+                  {(link.tags ?? []).length === 0 ? '+ tag' : 'edit tags'}
+                </button>
+
                 <button
                   type="button" className="link-remove" aria-label={`Remove ${link.title}`}
                   onClick={() => void remove(link.id)}
                 >
                   ×
                 </button>
+
+                {editing === link.id && (
+                  <form
+                    className="link-tag-form"
+                    onSubmit={(e) => { e.preventDefault(); void saveTags(link.id); }}
+                  >
+                    <input
+                      className="clp-input" type="text" value={draftTags} autoFocus
+                      aria-label={`Tags for ${link.title}`}
+                      placeholder="read-later, boiler"
+                      onChange={(e) => setDraftTags(e.target.value)}
+                    />
+                    <button className="clp-btn clp-btn--secondary clp-btn--sm" type="submit">Save</button>
+                    <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
+                      onClick={() => setEditing(null)}>Cancel</button>
+                  </form>
+                )}
               </li>
             ))}
           </ul>
