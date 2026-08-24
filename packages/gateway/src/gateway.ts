@@ -176,7 +176,7 @@ export class Gateway {
     const telegram = new TelegramAdapter(secrets);
     const discord = new DiscordAdapter(secrets);
     const sandbox = new SandboxRuntime();
-    const sync = resolveSync(secrets, options.stateDir);
+    const sync = resolveSync(secrets, options.stateDir, store);
 
     /**
      * The activity ledger, and the two books that hang off it.

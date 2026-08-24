@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -170,5 +170,54 @@ describe('redactRemote', () => {
   it('strips credentials out of a git error', () => {
     expect(redactRemote("fatal: could not read from 'https://x-access-token:ghp_secret@github.com/me/s.git'"))
       .not.toContain('ghp_secret');
+  });
+});
+
+/**
+ * Two things the mirror got wrong, both found by running a real backup.
+ *
+ * The encrypted snapshot IS the backup. Trusting git's text heuristic to leave
+ * it alone is a bet, and `core.autocrlf` is true by default on Windows — which
+ * is the only platform this product runs on.
+ *
+ * And `.snapshot-hash` says in its own comment that it stays out of the
+ * repository. It did not: it was committed on the first push, sending a
+ * SHA-256 of the plaintext database to the remote. That is a fingerprint
+ * against which a guess can be confirmed, attached to the encrypted thing it
+ * fingerprints.
+ */
+describe('the mirror does not mangle or leak what it is backing up', () => {
+  it('turns off line-ending translation in the backup clone', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'cleo-state-'));
+    const workDir = mkdtempSync(join(tmpdir(), 'cleo-work-'));
+    writeFileSync(join(stateDir, 'cleopatra.sqlite'), Buffer.from([0, 1, 2, 3]));
+
+    const mirror = new GitMirror({
+      remote: 'file:///nowhere', passphrase: 'x', stateDir, workDir,
+    });
+    await mirror.push('probe');   // fails at push; staging still happened
+
+    const configured = execFileSync('git', ['config', 'core.autocrlf'], {
+      cwd: workDir, encoding: 'utf8',
+    }).trim();
+    expect(configured).toBe('false');
+    // Belt and braces: an attributes file, so a clone elsewhere behaves too.
+    expect(readFileSync(join(workDir, '.gitattributes'), 'utf8')).toMatch(/\* -text/);
+  });
+
+  it('keeps the plaintext hash marker out of the repository', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'cleo-state-'));
+    const workDir = mkdtempSync(join(tmpdir(), 'cleo-work-'));
+    writeFileSync(join(stateDir, 'cleopatra.sqlite'), Buffer.from([0, 1, 2, 3]));
+
+    const mirror = new GitMirror({
+      remote: 'file:///nowhere', passphrase: 'x', stateDir, workDir,
+    });
+    await mirror.push('probe');
+
+    const tracked = execFileSync('git', ['ls-files'], { cwd: workDir, encoding: 'utf8' });
+    expect(tracked).not.toMatch(/snapshot-hash/);
+    // The snapshot itself is very much meant to be there.
+    expect(tracked).toMatch(/snapshot\.enc/);
   });
 });

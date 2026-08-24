@@ -135,6 +135,8 @@ export interface GitMirrorOptions {
   /** Working clone. Defaults to `<stateDir>/backup`. */
   workDir?: string;
   token?: string | undefined;
+  /** The JSON note the last push left behind, so `capability()` can read it. */
+  lastResult?: () => string | null;
 }
 
 export class GitMirror implements StorageSync {
@@ -145,7 +147,38 @@ export class GitMirror implements StorageSync {
     this.workDir = options.workDir ?? join(options.stateDir, 'backup');
   }
 
+  /**
+   * What the last push actually did (issue 1).
+   *
+   * This used to return `ready` unconditionally, which meant a remote that had
+   * never been reached and a remote whose last four pushes had failed for want
+   * of a token both reported as a working backup. "Configured" and "working"
+   * are different claims and a capability that cannot tell them apart is worse
+   * than one that says nothing at all.
+   *
+   * A push that changed nothing is a success. Reporting a quiet night as
+   * degraded is how the owner learns to ignore the one time it means something.
+   */
   capability(): CapabilityState {
+    const raw = this.options.lastResult?.() ?? null;
+    if (!raw) {
+      return {
+        status: 'degraded',
+        reason: 'Configured, but a backup has not run yet. Try one from Settings.',
+      };
+    }
+
+    let last: { pushed?: unknown; reason?: unknown; at?: unknown };
+    try {
+      last = JSON.parse(raw) as typeof last;
+    } catch {
+      return { status: 'degraded', reason: 'Configured, but the last result could not be read.' };
+    }
+
+    // `pushed: false` with an ordinary reason is a quiet night; the failure
+    // path writes a reason beginning "Backup did not go through".
+    const failed = String(last.reason ?? '').startsWith('Backup did not go through');
+    if (failed) return { status: 'failed', reason: String(last.reason) };
     return { status: 'ready' };
   }
 
@@ -183,6 +216,15 @@ export class GitMirror implements StorageSync {
     // Local identity only. Cleopatra is not the owner and should not sign as them.
     this.git(['config', 'user.name', 'Cleopatra']);
     this.git(['config', 'user.email', 'cleopatra@localhost']);
+    /**
+     * No line-ending translation, ever.
+     *
+     * `core.autocrlf` is true by default on Windows, which is the only platform
+     * this runs on, and `snapshot.enc` IS the backup. Git's text/binary
+     * heuristic would almost certainly leave it alone — and "almost certainly"
+     * is not a standard to hold the restore path to.
+     */
+    this.git(['config', 'core.autocrlf', 'false']);
   }
 
   /**
@@ -206,9 +248,18 @@ export class GitMirror implements StorageSync {
       join(this.workDir, '.gitignore'),
       // Nothing secret is ever written here. Saying so in the repo means anyone
       // reviewing a diff sees the rule as well as the files.
-      ['*.key', '*.pem', '.env', 'secrets*', ''].join('\n'),
+      //
+      // `.snapshot-hash` is on this list because it is a SHA-256 of the
+      // PLAINTEXT database. It was being committed despite its own comment
+      // saying it stays local, which put a fingerprint of the plaintext beside
+      // the ciphertext it fingerprints — and a fingerprint is what turns a
+      // guess into a confirmation.
+      ['*.key', '*.pem', '.env', 'secrets*', HASH_MARKER, ''].join('\n'),
       'utf8',
     );
+    // Belt and braces over the local `core.autocrlf`: this one travels with the
+    // repository, so a clone made anywhere else behaves the same way.
+    writeFileSync(join(this.workDir, '.gitattributes'), '* -text\n', 'utf8');
     writeFileSync(
       join(this.workDir, 'README.md'),
       [
@@ -262,6 +313,14 @@ export class GitMirror implements StorageSync {
       this.ensureRepo();
       const staged = this.stage();
 
+      /**
+       * Untrack the hash marker if an older version committed it.
+       *
+       * `.gitignore` does not untrack a file that is already tracked, so a
+       * repository created before the marker was ignored would keep pushing it
+       * forever. `--ignore-unmatch` makes this a no-op everywhere else.
+       */
+      this.git(['rm', '--cached', '--ignore-unmatch', '-q', HASH_MARKER]);
       this.git(['add', '-A']);
       // Nothing changed is a normal night, not a failure.
       if (!this.git(['status', '--porcelain']).trim()) {
@@ -292,7 +351,12 @@ export class GitMirror implements StorageSync {
  * is worse than not backing them up at all, so a half-configured backup must not
  * quietly become a plaintext one.
  */
-export function resolveSync(secrets: SecretStore, stateDir: string): StorageSync {
+export function resolveSync(
+  secrets: SecretStore,
+  stateDir: string,
+  /** Optional so the existing tests keep constructing it with two arguments. */
+  store?: { getSetting: (key: string) => string | null },
+): StorageSync {
   const remote = secrets.get('storage.gitRemote');
   if (!remote) return new LocalOnly();
 
@@ -309,5 +373,6 @@ export function resolveSync(secrets: SecretStore, stateDir: string): StorageSync
     passphrase,
     stateDir,
     token: secrets.get('storage.gitToken') ?? undefined,
+    lastResult: () => store?.getSetting('backup.last') ?? null,
   });
 }

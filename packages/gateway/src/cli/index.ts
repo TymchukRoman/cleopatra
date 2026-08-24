@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Gateway } from '../gateway.js';
 import { Store } from '../store/store.js';
+import { resolveSync } from '../sync/storage-sync.js';
 import { SecretStore, SECRET_NAMES, type SecretName } from '../secrets/secret-store.js';
 import { defaultProtector } from '../secrets/protector.js';
 import { runCommand, runUsage } from './run-command.js';
@@ -105,6 +106,52 @@ async function cmdStart(argv: string[]): Promise<void> {
  * tools by registering it as an OmniRoute provider node.
  */
 const ENGINE_MODES = ['auto', 'subscription', 'omniroute'] as const;
+
+/**
+ * `cleo backup` — run one now and say what happened (issue 1).
+ *
+ * The only trigger was a 3 a.m. cron, so configuring a repository produced no
+ * observable effect at all until the next morning, which is exactly what
+ * "github store is not working" looks like from the outside whether or not it
+ * is true.
+ *
+ * Runs against the state directory directly rather than through the HTTP API,
+ * so it works when the service is not running — which is when someone is most
+ * likely to be trying to work out why a backup did not happen.
+ */
+async function cmdBackup(): Promise<void> {
+  const { store, secrets } = openSecrets();
+  try {
+    const sync = resolveSync(secrets, STATE_DIR, store);
+
+    if (sync.kind === 'local') {
+      const state = sync.capability();
+      console.log('cleo backup');
+      console.log(`  · ${state.status === 'degraded' ? state.reason : 'Backups are off — everything is kept locally.'}`);
+      console.log('');
+      console.log('  Local-only is a supported mode (D-40). Set a repository in Settings to change that.');
+      return;
+    }
+
+    console.log('cleo backup');
+    console.log('  … staging documents and encrypting the snapshot');
+
+    const result = await sync.push('Backup, from the command line');
+    store.setSetting('backup.last', JSON.stringify({
+      at: new Date().toISOString(), pushed: result.pushed, reason: result.reason,
+    }));
+
+    console.log(`  ${result.pushed ? '✓' : '·'} ${result.reason}`);
+    if (!result.pushed && result.reason.startsWith('Backup did not go through')) {
+      console.log('');
+      console.log('  An https remote needs a token — set `storage.gitToken`, or use an ssh');
+      console.log('  remote and let your existing key do the work.');
+      process.exitCode = 1;
+    }
+  } finally {
+    store.close();
+  }
+}
 
 function cmdEngine(argv: string[]): void {
   const { store } = openSecrets();
@@ -211,6 +258,7 @@ async function main(): Promise<void> {
       break;
     }
     case 'status': return cmdStatus();
+    case 'backup': return cmdBackup();
     case 'engine': return cmdEngine(argv);
     case 'doctor': {
       const report = await doctor(STATE_DIR);
