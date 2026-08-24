@@ -304,6 +304,8 @@ add('UI', 'Every destination renders', deadLinks.length === 0 ? 'WORKS' : 'UNWIR
 
 wired('Projects', 'Project workspaces', 'projects/projects.ts', 'repos, links, facts and chats in one place',
   'new ProjectBook\(');
+wired('Projects', 'Project tools', 'projects/project-tools.ts', 'she can read and add to a project herself',
+  'registerProjectTools\(');
 wired('Continuity', 'Conversations kept', 'chat/chat.ts', 'transcript is the record, not the model’s memory',
   'chats.record\(');
 wired('Continuity', 'Activity ledger', 'activity/activity.ts', 'work outlives the request that started it',

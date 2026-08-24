@@ -43,6 +43,7 @@ import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
 import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { ProjectBook } from './projects/projects.js';
+import { registerProjectTools } from './projects/project-tools.js';
 import { ActivityBook } from './activity/activity.js';
 import { describeStep } from './activity/describe.js';
 import { ChatBook } from './chat/chat.js';
@@ -251,6 +252,9 @@ export class Gateway {
 
     // Registered repositories (D-44). Repo tools go through the same tier
     // engine as host_exec — there is no separate git tool by design.
+    // The project workspace, reachable by her as well as by the dashboard.
+    registerProjectTools({ registry: toolRegistry, projects });
+
     const repos = new RepoBook(store);
     registerRepoTools({
       registry: toolRegistry, repos, reverts, approvals, store,

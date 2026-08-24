@@ -57,6 +57,10 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // the profile that already executes on this machine — adding them changes
       // where it may act, not whether it may.
       'repo_list', 'repo_read', 'repo_search', 'repo_write', 'repo_exec',
+      // The project workspace. Never offered to a profile that reads the open
+      // web: a page that could talk its way into a project's own notes would be
+      // laundering attacker text into the owner's own record.
+      'project_list', 'project_read', 'project_remember',
     ],
     network: 'full',
   },
@@ -214,5 +218,10 @@ export class ToolRegistry {
 
   has(name: string): boolean {
     return this.tools.has(name);
+  }
+
+  /** What tier a registered tool declares. Null when there is no such tool. */
+  tierOf(name: string): 1 | 2 | 3 | null {
+    return this.tools.get(name)?.tier ?? null;
   }
 }
