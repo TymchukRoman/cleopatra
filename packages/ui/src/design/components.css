@@ -158,7 +158,7 @@ select.clp-input option{background:var(--surface-2);color:var(--text-1)}
 /* Side nav / top bar */
 .clp-sidenav{width:var(--sidebar-w);background:var(--bg-sunken);border-right:1px solid var(--border-1);display:flex;flex-direction:column;padding:20px 14px;gap:2px;height:100%;flex:none}
 .clp-sidenav__brand{display:flex;align-items:center;gap:10px;padding:2px 10px 18px}
-.clp-sidenav__label{padding:16px 10px 6px;font-size:11px;font-weight:var(--fw-semi);text-transform:uppercase;letter-spacing:var(--ls-caps);color:var(--text-3)}
+.clp-sidenav__label{padding:16px 10px 6px;font-size:11px;font-weight:var(--fw-semi);text-transform:uppercase;letter-spacing:var(--ls-caps);color:var(--text-2)}
 .clp-sidenav__item{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--text-2);font:var(--fw-med) 14px var(--font-ui);cursor:pointer;text-align:left;width:100%;transition:background var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out)}
 .clp-sidenav__item svg{color:var(--text-3);flex:none;transition:color var(--dur-1) var(--ease-out)}
 .clp-sidenav__item:hover{background:var(--hover-wash);color:var(--text-1)}

@@ -1203,6 +1203,14 @@ change underneath.
   requirements always asked for as the accessible fallback.
 
 **Amendments to the system as supplied.**
+- **Four contrast failures, fixed by measurement.** The system as supplied does
+  not meet the WCAG AA floor it is used at. `--text-3` on `--bg-sunken` measures
+  **2.93:1** in papyrus, which is what the rail's group labels were set in. And
+  the soft badge tints its background out of its own colour, so a status tone is
+  read against a wash of itself: `ok`, `warn` and `info` failed in papyrus and
+  `danger` failed in obsidian. Both classes now have static tests, because a
+  colour bug is a property of the palette rather than of whichever page happened
+  to render it. See `packages/ui/src/design/README.md` for the exact values.
 - **Fonts are self-hosted.** The system loads them from the Google Fonts CDN.
   Cleopatra is a local-first personal agent: a CDN font tells a third party every
   time the owner opens the dashboard, and falls back to Times New Roman whenever

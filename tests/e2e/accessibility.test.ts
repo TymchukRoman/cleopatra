@@ -23,8 +23,11 @@ import { join } from 'node:path';
  * Every value it uses must be a system token, or the system is decoration rather
  * than a system.
  *
- * The browser-driven half (screen reader, 200% zoom, 320px) is a manual pass on
- * the release checklist; this is the part that can fail a build.
+ * The browser-driven half lives in `axe.test.ts`, which renders every view and
+ * runs axe against it. The two are complements rather than duplicates: this one
+ * reasons about the palette and catches a tone that is wrong everywhere; that
+ * one renders a page and catches a tone that is wrong somewhere. Each has found
+ * bugs the other could not.
  */
 
 const UI = join(process.cwd(), 'packages', 'ui', 'src');
@@ -47,6 +50,15 @@ function luminance(hex: string): number {
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255);
   const lin = [r, g, b].map((c) => (c! <= 0.03928 ? c! / 12.92 : ((c! + 0.055) / 1.055) ** 2.4));
   return 0.2126 * lin[0]! + 0.7152 * lin[1]! + 0.0722 * lin[2]!;
+}
+
+/** Flattens a translucent tint onto its ground, as the compositor would. */
+function mix(fg: string, bg: string, ratio: number): string {
+  const channels = (hex: string): number[] =>
+    [0, 2, 4].map((i) => parseInt(hex.replace('#', '').slice(i, i + 2), 16));
+  const [a, b] = [channels(fg), channels(bg)];
+  return `#${a.map((v, i) => Math.round(v * ratio + b[i]! * (1 - ratio))
+    .toString(16).padStart(2, '0')).join('')}`;
 }
 
 function contrast(a: string, b: string): number {
@@ -117,6 +129,46 @@ describe('contrast floors (WCAG 2.2 AA)', () => {
     // A vendored system making a measurable promise is exactly the kind of thing
     // nobody checks. This is the check.
     expect(contrast(hex(DARK, 'gold-300')!, hex(DARK, 'obsidian-900')!)).toBeGreaterThanOrEqual(7);
+  });
+
+  /**
+   * The soft badge tints its own background out of its own colour.
+   *
+   * `--soft` sets `background: color-mix(currentColor 11%, transparent)`, so a
+   * status tone is read against a wash of itself — always a worse ratio than the
+   * same tone on the bare surface, and never the number anyone checks.
+   *
+   * Four of the eight combinations were failing when this was written: `ok`,
+   * `warn` and `info` in papyrus, and `danger` in obsidian. Axe found exactly
+   * one of them, because "READY" was the only badge on the two pages it scanned.
+   * A colour bug is a property of the palette, not of the page that happened to
+   * render it.
+   */
+  it.each(themes)('%s status badges clear 4.5:1 against their own soft tint', (_name, theme) => {
+    const surface = hex(theme, 'surface')!;
+    for (const tone of ['ok', 'warn', 'danger', 'info']) {
+      const colour = hex(theme, tone)!;
+      expect(colour, `--${tone} did not resolve`).toBeTruthy();
+      expect(contrast(colour, mix(colour, surface, 0.11)), `${tone} on its soft tint`)
+        .toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  /**
+   * The muted tone, on every ground it is actually used on.
+   *
+   * This suite checked `text-1` and `text-2` against `surface` and never
+   * `text-3` against anything — so the rail's group labels shipped at **2.93:1**
+   * in the papyrus theme, and it took an axe run in a browser to find them. A
+   * tone that exists is a tone that will be used; the floor applies to it too.
+   */
+  it.each(themes)('%s muted text clears 4.5:1 on every ground it sits on', (_name, theme) => {
+    const fg = hex(theme, 'text-3')!;
+    for (const ground of ['bg', 'bg-sunken', 'surface', 'surface-2']) {
+      const bg = hex(theme, ground);
+      expect(bg, `${ground} did not resolve to a hex`).toBeTruthy();
+      expect(contrast(fg, bg!), `text-3 on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('never uses pure white on dark, or pure black on light', () => {
