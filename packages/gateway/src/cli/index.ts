@@ -8,9 +8,11 @@
  */
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { Gateway } from '../gateway.js';
 import { Store } from '../store/store.js';
 import { resolveSync } from '../sync/storage-sync.js';
+import { speak, voiceCapability } from '../channels/speak.js';
 import { SecretStore, SECRET_NAMES, type SecretName } from '../secrets/secret-store.js';
 import { defaultProtector } from '../secrets/protector.js';
 import { runCommand, runUsage } from './run-command.js';
@@ -39,6 +41,8 @@ function usage(): never {
   cleo connect <service>    guided setup: telegram | discord | claude | omniroute | ollama
   cleo engine [mode]        show or set which engine picks models (auto|subscription|local)
   cleo verify               prove each configured service against the real thing
+  cleo backup               run a backup now and say what happened
+  cleo say <text>           hear the offline voice (D-23)
   cleo service install      start automatically at logon
   cleo service uninstall    stop starting automatically
   cleo service status       is it registered?
@@ -106,6 +110,68 @@ async function cmdStart(argv: string[]): Promise<void> {
  * tools by registering it as an OmniRoute provider node.
  */
 const ENGINE_MODES = ['auto', 'subscription', 'omniroute'] as const;
+
+/**
+ * `cleo say` — hear the offline voice (roadmap 5.9, D-23).
+ *
+ * `cleopatra-decisions.md` carries "[open] Cloud TTS. Whether the quality is
+ * good enough to live with, or worth adding a paid third party for, is a
+ * judgement to make after hearing it." This is what makes hearing it possible.
+ *
+ * Delivered to Telegram when it is connected, so the judgement is made on the
+ * surface it would actually be used on — a voice that is fine through desktop
+ * speakers and unintelligible on a phone is a different answer.
+ */
+async function cmdSay(argv: string[]): Promise<void> {
+  const text = argv.join(' ').trim();
+  if (!text) {
+    console.error('cleo say "something to read aloud"');
+    process.exit(2);
+  }
+
+  const state = await voiceCapability();
+  if (state.status !== 'ready') {
+    console.log('cleo say');
+    console.log(`  ✗ ${state.status === 'degraded' ? state.reason : 'No Windows speech voice is available.'}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log('cleo say');
+  const spoken = await speak(text);
+  if (!spoken) {
+    console.log('  ✗ Nothing came back from the synthesiser.');
+    process.exitCode = 1;
+    return;
+  }
+
+  const out = join(STATE_DIR, 'last-spoken.wav');
+  writeFileSync(out, spoken.wav);
+  console.log(`  ✓ ${(spoken.wav.length / 1024).toFixed(0)} KB — ${out}`);
+
+  const { store, secrets } = openSecrets();
+  try {
+    const token = secrets.get('telegram.botToken');
+    const owner = secrets.get('channel.ownerId');
+    if (!token || !owner) {
+      console.log('');
+      console.log('  Telegram is not connected, so it was only written to disk.');
+      return;
+    }
+
+    const { Bot, InputFile } = await import('grammy');
+    const bot = new Bot(token);
+    await bot.init();
+    // sendAudio rather than sendVoice: a voice-note bubble needs OGG/Opus, and
+    // converting would mean ffmpeg. See channels/speak.ts.
+    await bot.api.sendAudio(Number(owner), new InputFile(spoken.wav, 'cleopatra.wav'), {
+      caption: spoken.said.slice(0, 200),
+    });
+    console.log('  ✓ Sent to Telegram. Listen on your phone — that is where it matters.');
+  } finally {
+    store.close();
+  }
+}
 
 /**
  * `cleo backup` — run one now and say what happened (issue 1).
@@ -259,6 +325,7 @@ async function main(): Promise<void> {
     }
     case 'status': return cmdStatus();
     case 'backup': return cmdBackup();
+    case 'say': return cmdSay(argv);
     case 'engine': return cmdEngine(argv);
     case 'doctor': {
       const report = await doctor(STATE_DIR);

@@ -946,3 +946,35 @@ consumed by D2, D3, D4. `WorkflowStep` (E4) is consumed by E5. `LinkExtractShape
 3. **Phase E is the largest single piece** — roughly the size of Phases B and C
    together. It is last for that reason, and because D4 makes generated tools
    available to the agents that need them.
+
+---
+
+## Completion record — 2026-08-24
+
+All eight items are built. What follows is only where reality differed from the
+plan, since the plan itself is the record of what was intended.
+
+| Task | What happened |
+|---|---|
+| A1–A5 | As planned. OmniRoute reports `degraded`; nothing depends on it. |
+| B1–B2 | As planned. `cleo engine auto` opts in. |
+| C1–C3 | As planned, plus filing became a background activity — it opens a page in a container and asks a model about it, and the form used to sit there with a disabled button. |
+| D1–D5 | As planned. D3 uncovered that `sandbox_exec` had never run a program: `['python3','-c',code]` became `sh -c "python3" "-c" "code"`, which exits 0 with no output. Fixed with `argv` clearing the entrypoint. |
+| E1–E5 | Built. **E4 step 5 was skipped at the time** and written on 2026-08-24 as `tests/e2e/multi-agent.test.ts` — the crew against a real git repository through the real registry, rather than the loop against mocks. |
+| F1, F4 | As planned. |
+| F2, F3 | **Superseded before they were built.** The owner supplied a design system (D-45) which deleted the glow system the F2 re-tuning was about, and replaced the Home the F3 Sanctum described. The intent came back on 2026-08-24: the orb is a sun disc in the new vocabulary, and the two themes are genuinely different treatments rather than one inverted — which was F2's actual point. |
+
+### Decisions this work added beyond the plan
+
+D-46 (a project is a workspace; a repo is a folder), D-47 (work is a row before
+it is a promise), D-48 (the transcript is the record). All three came from the
+owner using the product rather than from the plan, which is the argument for
+shipping and then looking.
+
+### The pattern worth naming
+
+Every serious bug in this phase was invisible to its own test suite and obvious
+within a minute of running the thing: a tool that ran no program, a browser that
+could not write to `/tmp`, a chat with no transcript, a backup nobody had ever
+triggered, a sign-in screen throwing a ReferenceError. The tests were not wrong;
+they were testing the shape of a mock. **Run it.**

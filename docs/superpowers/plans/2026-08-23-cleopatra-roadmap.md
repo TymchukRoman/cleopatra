@@ -330,72 +330,61 @@ Being explicit so nobody reaches for them later:
 
 ---
 
-## Completion record — 2026-08-23
+## Completion record — 2026-08-23, revised 2026-08-24
 
-All seven phases are built. 513 tests, 48 files, 33 commits, typecheck clean.
+All seven phases are built. The audit reports **87 working · 0 built but
+unwired · 3 skipped**, and the three skipped ones need an account, a file, or
+a decision rather than code.
 
 | Phase | Steps | State |
 |---|---|---|
-| S | 7 | Built. Fixtures and findings kept; spike code removed. |
+| S | 7 | Built. Fixtures and findings kept; spike code removed (2026-08-24). |
 | 0 | 14 | Built. Fresh clone → UI with zero credentials, executed. |
 | 1 | 10 | Built. Boundary, injection and canary suites pass. |
 | 2 | 8 | Built. |
 | 3 | 11 | Built. Permission-escape suite passes. |
 | 4 | 7 | Built. |
-| 5 | 12 | Built. Chat streams live; cartouche wired to real approvals. |
+| 5 | 12 | Built. Chat streams and is kept; cartouche wired to real approvals. |
 
 ### What is genuinely not finished
 
-Everything the roadmap specified is built and tested. Three things remain that
-code cannot close, stated precisely rather than waved at:
+- **No live Discord token has ever been used.** Telegram is verified live,
+  including the Approve/Deny buttons. Discord runs the same interface and is
+  unconfigured by choice.
+- **Phase 0's endurance gate is elapsed time.** The power-plan blocker is gone —
+  `cleo doctor` reports sleep disabled. `scripts/soak.mjs --report` says how far
+  along the week is.
+- **Calendar needs a Google OAuth project.** Written and tested; reports
+  `unconfigured` and degrades cleanly.
+- **Inbound transcription needs a whisper.cpp model on disk.** Same shape.
+  *Outbound* voice works: `cleo say` (roadmap 5.9, D-23).
+- **OmniRoute has no working provider.** Measured, not guessed. The integration
+  reports `degraded` and nothing depends on it.
 
-- **No live Telegram or Discord token has ever been used.** A local HTTP server
-  speaks the Bot API and a real grammY `Bot` runs the full production path against
-  it — allowlist, group rejection, rate limiting, slash-command routing, cartouche
-  delivery. What is unverified is only that `api.telegram.org` behaves as
-  documented. Getting a token takes about a minute with @BotFather.
-- **Phase 0's endurance gate is half-closed.** The fresh-clone half is now
-  verified for real — cloned to a clean directory with a clean state dir, run
-  through `npm run setup` and `cleo start`, serving with zero credentials. The
-  restart storm runs. "A week of uptime" is elapsed time; `scripts/soak.mjs` has
-  started the clock and `--report` says whether the gate is met.
-
-  **It cannot be met on this machine as configured.** `cleo doctor` reports red on
-  the power plan: standby is enabled at 4 hours on AC, so the machine will sleep
-  and the soak will record a suspend gap. Fixing that is a system-settings change
-  and belongs to the owner:
-
-  ```
-  powercfg /change standby-timeout-ac 0
-  powercfg /change hibernate-timeout-ac 0
-  ```
-- **Calendar and transcription are written but never exercised.** The Google
-  client needs an OAuth project; whisper.cpp needs a model file on disk. Both
-  report `unconfigured` and degrade cleanly until then.
-
-The sandbox is no longer on this list. Docker was started, both images build, and
-every security property is verified against a live daemon — read-only root, uid
-10001, no Docker socket, no route off the host for `cleo-exec`, and a scratch
-volume that is genuinely writable.
-
-### Two findings worth carrying forward
+### Findings worth carrying forward
 
 The fail-closed toolset assertion caught a real leak in production — four CLI
-tools (`TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`) that no Phase S capture
-contained and no deny list had named. That is the exact scenario it was written
-for, and it worked.
+tools no capture contained and no deny list had named.
 
-Twice now, a path resolved against `process.cwd()` has silently disabled a
-security control — the runner workspace in Phase S, the isolation config in Phase
-5. Both were caught by assertions rather than by review. Anchor paths to their
-module.
+Twice, a path resolved against `process.cwd()` silently disabled a security
+control. Anchor paths to their module.
 
 **A promise about a container is not a property of a container.** The spec test
-confirmed "one explicit writable volume" for weeks while that volume was, in
-practice, owned by root and unwritable by the container. Unit-testing a
-specification is worth doing and is not the same as running the thing.
+confirmed "one explicit writable volume" for weeks while that volume was owned
+by root and unwritable. It happened again with the browser: `cleo-browser` had
+an image, an agent and a profile, and had never been run — Chromium cannot start
+without a writable `/tmp` and died before rendering anything.
 
----
+**A checklist audits what somebody remembered to add to it.** The audit reported
+"0 built but unwired" for as long as the browser was unreachable, because it had
+no line for the browser. Its sweeps are now *derived* from tables the product
+declares — sandbox images, profile tool lists, navigation destinations — so a new
+image, tool or screen comes under audit whether or not anyone remembers.
+
+**Typecheck the UI.** Vite strips types with esbuild, which does not check them.
+Half the product went unchecked until 2026-08-24, and the first run found a
+component reference deleted three commits earlier: the sign-in screen had been
+throwing a ReferenceError for anyone signed out.
 
 ## Self-review against the spec
 

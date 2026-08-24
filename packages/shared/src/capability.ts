@@ -20,7 +20,9 @@ export type CapabilityId =
   | 'ui.auth'
   | 'remote.tailscale'
   | 'calendar'
-  | 'sandbox.docker';
+  | 'sandbox.docker'
+  /** Her voice — Windows SAPI, so it is present or it is not (D-23). */
+  | 'voice.out';
 
 export type CapabilityState =
   /** Configured and working. */

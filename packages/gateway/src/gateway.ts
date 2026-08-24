@@ -46,6 +46,7 @@ import { ProjectBook } from './projects/projects.js';
 import { registerProjectTools } from './projects/project-tools.js';
 import { ActivityBook } from './activity/activity.js';
 import { describeStep } from './activity/describe.js';
+import { voiceCapability } from './channels/speak.js';
 import { ChatBook } from './chat/chat.js';
 import { Workflow } from './agents/workflow.js';
 import { WebFetch } from './mcp/fetch-tool.js';
@@ -230,6 +231,15 @@ export class Gateway {
     // synchronous and OmniRoute takes about a minute to warm its catalog.
     capabilities.register('engine.omniroute', 'OmniRoute', () => omniroute.lastKnown());
     capabilities.register('engine.local', 'Local model', () => localModel.capability());
+
+    /**
+     * Her voice (roadmap 5.9, D-23). Cached like the engines: loading
+     * System.Speech costs about a second and the answer does not change while
+     * the process is running.
+     */
+    let voice: import('@cleo/shared').CapabilityState = { status: 'degraded', reason: 'checking…' };
+    void voiceCapability().then((state) => { voice = state; });
+    capabilities.register('voice.out', 'Her voice', () => voice);
 
     // A hard kill leaves tasks stranded mid-run. Clear them before accepting more.
     const orphans = queue.recoverOrphans();

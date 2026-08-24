@@ -1063,12 +1063,15 @@ Correct, and worth stating in the install docs rather than discovering.
   repo, which is public-shaped and would leak transcripts.
 - **[open] `age` key backup location.** Still undecided, and only matters once a
   state repo is configured.
-- **[open] Quiet hours, timezone, digest time.** Config with sensible defaults
-  (Europe/Kyiv, 07:00 digest, 22:00–08:00 quiet) — confirm at onboarding rather than
-  guess in code.
+- **[resolved] Quiet hours, timezone, digest time.** Settable in Settings →
+  Rhythm, defaulting to exactly the values that used to be hardcoded
+  (Europe/Kyiv, 07:30 digest, 22:00–08:00 quiet). `store/preferences.ts` owns
+  them; the digest's cron is built from the time rather than stored beside it.
 - **[open] Cloud TTS.** D-23 defaults to the offline Windows voice. Whether the
   quality is good enough to live with, or worth adding a paid third party for, is a
-  judgement to make after hearing it.
+  judgement to make after hearing it — and `cleo say "..."` now makes hearing it
+  possible, delivered to Telegram so the judgement is made on a phone rather than
+  on desktop speakers.
 
 ---
 
@@ -1207,5 +1210,87 @@ change underneath.
 - **The "no emoji, ever" rule is scoped to the interface.** Chat cartouches keep
   their leading glyph: a Telegram message competes for attention in a feed of
   ordinary messages, which is not the problem a dashboard has.
+
+---
+
+### D-46 — A project is a workspace; a repo is a folder **[settled]**
+
+**Decision.** "Projects" meant two things and one of them gave up the name. A
+**repo** is a registered folder on this machine that agents may read and write
+in, with a crew of roles working against it (what D-44 describes). A **project**
+is the workspace built around a piece of work: the repositories it touches, the
+links kept for it, what is known about it, and the conversations had about it.
+They are separate destinations, and a project *points at* repos rather than
+owning them.
+
+The `project_*` MCP tools became `repo_*`, and a new, smaller `project_*` set —
+`project_list`, `project_read`, `project_remember` — reaches the workspace.
+Those go to `host-work` and to nothing that reads the open web.
+
+**Because.** Two features with one name is one feature nobody can find, and the
+owner reported exactly that. Underneath it there was a real gap: everything in
+the product was a flat list — links here, chats there, repositories somewhere
+else — and the join between them lived only in the owner's head.
+
+Deleting a project detaches its repos and unfiles its links and conversations
+rather than destroying them. "I no longer want this workspace" and "throw the
+work away" are different sentences and only one of them gets typed.
+
+**Costs.** A table rename in a live database, and every `project_*` tool name
+changed under any run that had learned them. Both are one-time; two permanently
+confusable nouns are not.
+
+The project facts table is a place a model writes prose, which is exactly what
+the extract boundary exists to be careful about. It is mitigated the same way:
+typed `kind`, bounded `title` and `body`, and `source` set by the tool rather
+than passed to it — so "she believes" can never be recorded as "you said".
+
+---
+
+### D-47 — Work is a row before it is a promise **[settled]**
+
+**Decision.** Anything that outlives the request that started it — writing a
+tool, filing a link, running a crew, backing up — is recorded as an **activity**
+before it begins. The HTTP handler answers with the record; the work continues
+regardless of who is still listening; the dashboard follows it over SSE and a
+reload rejoins it. Every activity still `running` at boot is swept to `failed`.
+
+**Because.** Two complaints turned out to be one missing object: "I cannot see
+what is happening" and "it stops if I reload". Both are what you get when work
+lives inside an HTTP handler — there is nowhere to write progress to and nothing
+holding the work up once the socket closes. Hitting "Add tool" and reloading
+killed a four-minute generation.
+
+Deliberately **not** the task queue. The queue is durable, retryable,
+at-least-once work that must survive a crash and run again. An activity is the
+opposite: a narration of something happening now, which after a crash is over
+and must say so. Generating a tool twice because the machine rebooted is not a
+recovery, it is a second bill.
+
+**Costs.** Two things that look similar — the queue and the ledger — with a
+distinction that has to be understood before choosing between them. The comment
+at the top of `activity/activity.ts` is load-bearing.
+
+---
+
+### D-48 — The transcript is the record **[settled]**
+
+**Decision.** Conversations and their messages are rows. Each conversation has
+its own `claude` session key, and what the owner can read and what Cleopatra
+resumes are the same object.
+
+**Because.** They were not. The transcript lived in a React state array while
+the server resumed a session that still held every word of it — so a reload
+emptied the visible half of a conversation the invisible half went on
+remembering. Cleopatra remembered a conversation the owner could not see, which
+is the most disorienting failure this product had.
+
+The per-conversation session key is the other half. A single global `chat:web`
+meant opening a second conversation silently continued the first.
+
+**Costs.** Transcripts are now on disk, in the database the encrypted backup
+covers. That is the point, and it is also a thing to be deliberate about: the
+plaintext database holds everything ever said, and D-06's reasoning about what
+goes to a remote in the clear applies to it exactly.
 
 ---
