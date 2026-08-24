@@ -150,3 +150,31 @@ export const tools = {
   remove: (name: string) => json<{ ok: true }>(`/api/tools/${name}`, { method: 'DELETE' }),
   resultUrl: (name: string, runId: string) => `/api/tools/${name}/result/${runId}`,
 };
+
+export interface Project {
+  id: string; name: string; root: string; addedAt: string;
+}
+
+export interface WorkflowStep {
+  role: string; instruction: string; state: 'pending' | 'running' | 'done' | 'failed';
+  output?: string; startedAt?: string; finishedAt?: string;
+}
+
+export interface WorkflowRecord {
+  id: string; projectId: string; task: string;
+  state: 'planning' | 'running' | 'done' | 'failed' | 'stopped';
+  steps: WorkflowStep[]; stoppedBy: string | null; createdAt: string;
+}
+
+export const projects = {
+  list: () => json<{ projects: Project[]; workflows: WorkflowRecord[] }>('/api/projects'),
+  add: (root: string, name?: string) =>
+    json<{ project: Project }>('/api/projects', {
+      method: 'POST', body: JSON.stringify({ root, name }),
+    }),
+  remove: (id: string) => json<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE' }),
+  work: (id: string, task: string) =>
+    json<{ workflow: WorkflowRecord & { handoffs: number } }>(`/api/projects/${id}/work`, {
+      method: 'POST', body: JSON.stringify({ task }),
+    }),
+};

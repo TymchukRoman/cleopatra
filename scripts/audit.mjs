@@ -108,6 +108,7 @@ for (const [name, path] of [
   ['Approvals', '/api/approvals'], ['Jobs', '/api/jobs'], ['Memory', '/api/memory'],
   ['Proposals', '/api/proposals'], ['Undo', '/api/reverts'], ['Tasks', '/api/tasks'],
   ['Audit', '/api/audit'], ['Steer', '/api/tasks/:id/steer'],
+  ['Links', '/api/links'], ['Tools', '/api/tools'], ['Projects', '/api/projects'],
 ]) {
   const mounted = GATEWAY_SRC.includes(`'${path}'`);
   const res = mounted ? await probe(path.replace(/:id.*/, 'probe')) : { status: 0 };
@@ -184,6 +185,33 @@ wired('Proactivity', 'Steerable runs', 'jobs/steering.ts', 'notes land at the ne
   'new SteerableRun\\(');
 wired('Proactivity', 'Auto-pause', 'jobs/automations.ts', 'an unread digest stops itself',
   'shouldAutoPause\\(');
+
+wired('Engines', 'Engine profiles', 'engines/engine.ts', 'subscription untouched; others per-spawn',
+  'new EngineRegistry\(');
+wired('Engines', 'OmniRoute', 'engines/omniroute.ts', 'optional; degraded until a provider connects',
+  'new OmniRoute\(');
+wired('Engines', 'Local model', 'engines/local.ts', 'tool-less classification on ollama',
+  'new LocalModel\(');
+wired('Engines', 'Auto model choice', 'router/classifier.ts', 'local verdict, owner-authored text only',
+  'classify\(');
+
+wired('Links', 'Typed link extract', 'links/link-extract.ts', 'enum icon, no prose field');
+wired('Links', 'Quick links', 'links/links.ts', 'fetch, classify, file; never lost', 'new LinkBook\(');
+
+wired('Tools', 'Tool spec', 'tools-creator/spec.ts', 'declarative inputs, no markup');
+wired('Tools', 'Tool generation', 'tools-creator/generate.ts', 'saved only when it parses',
+  'new ToolGenerator\(');
+wired('Tools', 'Sandboxed tool runs', 'tools-creator/execute.ts', 'tar in, base64 out, no network');
+wired('Tools', 'Tools are MCP tools', 'tools-creator/registry.ts', 'granted to code-work only',
+  'new GeneratedTools\(');
+
+wired('Projects', 'Registered repositories', 'projects/projects.ts', 'explicit, confined, git only',
+  'new ProjectBook\(');
+wired('Projects', 'Project tools', 'projects/project-tools.ts', 'same tier engine as host_exec',
+  'registerProjectTools\(');
+wired('Projects', 'Agent roles', 'agents/roles.ts', 'planner, coder, reviewer, tester');
+wired('Projects', 'Multi-agent workflow', 'agents/workflow.ts', 'bounded handoffs, reported',
+  'new Workflow\(');
 
 wired('Storage', 'SQLite store', 'store/store.ts', 'single writer, migrations, audit ledger');
 wired('Storage', 'Durable queue', 'queue/queue.ts', 'dedupe, retry, orphan recovery');

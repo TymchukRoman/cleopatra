@@ -40,6 +40,9 @@ import { LinkBook } from './links/links.js';
 import { ToolExecutor } from './tools-creator/execute.js';
 import { GeneratedTools } from './tools-creator/registry.js';
 import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
+import { ProjectBook } from './projects/projects.js';
+import { registerProjectTools } from './projects/project-tools.js';
+import { Workflow } from './agents/workflow.js';
 import { WebFetch } from './mcp/fetch-tool.js';
 import { OmniRoute } from './engines/omniroute.js';
 import { LocalModel } from './engines/local.js';
@@ -122,6 +125,8 @@ interface AppDeps {
   links: LinkBook;
   generatedTools: GeneratedTools;
   toolGenerator: ToolGenerator;
+  projects: ProjectBook;
+  workflow: Workflow;
 }
 
 export class Gateway {
@@ -213,6 +218,14 @@ export class Gateway {
     });
     const loadedTools = generatedTools.load();
 
+    // Registered repositories (D-44). Project tools go through the same tier
+    // engine as host_exec — there is no separate git tool by design.
+    const projects = new ProjectBook(store);
+    registerProjectTools({
+      registry: toolRegistry, projects, reverts, approvals, store,
+      onApprovalRaised: (id) => { void approvalFlow?.deliver(id); },
+    });
+
     /**
      * Forward reference, deliberately.
      *
@@ -283,6 +296,8 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
       generatedTools, toolGenerator: new ToolGenerator(agent),
+      projects,
+      workflow: new Workflow({ agent, projects, notifier, store, log }),
     }, actualPortRef);
 
     const port = options.port ?? 8787;
@@ -481,7 +496,7 @@ export class Gateway {
     const {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, links,
-      generatedTools, toolGenerator,
+      generatedTools, toolGenerator, projects, workflow,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -1055,6 +1070,49 @@ export class Gateway {
       const { name } = req.params as { name: string };
       if (!generatedTools.remove(name)) return reply.code(404).send({ error: 'No such tool.' });
       return { ok: true };
+    });
+
+    /**
+     * Projects and multi-agent runs (D-44).
+     *
+     * A workflow is started and awaited: it is minutes of work, and the alternative
+     * — returning an id and making the UI poll — hides failures behind a spinner
+     * that never resolves. The notifier tells the owner either way.
+     */
+    app.get('/api/projects', async () => ({
+      projects: projects.list(),
+      workflows: workflow.list(),
+    }));
+
+    app.post('/api/projects', async (req, reply) => {
+      const body = req.body as { name?: unknown; root?: unknown } | undefined;
+      const root = typeof body?.root === 'string' ? body.root.trim() : '';
+      if (!root) return reply.code(400).send({ error: 'A project needs a path.' });
+
+      try {
+        return { project: projects.add({ name: String(body?.name ?? ''), root }) };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    app.delete('/api/projects/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!projects.remove(id)) return reply.code(404).send({ error: 'No such project.' });
+      return { ok: true };
+    });
+
+    app.post('/api/projects/:id/work', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = req.body as { task?: unknown } | undefined;
+      const task = typeof body?.task === 'string' ? body.task.trim() : '';
+      if (!task) return reply.code(400).send({ error: 'Say what the agents should do.' });
+
+      try {
+        return { workflow: await workflow.run({ projectId: id, task }) };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
     });
 
     app.get('/api/secrets', async () => ({

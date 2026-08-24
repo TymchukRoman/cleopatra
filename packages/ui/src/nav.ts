@@ -14,13 +14,14 @@
 
 export type ViewId =
   | 'home' | 'chat' | 'approvals' | 'tools'
+  | 'projects'
   | 'tasks' | 'jobs' | 'memory' | 'links' | 'logs'
   | 'settings';
 
 export interface Destination {
   id: ViewId;
   label: string;
-  group: 'Operate' | 'Inspect' | null;
+  group: 'Operate' | 'Build' | 'Inspect' | null;
 }
 
 export const DESTINATIONS: Destination[] = [
@@ -28,6 +29,7 @@ export const DESTINATIONS: Destination[] = [
   { id: 'chat', label: 'Chat', group: 'Operate' },
   { id: 'approvals', label: 'Approvals', group: 'Operate' },
   { id: 'tools', label: 'Tools', group: 'Operate' },
+  { id: 'projects', label: 'Projects', group: 'Build' },
   { id: 'tasks', label: 'Tasks', group: 'Inspect' },
   { id: 'jobs', label: 'Jobs', group: 'Inspect' },
   { id: 'memory', label: 'Memory', group: 'Inspect' },

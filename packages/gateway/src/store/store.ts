@@ -184,6 +184,32 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 6,
+    sql: `
+      -- Registered repositories agents may work in (D-44). Nothing becomes
+      -- reachable by being on disk; it is in scope because the owner named it.
+      CREATE TABLE projects (
+        id       TEXT PRIMARY KEY,
+        name     TEXT NOT NULL,
+        root     TEXT NOT NULL UNIQUE,
+        added_at TEXT NOT NULL
+      );
+
+      -- One run of a multi-agent workflow, and its steps.
+      CREATE TABLE workflows (
+        id         TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        task       TEXT NOT NULL,
+        state      TEXT NOT NULL,
+        steps      TEXT NOT NULL,
+        stopped_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_workflows_project ON workflows(project_id, created_at);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -452,6 +478,60 @@ export class Store {
     } catch {
       return [];
     }
+  }
+
+  // ---- projects and workflows -----------------------------------------------
+
+  putProject(project: { id: string; name: string; root: string; addedAt: string }): void {
+    this.db.prepare(`
+      INSERT INTO projects (id, name, root, added_at) VALUES (@id, @name, @root, @addedAt)
+      ON CONFLICT(root) DO UPDATE SET name = excluded.name
+    `).run(project);
+  }
+
+  listProjects(): { id: string; name: string; root: string; addedAt: string }[] {
+    const rows = this.db.prepare('SELECT * FROM projects ORDER BY added_at').all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: String(r['id']), name: String(r['name']),
+      root: String(r['root']), addedAt: String(r['added_at']),
+    }));
+  }
+
+  deleteProject(id: string): boolean {
+    return this.db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes > 0;
+  }
+
+  putWorkflow(w: {
+    id: string; projectId: string; task: string; state: string;
+    steps: unknown; stoppedBy: string | null; createdAt: string;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO workflows (id, project_id, task, state, steps, stopped_by, created_at, updated_at)
+      VALUES (@id, @projectId, @task, @state, @steps, @stoppedBy, @createdAt, @updatedAt)
+      ON CONFLICT(id) DO UPDATE SET
+        state = excluded.state, steps = excluded.steps,
+        stopped_by = excluded.stopped_by, updated_at = excluded.updated_at
+    `).run({ ...w, steps: JSON.stringify(w.steps), updatedAt: now() });
+  }
+
+  listWorkflows(projectId?: string): {
+    id: string; projectId: string; task: string; state: string;
+    steps: unknown; stoppedBy: string | null; createdAt: string; updatedAt: string;
+  }[] {
+    const rows = (projectId
+      ? this.db.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY created_at DESC').all(projectId)
+      : this.db.prepare('SELECT * FROM workflows ORDER BY created_at DESC').all()) as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      id: String(r['id']),
+      projectId: String(r['project_id']),
+      task: String(r['task']),
+      state: String(r['state']),
+      steps: JSON.parse(String(r['steps'])) as unknown,
+      stoppedBy: (r['stopped_by'] as string | null) ?? null,
+      createdAt: String(r['created_at']),
+      updatedAt: String(r['updated_at']),
+    }));
   }
 
   // ---- generated tools ------------------------------------------------------

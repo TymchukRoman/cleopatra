@@ -53,6 +53,10 @@ export const PROFILES: Record<ProfileName, Profile> = {
     tools: [
       'host_exec', 'workspace_read', 'workspace_write', 'workspace_list', 'launch_app',
       'notify_owner', 'remember', 'recall', 'remind_me',
+      // Registered repositories (D-44). Reachable only from host-work, which is
+      // the profile that already executes on this machine — adding them changes
+      // where it may act, not whether it may.
+      'project_list', 'project_read', 'project_search', 'project_write', 'project_exec',
     ],
     network: 'full',
   },
