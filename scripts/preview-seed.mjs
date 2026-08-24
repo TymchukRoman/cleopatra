@@ -128,15 +128,34 @@ for (let day = 6; day >= 0; day--) {
       label: ['Why is the import so slow?', 'Filing vercel.com', 'Running csv_strip_empty',
         'novella-web: add a CSV export'][n % 4],
       state: n % 7 === 3 ? 'failed' : 'done',
-      detail: n % 7 === 3 ? 'The page never answered.' : '4 turns, 18,412 tokens.',
-      ref: null, projectId: null, steps: [], createdAt: at, updatedAt: at,
+      detail: n % 7 === 3
+        ? 'Stopped at its turn ceiling — it was still working. Ask again with more room.'
+        : 'claude-opus-5 · 4 turns · 18,412 tokens · <$0.01',
+      ref: null, projectId: null, steps: [],
+      // A receipt, so the ledger shows what a run cost and why it went where it
+      // did (D-08, D-49) rather than only that it happened.
+      receipt: {
+        engine: n % 5 === 2 ? 'local' : 'claude-subscription',
+        model: n % 5 === 2 ? 'qwen3:14b' : 'claude-opus-5',
+        effort: 'medium',
+        why: n % 5 === 2
+          ? 'Local engine selected by the owner.'
+          : 'Judged to need several steps — standard tier.',
+        turns: 4,
+        tokens: 18_412,
+        costUsd: n % 5 === 2 ? null : 0.0072,
+        stoppedBy: n % 7 === 3 ? 'max_turns' : 'end',
+      },
+      taskId: null,
+      createdAt: at, updatedAt: at,
     });
   }
 }
 store.putActivity({
   id: randomUUID(), kind: 'tool.generate', label: 'strip empty rows from a CSV',
   state: 'running', detail: null, ref: null, projectId: null,
-  steps: [{ at: now(), text: 'Writing the program' }], createdAt: now(), updatedAt: now(),
+  steps: [{ at: now(), text: 'Writing the program' }],
+  receipt: null, taskId: null, createdAt: now(), updatedAt: now(),
 });
 
 store.putGeneratedTool({

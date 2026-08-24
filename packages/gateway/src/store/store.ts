@@ -1167,6 +1167,17 @@ export class Store {
       ...a,
       steps: JSON.stringify(a.steps),
       receipt: a.receipt ? JSON.stringify(a.receipt) : null,
+      /**
+       * Defaulted rather than assumed present.
+       *
+       * better-sqlite3 throws `Missing named parameter` rather than binding
+       * NULL, so every column added here becomes a required argument for every
+       * caller — including the JavaScript ones TypeScript never checked. The
+       * preview seeder broke exactly this way, and a writer of stored rows
+       * should not make a caller learn about a column it has nothing to say
+       * about.
+       */
+      taskId: a.taskId ?? null,
     });
   }
 
