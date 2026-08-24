@@ -20,6 +20,9 @@ import type { ApprovalBook } from '../tiers/approvals.js';
 import { selectSubAgent } from '../quality/subagents.js';
 import { SteerableRun } from '../jobs/steering.js';
 import { assemblePrompt, timeLine } from './context.js';
+import { classify } from '../router/classifier.js';
+import type { LocalModel } from '../engines/local.js';
+import type { EngineRegistry, EngineName } from '../engines/engine.js';
 
 /**
  * One turn, one path (Blueprint §1).
@@ -49,6 +52,8 @@ export interface AgentDeps {
   gatewayPort: () => number;
   mcpEntrypoint: string;
   runnerSettings: string;
+  engines: EngineRegistry;
+  localModel: LocalModel;
 }
 
 export interface TurnRequest {
@@ -194,12 +199,28 @@ export class Agent {
       };
     }
 
+    /**
+     * Automatic model choice, when it is switched on (D-42, Concerns §11).
+     *
+     * Only for owner-authored surfaces. A resumed approval or a scheduled job
+     * already knows what it is, and classifying a tool result would be handing
+     * routing to whatever that tool read.
+     */
+    const mode = deps.store.getSetting('engine.mode') ?? 'subscription';
+    const ownerAuthored = req.source === 'webchat' || req.source.startsWith('channel:');
+    const verdict = mode === 'auto' && ownerAuthored && req.jobProfile === null
+      ? await classify(deps.localModel, { text: req.prompt, trusted: true })
+      : null;
+
     const decision = route({
       source: req.source,
       jobProfile: req.jobProfile,
       trusted: true,           // the sender passed the allowlist
       textLength: req.prompt.length,
       hasTools: deps.tools.qualifiedNames(profile).length > 0,
+      // Null means the classifier had no opinion, so routing falls back to the
+      // heuristic it used before auto mode existed.
+      ...(verdict ? { complexity: verdict.complexity } : {}),
     });
     const model = agent?.model ?? decision.model;
     const effort = agent?.effort ?? decision.effort;
@@ -235,6 +256,12 @@ export class Agent {
       prompt = assembled.text ? `${assembled.text}\n\n---\n\n${req.prompt}` : req.prompt;
     }
 
+    // Which engine answers. `auto` still means Claude — the classifier chooses a
+    // model tier, not a provider — because the local path has no tools and
+    // OmniRoute reaches no provider on this machine.
+    const engineName: EngineName = mode === 'omniroute' ? 'omniroute' : 'claude-subscription';
+    const engineEnv = deps.engines.get(engineName).env();
+
     const grant = deps.grants.mint(profile, req.taskId);
     const declared = deps.tools.qualifiedNames(profile);
 
@@ -260,6 +287,7 @@ export class Agent {
         settingsPath: deps.runnerSettings,
         mcpConfigPath,
         cwd: WORKSPACE_DIR,
+        ...(Object.keys(engineEnv).length > 0 ? { env: engineEnv } : {}),
         ...(resumeId ? { resumeSessionId: resumeId } : {}),
         onDelta: (text) => {
           steerable.recordPartial(steerable.partialOutput() + text);

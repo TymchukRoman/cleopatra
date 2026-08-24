@@ -231,6 +231,8 @@ export class Gateway {
       gatewayPort: () => actualPortRef.value,
       mcpEntrypoint: MCP_SERVER_ENTRYPOINT,
       runnerSettings: RUNNER_SETTINGS,
+      engines,
+      localModel,
     });
 
     approvalFlow = new ApprovalFlow({ approvals, notifier, agent, store, log, timezone });

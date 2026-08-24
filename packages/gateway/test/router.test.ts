@@ -46,11 +46,21 @@ describe('route — metadata in, {model, effort, caps} out', () => {
   });
 
   it('exposes exactly which fields it is allowed to see', () => {
-    // A guard against someone later "just adding the message text" to routing.
-    // It has already fired once, on `hasTools` — which is legitimate, because it
-    // is decided by the harness rather than derived from the content. Any addition
-    // has to pass that bar and be acknowledged here deliberately.
-    expect(ROUTING_INPUT_FIELDS).toEqual(['source', 'jobProfile', 'trusted', 'textLength', 'hasTools']);
+    /**
+     * A guard against someone later "just adding the message text" to routing.
+     * It has now fired twice, and both additions were argued for here rather
+     * than waved through:
+     *
+     *   `hasTools`   — decided by the harness, not derived from content.
+     *   `complexity` — the first input that IS derived from the message, and so
+     *                  the one that had to earn it: `router/classifier.ts`
+     *                  refuses to produce it for anything not owner-authored,
+     *                  and the untrusted ceiling below ignores it regardless.
+     *                  A verdict, not the text; three values, not prose.
+     */
+    expect(ROUTING_INPUT_FIELDS).toEqual(
+      ['source', 'jobProfile', 'trusted', 'textLength', 'hasTools', 'complexity'],
+    );
     for (const forbidden of ['text', 'content', 'body', 'prompt', 'message']) {
       expect(ROUTING_INPUT_FIELDS).not.toContain(forbidden);
     }
@@ -75,5 +85,73 @@ describe('turn budgets account for tool use', () => {
   it('still pins untrusted work to the cheap tier regardless of tools', () => {
     const r = route({ source: 'webhook', jobProfile: 'research', trusted: false, textLength: 999, hasTools: true });
     expect(r.model).toBe(MODELS.fast);
+  });
+});
+
+describe('routing on a complexity verdict (Concerns §11)', () => {
+  it('keeps ROUTING_INPUT_FIELDS honest', () => {
+    // This guard has fired once already, which is why it stays. Adding a field
+    // without thinking about §11 is exactly the mistake it catches.
+    expect(ROUTING_INPUT_FIELDS).toEqual(
+      ['source', 'jobProfile', 'trusted', 'textLength', 'hasTools', 'complexity'],
+    );
+  });
+
+  it('never escalates untrusted work, whatever the complexity claims', () => {
+    /**
+     * The ceiling that matters. If a fetched page could arrive carrying
+     * complexity: 'hard', it would route itself onto the frontier model and
+     * spend the owner's week arguing with itself.
+     */
+    const decision = route({
+      source: 'fetched', jobProfile: null, trusted: false,
+      textLength: 10, hasTools: false, complexity: 'hard',
+    });
+    expect(decision.model).toBe(MODELS.fast);
+  });
+
+  it('sends a long but trivial message to the cheap tier', () => {
+    // Length alone used to decide this, and a rambling "how are you" got the
+    // frontier model for its word count.
+    const decision = route({
+      source: 'webchat', jobProfile: null, trusted: true,
+      textLength: 900, hasTools: true, complexity: 'trivial',
+    });
+    expect(decision.model).toBe(MODELS.fast);
+  });
+
+  it('sends a short but hard message to the frontier tier', () => {
+    // "Refactor the auth layer" is nineteen characters of real work.
+    const decision = route({
+      source: 'webchat', jobProfile: null, trusted: true,
+      textLength: 24, hasTools: true, complexity: 'hard',
+    });
+    expect(decision.model).toBe(MODELS.frontier);
+  });
+
+  it('records that the classifier decided, and why', () => {
+    const decision = route({
+      source: 'webchat', jobProfile: null, trusted: true,
+      textLength: 900, hasTools: true, complexity: 'hard',
+    });
+    expect(decision.decidedBy).toBe('classifier');
+    expect(decision.reason).toMatch(/complex/i);
+  });
+
+  it('behaves exactly as before when no verdict is given', () => {
+    // Auto is opt-in. With the setting off, nothing about routing changes.
+    const before = route({ source: 'webchat', jobProfile: null, trusted: true, textLength: 900, hasTools: true });
+    expect(before.model).toBe(MODELS.frontier);
+    expect(before.decidedBy).toBe('heuristic');
+  });
+
+  it('lets a known job type win over a verdict', () => {
+    // A digest is a digest. Letting a classifier promote it would undo the whole
+    // point of naming job types and giving them fixed budgets.
+    const decision = route({
+      source: 'cron', jobProfile: 'digest', trusted: true,
+      textLength: 900, hasTools: false, complexity: 'hard',
+    });
+    expect(decision.model).toBe(MODELS.fast);
   });
 });

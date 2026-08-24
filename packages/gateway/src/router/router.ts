@@ -23,7 +23,9 @@ export const MODELS = {
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** The complete set of fields routing may consider. Asserted by test. */
-export const ROUTING_INPUT_FIELDS = ['source', 'jobProfile', 'trusted', 'textLength', 'hasTools'] as const;
+export const ROUTING_INPUT_FIELDS = [
+  'source', 'jobProfile', 'trusted', 'textLength', 'hasTools', 'complexity',
+] as const;
 
 export interface RoutingInput {
   source: string;
@@ -43,6 +45,16 @@ export interface RoutingInput {
    * died at turn 5 against a ceiling of 4.
    */
   hasTools?: boolean;
+  /**
+   * A cheap classifier's read on how much reasoning this needs.
+   *
+   * The one routing input derived from the message itself, which makes it the
+   * one that has to be handled carefully: it is produced only for owner-authored
+   * text (`router/classifier.ts` refuses anything else outright), and the
+   * untrusted ceiling below ignores it regardless. Absent means auto mode is off
+   * and routing behaves exactly as it did before.
+   */
+  complexity?: 'trivial' | 'moderate' | 'hard';
 }
 
 export interface RoutingDecision {
@@ -87,6 +99,51 @@ export function route(input: RoutingInput): RoutingDecision {
       ...known,
       decidedBy: 'heuristic',
       reason: `Known job type "${input.jobProfile}".`,
+    };
+  }
+
+  /**
+   * A verdict beats length, because length was always a proxy for this.
+   *
+   * Length alone got a rambling "how are you" the frontier model for its word
+   * count, and gave "refactor the auth layer" the cheap tier for its brevity.
+   */
+  if (input.complexity) {
+    if (input.complexity === 'trivial') {
+      return {
+        model: MODELS.fast,
+        effort: 'low',
+        caps: input.hasTools ? CHEAP_TOOL_CAPS : CHEAP_CAPS,
+        decidedBy: 'classifier',
+        reason: 'Judged trivial — cheap model.',
+      };
+    }
+    if (input.complexity === 'hard') {
+      return {
+        model: MODELS.frontier,
+        effort: 'high',
+        caps: DEEP_CAPS,
+        decidedBy: 'classifier',
+        // §11 requires a recorded reason for escalation, not just a decision.
+        reason: 'Judged complex — frontier model with room to think.',
+      };
+    }
+    /**
+     * Moderate is real work, whatever its length.
+     *
+     * Found by running it: "Design a migration strategy for sharding our
+     * Postgres users table" is sixty-six characters and was landing on the cheap
+     * tier because it was short. A verdict of moderate means several steps or a
+     * piece of writing or code — that earns the standard tier regardless of how
+     * briefly it was asked for. "No opinion" is a null verdict, not this one,
+     * and falls through to the heuristic below.
+     */
+    return {
+      model: MODELS.frontier,
+      effort: 'medium',
+      caps: STANDARD_CAPS,
+      decidedBy: 'classifier',
+      reason: 'Judged to need several steps — standard tier.',
     };
   }
 
