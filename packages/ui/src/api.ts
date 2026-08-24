@@ -23,10 +23,32 @@ export class Unauthorized extends Error {
   constructor() { super('sign in required'); this.name = 'Unauthorized'; }
 }
 
+/**
+ * A refusal that names the fields it is about.
+ *
+ * Carried rather than flattened into a sentence so a form can put each message
+ * beside the input it belongs to. One unnamed "Missing input" above a four-field
+ * form is the bug this exists to stop repeating.
+ */
+export class FieldErrors extends Error {
+  constructor(message: string, readonly fields: Record<string, string>) {
+    super(message);
+    this.name = 'FieldErrors';
+  }
+}
+
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...init });
   if (res.status === 401) throw new Unauthorized();
-  if (!res.ok) throw new Error((await res.json().catch(() => ({ error: res.statusText }))).error ?? res.statusText);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText })) as
+      { error?: string; fields?: Record<string, string> };
+    const message = body.error ?? res.statusText;
+    if (body.fields && Object.keys(body.fields).length > 0) {
+      throw new FieldErrors(message, body.fields);
+    }
+    throw new Error(message);
+  }
   return res.json() as Promise<T>;
 }
 
@@ -158,6 +180,8 @@ export interface ToolInputSpec {
   kind: 'file' | 'text' | 'number' | 'select';
   name: string;
   label: string;
+  /** Absent means required — the same default the schema uses. */
+  optional?: boolean;
   accept?: string;
   options?: string[];
 }
@@ -174,6 +198,7 @@ export interface GeneratedTool {
 export interface ToolRunResult {
   ok: boolean; runId: string; durationMs: number;
   text?: string; outputPath?: string; error?: string;
+  fields?: Record<string, string>;
 }
 
 export const tools = {
@@ -185,6 +210,11 @@ export const tools = {
       method: 'POST', body: JSON.stringify({ values }),
     }),
   remove: (name: string) => json<{ ok: true }>(`/api/tools/${name}`, { method: 'DELETE' }),
+  /** Loosen a field, or reword one. Names and code are not editable here. */
+  update: (name: string, patch: { inputs?: ToolInputSpec[]; description?: string }) =>
+    json<{ tool: GeneratedTool }>(`/api/tools/${name}`, {
+      method: 'PATCH', body: JSON.stringify(patch),
+    }),
   resultUrl: (name: string, runId: string) => `/api/tools/${name}/result/${runId}`,
 };
 

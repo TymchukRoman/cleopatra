@@ -123,6 +123,42 @@
 .tool > details > summary { cursor: pointer; }
 .tool-result { display: flex; flex-direction: column; gap: var(--sp-2); font-size: 13px; }
 
+/* ── a tool on its own page ────────────────────────────────────── */
+
+/* The list row. No disclosure marker: it navigates, it does not expand, and a
+   caret promising an accordion that never comes is a small lie every time. */
+.tool-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); margin-bottom: var(--sp-3); }
+.tool-row__open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-3); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.tool-row__name { font-family: var(--font-data); color: var(--accent-text); font-size: 13px; flex: none; }
+.tool-row__open:hover .tool-row__name { text-decoration: underline; }
+.tool-row__desc { flex: 1; min-width: 0; color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-row__inputs { flex: none; color: var(--text-3); font-size: 12px; }
+
+.tool-page { display: flex; flex-direction: column; gap: var(--sp-4); }
+.tool-page__head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.tool-page__name { margin: 0; font-family: var(--font-data); font-size: 18px; color: var(--text-1); }
+/* Pushed to the far end: destructive, and never next to the control you came
+   here to press. */
+.tool-page__remove { margin-left: auto; }
+.tool-page__desc { color: var(--text-2); font-size: 13px; margin: 0; max-width: 78ch; }
+.tool-page .clp-card { padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
+/* On its own page the form owns the card, so the card's padding is the form's. */
+.tool-page .tool-run { padding: 0; }
+
+.tool-field__label { display: flex; align-items: baseline; gap: var(--sp-2); }
+/* Marked on the optional ones only. An asterisk on almost every field reads as
+   decoration and stops carrying information. */
+.tool-field__optional { color: var(--text-3); font-size: 11px; font-style: italic; }
+.tool-field[data-invalid='true'] .clp-input { border-color: var(--danger-border, var(--border-2)); }
+.tool-field .clp-field__error { font-size: 12px; }
+
+.tool-inputs { display: flex; flex-direction: column; gap: var(--sp-3); }
+.tool-inputs__row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.tool-inputs__name { flex: none; min-width: 120px; color: var(--text-3); font-size: 12px; }
+.tool-inputs__label { flex: 1; min-width: 180px; max-width: 320px; }
+.tool-inputs__toggle { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-2); cursor: pointer; flex: none; }
+.tool-inputs > .clp-btn { align-self: flex-start; }
+
 /* ── projects and multi-agent runs ─────────────────────────────── */
 
 .project-body { padding: 0 var(--sp-4) var(--sp-4); }

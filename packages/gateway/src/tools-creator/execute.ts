@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SandboxUnavailable, type SandboxRuntime } from '../sandbox/runtime.js';
-import type { ToolSpec, ToolInput } from './spec.js';
+import { validateValues, type ToolSpec, type ToolInput, type ToolValue } from './spec.js';
 
 /**
  * Running a generated tool (D-43).
@@ -28,8 +28,13 @@ import type { ToolSpec, ToolInput } from './spec.js';
  */
 
 export interface ToolRunInput {
-  /** Keyed by the input's declared name. Files carry their bytes. */
-  values: Record<string, string | number | Buffer>;
+  /**
+   * Keyed by the input's declared name. Files carry their bytes.
+   *
+   * Absent is a legal value: an optional input the owner skipped simply is not
+   * here, and `validateValues` decides whether that is allowed.
+   */
+  values: Record<string, ToolValue>;
 }
 
 export interface ToolRunResult {
@@ -40,6 +45,8 @@ export interface ToolRunResult {
   text?: string;
   /** Owner-facing, when it did not work. */
   error?: string;
+  /** Keyed by input name, so a form can put each message on its own field. */
+  fields?: Record<string, string>;
   durationMs: number;
   runId: string;
 }
@@ -52,7 +59,7 @@ const TIMEOUT_MS = 120_000;
  * Text, number and select values are written as UTF-8 so a program can read
  * them the same way it reads a file — one contract instead of two.
  */
-function encodeValue(value: string | number | Buffer): Buffer {
+function encodeValue(value: Exclude<ToolValue, null | undefined>): Buffer {
   return Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'utf8');
 }
 
@@ -72,16 +79,33 @@ export class ToolExecutor {
     const runId = randomUUID();
     const started = Date.now();
 
+    /**
+     * Validated once, against the same rules the run endpoint uses.
+     *
+     * The message names the fields. "Missing input" named none, which on a
+     * four-field form left the owner with nothing to act on — the reported bug.
+     */
+    const problems = validateValues(spec, input.values);
+    if (!problems.ok) {
+      return {
+        ok: false, runId, durationMs: 0,
+        error: Object.values(problems.fields).join(' '),
+        fields: problems.fields,
+      };
+    }
+
     const inputFiles: { name: string; content: Buffer }[] = [];
     for (const declared of spec.inputs) {
       const value = input.values[declared.name];
-      if (value === undefined) {
-        return {
-          ok: false, runId, durationMs: 0,
-          error: `Missing input "${declared.label}".`,
-        };
-      }
-      inputFiles.push({ name: `inputs/${declared.name}`, content: encodeValue(value) });
+      // An optional input nobody filled in arrives EMPTY rather than absent, so
+      // the brief's promise — every declared input is a file under
+      // /scratch/inputs — holds for exactly the case a program is most likely to
+      // get wrong. A missing file would make each generated tool reinvent the
+      // check, and get it subtly wrong.
+      inputFiles.push({
+        name: `inputs/${declared.name}`,
+        content: value === undefined || value === null ? Buffer.alloc(0) : encodeValue(value),
+      });
     }
 
     // argv, not cmd: the image's entrypoint is `/bin/sh -c`, so a `cmd` array

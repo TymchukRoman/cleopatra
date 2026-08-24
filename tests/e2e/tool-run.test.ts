@@ -117,10 +117,13 @@ describe('a generated tool runs in the sandbox', () => {
     expect(result.text).toContain('BLOCKED');
   }, 180_000);
 
-  it('refuses to start without the inputs it declared', async () => {
+  it('refuses to start without the inputs it declared, and names them', async () => {
+    // Named, not "Missing input". A form with four fields and one unnamed
+    // refusal leaves the owner guessing which box is wrong (issue 1).
     const result = await executor.run(CSV_TOOL, { values: {} });
     expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/missing input/i);
+    expect(result.error).toContain(CSV_TOOL.inputs[0]!.label);
+    expect(result.fields).toEqual({ [CSV_TOOL.inputs[0]!.name]: expect.any(String) });
   });
 
   it('runs a text-producing tool without writing a file', async () => {

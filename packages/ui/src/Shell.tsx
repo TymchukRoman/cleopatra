@@ -9,6 +9,7 @@ import { ThemeToggle } from './ThemeToggle.js';
 import { Home } from './Home.js';
 import { LinksView } from './views/LinksView.js';
 import { ToolsView } from './views/ToolsView.js';
+import { ToolPage } from './views/ToolPage.js';
 import { ProjectsView } from './views/ProjectsView.js';
 import { ReposView } from './views/ReposView.js';
 import { SettingsView } from './views/SettingsView.js';
@@ -264,7 +265,9 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
             />
           )}
           {!booting && view === 'approvals' && <Approvals />}
-          {!booting && view === 'tools' && <ToolsView />}
+          {/* One optional segment names the tool. The list and the tool are
+              different screens, not one screen with a row expanded. */}
+          {!booting && view === 'tools' && (routeId ? <ToolPage name={routeId} /> : <ToolsView />)}
           {!booting && view === 'projects' && <ProjectsView id={routeId} />}
           {!booting && view === 'repos' && <ReposView />}
           {!booting && view === 'tasks' && <TasksView />}

@@ -40,6 +40,7 @@ import { LinkBook } from './links/links.js';
 import { ToolExecutor } from './tools-creator/execute.js';
 import { GeneratedTools } from './tools-creator/registry.js';
 import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
+import { ToolSpec, validateValues, type ToolValue } from './tools-creator/spec.js';
 import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { ProjectBook } from './projects/projects.js';
@@ -1260,20 +1261,83 @@ export class Gateway {
       return { activity };
     });
 
+    /**
+     * Editing what a tool asks for, without rewriting it (issue 1).
+     *
+     * The generator decides which fields are required, and it over-declares —
+     * it cannot know that the owner never has a value for "delimiter". Before
+     * this, the only way to loosen a field was to describe the whole tool again
+     * and hope for a different answer.
+     *
+     * Only `inputs` and `description` move. `code`, `name` and `language` are
+     * the tool; changing those here would be editing a program through a form.
+     */
+    app.patch('/api/tools/:name', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      const spec = generatedTools.get(name);
+      if (!spec) return reply.code(404).send({ error: 'No such tool.' });
+
+      const body = req.body as { inputs?: unknown; description?: unknown } | undefined;
+      const candidate = {
+        ...spec,
+        ...(body?.inputs !== undefined ? { inputs: body.inputs } : {}),
+        ...(typeof body?.description === 'string' ? { description: body.description } : {}),
+      };
+
+      const parsed = ToolSpec.safeParse(candidate);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: parsed.error.issues
+            .map((i) => `${i.path.join('.') || '(root)'} — ${i.message}`).join('; '),
+        });
+      }
+
+      // An edited input list must still describe what the program reads. Renaming
+      // a field would leave the code opening a file that is never written.
+      const before = spec.inputs.map((i) => i.name).sort().join(',');
+      const after = parsed.data.inputs.map((i) => i.name).sort().join(',');
+      if (before !== after) {
+        return reply.code(400).send({
+          error: 'The program reads these inputs by name, so the names cannot change here. '
+            + 'Labels and whether a field is optional can.',
+        });
+      }
+
+      return { tool: generatedTools.save(parsed.data) };
+    });
+
     app.post('/api/tools/:name/run', async (req, reply) => {
       const { name } = req.params as { name: string };
       const spec = generatedTools.get(name);
       if (!spec) return reply.code(404).send({ error: 'No such tool.' });
 
       const body = req.body as { values?: Record<string, unknown> } | undefined;
-      const values: Record<string, string | number | Buffer> = {};
+      const values: Record<string, ToolValue> = {};
       for (const input of spec.inputs) {
         const raw = body?.values?.[input.name];
+        if (raw === undefined || raw === null || raw === '') continue;
         // A file arrives base64-encoded in JSON: no multipart parser, and the
         // same encoding the sandbox already speaks.
         values[input.name] = input.kind === 'file'
-          ? Buffer.from(String(raw ?? ''), 'base64')
+          ? Buffer.from(String(raw), 'base64')
           : (raw as string | number);
+      }
+
+      /**
+       * Refused before anything is started, with the fields named.
+       *
+       * A 400 carrying `fields` is what lets the form put each message beside
+       * the input it belongs to. The old behaviour — one unnamed "Missing input"
+       * after the run had already been recorded as an activity — left the owner
+       * guessing which of four boxes was wrong, and left a failed activity
+       * behind for a mistake nothing had acted on yet.
+       */
+      const problems = validateValues(spec, values);
+      if (!problems.ok) {
+        return reply.code(400).send({
+          error: Object.values(problems.fields).join(' '),
+          fields: problems.fields,
+        });
       }
 
       // Recorded as an activity as well as returned. A tool run is short enough

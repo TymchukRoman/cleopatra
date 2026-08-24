@@ -34,21 +34,26 @@ export function inputSchema(spec: ToolSpec): z.ZodType {
   const shape: Record<string, z.ZodType> = {};
 
   for (const input of spec.inputs) {
+    let field: z.ZodType;
     switch (input.kind) {
       case 'number':
-        shape[input.name] = z.number().describe(input.label);
+        field = z.number().describe(input.label);
         break;
       case 'select':
-        shape[input.name] = z.enum(input.options as [string, ...string[]]).describe(input.label);
+        field = z.enum(input.options as [string, ...string[]]).describe(input.label);
         break;
       case 'file':
         // A model calling this has no file picker. It passes contents, and the
         // bound is what stops a tool call from becoming a memory problem.
-        shape[input.name] = z.string().max(2_000_000).describe(`${input.label} (contents)`);
+        field = z.string().max(2_000_000).describe(`${input.label} (contents)`);
         break;
       default:
-        shape[input.name] = z.string().max(100_000).describe(input.label);
+        field = z.string().max(100_000).describe(input.label);
     }
+    // Cleopatra calls her own generated tools. A schema that still demanded a
+    // field the owner is allowed to skip would refuse her the same freedom, and
+    // the two callers would disagree about what the tool needs.
+    shape[input.name] = input.optional ? field.optional() : field;
   }
   return z.object(shape);
 }
@@ -89,7 +94,7 @@ export class GeneratedTools {
   /** Runs a saved tool directly — what the Tools view calls. */
   async run(
     name: string,
-    values: Record<string, string | number | Buffer>,
+    values: Record<string, import('./spec.js').ToolValue>,
   ): Promise<import('./execute.js').ToolRunResult> {
     const spec = this.get(name);
     if (!spec) return { ok: false, runId: '', durationMs: 0, error: `No tool called "${name}".` };
@@ -120,11 +125,14 @@ export class GeneratedTools {
       tier: 1,
       input: inputSchema(spec) as never,
       run: async (raw: Record<string, unknown>) => {
-        const values: Record<string, string | number | Buffer> = {};
+        const values: Record<string, import('./spec.js').ToolValue> = {};
         for (const declared of spec.inputs) {
           const value = raw[declared.name];
+          // Skipped stays skipped, so the executor sees the same absence the
+          // owner's empty form field produces and applies one rule to both.
+          if (value === undefined || value === null) continue;
           values[declared.name] = declared.kind === 'file'
-            ? Buffer.from(String(value ?? ''), 'utf8')
+            ? Buffer.from(String(value), 'utf8')
             : (value as string | number);
         }
 
