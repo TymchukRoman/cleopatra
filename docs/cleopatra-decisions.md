@@ -477,51 +477,22 @@ That is the intended outcome.
 
 ## Design
 
-### D-17 — Full neon aesthetic; the anti-pattern list is replaced, not deleted **[settled]**
+### D-17 — Full neon aesthetic **[superseded by D-45]**
 
-**Decision.** The Control UI adopts the luminous "AI command center" look: emissive
-glow, gradient fields, an animated presence orb, particle depth, hero stat tiles,
-and animated meters. Design §12's anti-pattern list is replaced by a much shorter
-one (D-19).
-
-**Because.** Owner requirement, chosen with the trade-off stated. This is a personal
-tool whose owner has to enjoy looking at it every day; "calm technology" is a
-defensible default, not a moral position, and it loses to the person who owns the
-machine.
-
-**Costs.** Design §1's "calm technology" and "content first, chrome last" principles
-no longer describe the product and have been rewritten rather than left to rot.
-Decorative motion is now permitted, which makes the `prefers-reduced-motion`
-implementation load-bearing rather than polite — see D-19.
-
-**Supersedes.** Design §1 principles 1, 2, 3 and 6; §2's "no neon gradients"
-prohibition; §7's motion restrictions; §12's anti-pattern list.
+> **Superseded 2026-08-24.** The Control UI was to be luminous — emissive glow,
+> gradient fields, particle depth. D-45 replaced it with the owner's own design
+> system, which reaches the same instinct through restraint. The one part that
+> outlived it is D-19: however the surface looks, contrast, reduced motion,
+> keyboard operability and honest states hold.
 
 ---
 
-### D-18 — The neon has an identity: lapis and gold, not generic cyan **[superseded by D-45]**
+### D-18 — The neon has an identity: lapis and gold **[superseded by D-45]**
 
-> **Superseded 2026-08-24.** The owner supplied a complete design system for
-> Cleopatra — obsidian and royal gold, Marcellus/Outfit/IBM Plex Mono, luxury
-> through restraint. Lapis is gone and the neon glow with it. D-45 records what
-> replaced this and what it cost.
-
-**Decision.** The glow system uses exactly two emissive hues — **Egyptian blue
-lapis** (`#4C6FFF` core) and **Egyptian gold** (`#F5C24B`) — plus status colors.
-No cyan, no magenta, no purple. The wordmark is set in a classical Roman capital
-face (Cinzel) with an aura; UI is Inter; data is JetBrains Mono. The presence orb
-encodes agent state rather than decorating.
-
-**Because.** The failure mode of the neon direction is looking like every other AI
-dashboard: cyan-on-purple, generic, anonymous. Lapis and gold is the actual palette
-of the thing the product is named after, it is already half-present in the original
-Egyptian-blue accent, and antiquity rendered in light is a look nobody else is
-running. The orb earns its place twice — it is the most decorative object in the
-product *and* the fastest way to read system state from across the room.
-
-**Costs.** Two emissive hues is a tighter constraint than "neon" usually implies and
-will occasionally feel limiting. That constraint is what keeps it from looking
-templated.
+> **Superseded 2026-08-24.** Two emissive hues, Cinzel/Inter/JetBrains Mono.
+> Replaced wholesale by obsidian and royal gold with Marcellus/Outfit/IBM Plex
+> Mono. Kept as a pointer because the palette question is one somebody will ask
+> again, and D-45 is the answer.
 
 ---
 
@@ -574,14 +545,6 @@ the blueprint requires. Home absorbs the Digest and becomes the neon centerpiece
 Grouping keeps the rail scannable at eight without nesting past one level.
 
 **Supersedes.** Design §4 "exactly six destinations."
-
----
-
-## Corrections
-
-### D-21 — Blueprint §11 said "Phase 6" **[resolved]**
-
-There are six phases numbered 0 through 5. The release gate is **Phase 5**. Fixed.
 
 ---
 
@@ -1235,7 +1198,7 @@ opens them by name.
 
 **Costs.**
 - Tools are limited to what four input kinds can express. That was the CSV
-  example in `ideas.md` and most of what people actually build.
+  example that prompted it, and most of what people actually build.
 - Reserved names are refused: the registry resolves by name, so a collision with
   `host_exec` would mean the generated one answers instead of the audited one.
 

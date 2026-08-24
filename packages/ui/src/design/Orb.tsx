@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 
 /**
- * The presence orb (Design §2, roadmap 5.3, `ideas.md` F3).
+ * The presence orb (Design §2, roadmap 5.3).
  *
  * It was deleted when the neon system went (D-45) and nothing replaced what it
  * encoded, which the decision recorded as a cost. This is that cost paid back —
@@ -14,7 +14,7 @@ import type { ReactElement } from 'react';
  * already uses in its empty states, and which is Egyptian structurally rather
  * than decoratively: a ring, a disc, and a wash behind them.
  *
- * How the two themes differ is the whole of `ideas.md` F2:
+ * How the two themes differ is the whole of D-45:
  *
  *   **Obsidian** — the wash is emissive. Light against dark is the only thing
  *   that carries emphasis on a dark ground, so the disc glows outward.

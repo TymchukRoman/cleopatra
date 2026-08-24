@@ -10,9 +10,10 @@ as the engine, Telegram + Discord as the interface, neon Control UI.
 | `docs/cleopatra-decisions.md` | Binding decisions. **Wins on any conflict.** |
 | `docs/cleopatra-feature-blueprint.md` | Feature surface |
 | `docs/cleopatra-security-concerns.md` | Constraints and threat model |
-| `docs/cleopatra-design-requirements.md` | UI/UX and the neon system |
+| `docs/cleopatra-design-requirements.md` | UI/UX and the design system |
 | `docs/cleopatra-tech-stack.md` | Stack, topology, enforcement points |
-| `docs/superpowers/plans/` | Roadmap and per-phase plans |
+| `docs/build-record.md` | What was built, what is still open, what it taught |
+| `docs/spike-findings.md` | Measurements from Phase S. Facts, not intentions |
 
 Decisions are referenced as `D-nn` throughout the code and docs. When you change
 something a decision governs, update the decision — do not silently diverge.

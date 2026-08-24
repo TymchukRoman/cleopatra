@@ -17,7 +17,7 @@ import type { Agent } from '../../packages/gateway/src/agent/agent.js';
 import type { ChannelAdapter, OutboundCard, DeliveredCard } from '../../packages/gateway/src/channels/adapter.js';
 
 /**
- * The multi-agent loop against a real repository (`ideas.md` Task E4, step 5).
+ * The multi-agent loop against a real repository (D-44).
  *
  * `workflow.test.ts` tests the loop's *shape* with every tool mocked out: who
  * hands to whom, what the budget does, that no role both reads the web and

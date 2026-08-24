@@ -11,7 +11,7 @@ import { normaliseTags } from './tags.js';
 import type { Store } from '../store/store.js';
 
 /**
- * Quick links (`ideas.md` §8).
+ * Quick links (D-47).
  *
  * Paste a URL, get a filed entry. The classification is done by the local model
  * because it is small, frequent and worth nothing in quota — exactly the shape of

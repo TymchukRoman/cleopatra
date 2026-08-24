@@ -9,7 +9,7 @@ import type { Store } from '../store/store.js';
 /**
  * Generated tools, kept and made callable (D-43).
  *
- * The half `ideas.md` did not ask for: a created tool is not only something the
+ * The half the owner did not ask for: a created tool is not only something the
  * owner clicks, it is registered as an MCP tool so **Cleopatra can reach for it
  * herself**. That is what makes it a capability rather than a page — a model
  * wrote it once, and no model is involved when it runs.

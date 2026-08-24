@@ -11,7 +11,7 @@ const valid = {
 };
 
 describe('ToolSpec (D-43)', () => {
-  it('accepts the CSV example from ideas.md', () => {
+  it('accepts the CSV example that prompted the feature', () => {
     expect(ToolSpec.safeParse(valid).success).toBe(true);
   });
 

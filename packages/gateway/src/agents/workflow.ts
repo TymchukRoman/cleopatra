@@ -14,7 +14,7 @@ import type { OwnerNotifier } from '../channels/notifier.js';
 import type { Store } from '../store/store.js';
 
 /**
- * Multi-agent work on a repository (`ideas.md` §4, issue 2).
+ * Multi-agent work on a repository (D-44, issue 2).
  *
  * ## What was wrong
  *

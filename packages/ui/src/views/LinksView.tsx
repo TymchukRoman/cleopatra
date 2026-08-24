@@ -4,7 +4,7 @@ import { Loading, Empty, Failed, useResource } from '../views.js';
 import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js';
 
 /**
- * Quick links (`ideas.md` §8).
+ * Quick links (D-47).
  *
  * Grouped by category so the list stays scannable as it grows — a flat,
  * chronological pile of bookmarks is exactly the thing people stop opening.

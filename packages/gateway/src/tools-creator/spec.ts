@@ -12,7 +12,7 @@ import { z } from 'zod';
  *
  * So the model declares *what inputs the tool takes*, and Cleopatra renders them
  * with her own components. `file | text | number | select` covers the CSV example
- * from `ideas.md` exactly, and everything else people actually build.
+ * that prompted it exactly, and everything else people actually build.
  *
  * The second half of D-43: a generated tool is registered as an MCP tool, so
  * Cleopatra can reach for it herself. That makes it a deterministic capability —

@@ -5,7 +5,7 @@ import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js'
 import { go } from '../nav.js';
 
 /**
- * Tools (`ideas.md` §3, D-43).
+ * Tools (D-43).
  *
  * A **list**, and nothing else. Each row opens `#/tools/<name>`, where the form,
  * the result and the program live (`ToolPage`). It used to be an accordion, and

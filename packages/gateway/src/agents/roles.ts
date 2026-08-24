@@ -2,7 +2,7 @@ import { PROFILES, type ProfileName } from '../mcp/tools.js';
 import { MODELS, type Effort } from '../router/router.js';
 
 /**
- * The roles a project workflow is made of (`ideas.md` §4).
+ * The roles a project workflow is made of (D-44).
  *
  * Same shape as `quality/subagents.ts` — a brief, a profile, a model, an effort —
  * because a role *is* a sub-agent, just one that hands off rather than answering.

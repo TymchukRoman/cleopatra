@@ -13,7 +13,7 @@ import type { Agent } from '../src/agent/agent.js';
 import type { ChannelAdapter, OutboundCard, DeliveredCard } from '../src/channels/adapter.js';
 
 /**
- * The multi-agent loop (`ideas.md` §4).
+ * The multi-agent loop (D-44).
  *
  * The budget test comes first because it is the reason this is safe to leave
  * running: a reviewer that always finds something and a coder that always fixes

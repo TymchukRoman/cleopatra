@@ -10,7 +10,7 @@ import type { ToolSpec } from '../../packages/gateway/src/tools-creator/spec.js'
 /**
  * A generated tool, actually running (D-43).
  *
- * The example is the one from `ideas.md` verbatim — strip rows whose `name` field
+ * The example is the one that prompted the feature — strip rows whose `name` field
  * is empty from a CSV — because a feature validated against a toy that is not the
  * described use case has not been validated.
  *
@@ -58,7 +58,7 @@ const SAMPLE = [
 ].join('\n');
 
 describe('a generated tool runs in the sandbox', () => {
-  it('does the job from ideas.md on a real CSV', async () => {
+  it('does the job it was asked for, on a real CSV', async () => {
     if (!dockerUp) return;
 
     const result = await executor.run(CSV_TOOL, { values: { input: Buffer.from(SAMPLE) } });
