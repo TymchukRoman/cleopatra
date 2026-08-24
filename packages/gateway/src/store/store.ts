@@ -394,6 +394,29 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE links ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
     `,
   },
+  {
+    version: 10,
+    sql: `
+      -- Reminders, follow-ups and watches (D-47, D-49).
+      --
+      -- These lived in a Map and nothing read them back, so everything the owner
+      -- asked to be reminded of vanished on the next restart — while the
+      -- dashboard went on listing them. Exactly the bug D-47 was written about
+      -- for approvals, never applied here, in the one place a workspace most has
+      -- to be trusted: "tell me when this changes".
+      CREATE TABLE trackers (
+        id         TEXT PRIMARY KEY,
+        kind       TEXT NOT NULL,
+        what       TEXT NOT NULL,
+        due_at     TEXT,
+        satisfied  INTEGER NOT NULL DEFAULT 0,
+        last_value TEXT,
+        created_at TEXT NOT NULL,
+        fired_at   TEXT
+      );
+      CREATE INDEX idx_trackers_open ON trackers(fired_at, satisfied, due_at);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -1147,6 +1170,46 @@ export class Store {
     return this.db
       .prepare('UPDATE links SET tags = ? WHERE id = ?')
       .run(JSON.stringify(tags), id).changes > 0;
+  }
+
+  // ---- trackers: reminders, follow-ups, watches (D-47) ----------------------
+
+  putTracker(t: {
+    id: string; kind: string; what: string; dueAt: string | null;
+    satisfied: boolean; lastValue: string | null; createdAt: string; firedAt: string | null;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO trackers (id, kind, what, due_at, satisfied, last_value, created_at, fired_at)
+      VALUES (@id, @kind, @what, @dueAt, @satisfied, @lastValue, @createdAt, @firedAt)
+      ON CONFLICT(id) DO UPDATE SET
+        kind = excluded.kind, what = excluded.what, due_at = excluded.due_at,
+        satisfied = excluded.satisfied, last_value = excluded.last_value,
+        fired_at = excluded.fired_at
+    `).run({ ...t, satisfied: t.satisfied ? 1 : 0 });
+  }
+
+  listTrackers(): {
+    id: string; kind: string; what: string; dueAt: string | null;
+    satisfied: boolean; lastValue: string | null; createdAt: string; firedAt: string | null;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT * FROM trackers ORDER BY created_at')
+      .all() as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      id: String(r['id']),
+      kind: String(r['kind']),
+      what: String(r['what']),
+      dueAt: (r['due_at'] as string | null) ?? null,
+      satisfied: Number(r['satisfied']) === 1,
+      lastValue: (r['last_value'] as string | null) ?? null,
+      createdAt: String(r['created_at']),
+      firedAt: (r['fired_at'] as string | null) ?? null,
+    }));
+  }
+
+  deleteTracker(id: string): boolean {
+    return this.db.prepare('DELETE FROM trackers WHERE id = ?').run(id).changes > 0;
   }
 
   deleteLink(id: string): boolean {

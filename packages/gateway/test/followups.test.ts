@@ -1,13 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import { TrackerBook } from '../src/jobs/followups.js';
 import { SteerableRun } from '../src/jobs/steering.js';
+import { Store } from '../src/store/store.js';
 
 const T0 = new Date('2026-08-24T10:00:00+03:00').getTime();
 const HOUR = 3_600_000;
 
+/**
+ * Trackers are rows now (D-47), so a book needs somewhere to put them. An
+ * in-memory database keeps these tests as fast as they were while exercising the
+ * path that actually runs — `trackers-persist.test.ts` covers surviving a
+ * restart, which is the reason for the change.
+ */
 function book(): { book: TrackerBook; advance: (ms: number) => void } {
   let clock = T0;
-  return { book: new TrackerBook(() => clock), advance: (ms) => { clock += ms; } };
+  const store = Store.open(':memory:');
+  return { book: new TrackerBook(store, () => clock), advance: (ms) => { clock += ms; } };
 }
 
 describe('TrackerBook', () => {

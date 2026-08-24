@@ -228,6 +228,79 @@ function when(iso: string | null): string {
  * schedule answers "what does she do without me"; the trackers answer "what is
  * she holding for me". Merging them would bury a reminder among five crons.
  */
+/**
+ * Setting something to watch, by hand.
+ *
+ * Three kinds, and the difference is worth showing rather than explaining: a
+ * reminder fires at a time, a follow-up fires at a time *unless* it has been
+ * dealt with, and a watch never fires on a clock at all. Choosing the kind
+ * changes whether the time field is even there, which teaches the distinction
+ * better than a paragraph would.
+ */
+function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
+  const [kind, setKind] = useState<'reminder' | 'follow-up' | 'watch'>('reminder');
+  const [what, setWhat] = useState('');
+  const [dueAt, setDueAt] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const needsTime = kind !== 'watch';
+
+  async function submit(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!what.trim()) return;
+
+    setBusy(true);
+    setProblem(null);
+    try {
+      await agenda.addTracker({
+        kind,
+        what: what.trim(),
+        // A local datetime string; the server reads it as a real time.
+        ...(needsTime && dueAt ? { dueAt: new Date(dueAt).toISOString() } : {}),
+      });
+      setWhat('');
+      setDueAt('');
+      onAdded();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="tracker-add" onSubmit={(e) => void submit(e)}>
+      <select className="clp-input" value={kind} aria-label="Kind"
+        onChange={(e) => setKind(e.target.value as typeof kind)}>
+        <option value="reminder">Remind me</option>
+        <option value="follow-up">Follow up unless done</option>
+        <option value="watch">Watch for a change</option>
+      </select>
+
+      <input className="clp-input" type="text" value={what} aria-label="What"
+        placeholder={kind === 'watch' ? 'What should I keep an eye on?' : 'What should I remind you about?'}
+        onChange={(e) => setWhat(e.target.value)}
+      />
+
+      {/* A watch has no time, because it fires on change and never on a clock.
+          Showing a disabled field would imply it might. */}
+      {needsTime && (
+        <input className="clp-input" type="datetime-local" value={dueAt} aria-label="When"
+          onChange={(e) => setDueAt(e.target.value)}
+        />
+      )}
+
+      <button className="clp-btn clp-btn--secondary clp-btn--md" type="submit"
+        disabled={busy || !what.trim() || (needsTime && !dueAt)}>
+        {busy ? 'Adding…' : 'Add'}
+      </button>
+
+      {problem && <p className="clp-field__error tracker-add__error">{problem}</p>}
+    </form>
+  );
+}
+
 export function JobsView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => agenda.jobs());
   const [busy, setBusy] = useState<string | null>(null);
@@ -325,6 +398,13 @@ export function JobsView(): ReactElement {
       )}
 
       <h3 className="clp-caps section-title" style={{ marginTop: 'var(--sp-6)' }}>Waiting on</h3>
+
+      {/* Reminders could only be created by asking her in prose, through the
+          `remind_me` tool. Monitoring is the primary surface (D-49); it gets a
+          form. The time is a real datetime input rather than parsed text —
+          "next Thursday" is a question with a wrong answer, and a reminder set
+          for the wrong Thursday is indistinguishable from one that failed. */}
+      <TrackerAdd onAdded={reload} />
       {data.trackers.length === 0 ? (
         <Empty title="Nothing outstanding">
           Ask me to remind you about something, follow up if you have not heard back,

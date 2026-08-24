@@ -165,6 +165,9 @@ export const agenda = {
   runJob: (name: string) =>
     json<{ activity: Activity }>(`/api/jobs/${name}/run`, { method: 'POST' }),
   dropTracker: (id: string) => json<{ ok: true }>(`/api/trackers/${id}`, { method: 'DELETE' }),
+  /** Set a reminder, follow-up or watch by hand (D-49). */
+  addTracker: (t: { kind: string; what: string; dueAt?: string }) =>
+    json<{ tracker: Tracker }>('/api/trackers', { method: 'POST', body: JSON.stringify(t) }),
   memory: () => json<{ namespaces: MemoryNamespace[]; quarantined: number }>('/api/memory'),
   writeProfile: (name: string, content: string) =>
     json<{ ok: true }>(`/api/memory/profile/${name}`, {

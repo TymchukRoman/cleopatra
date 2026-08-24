@@ -246,7 +246,7 @@ export class Gateway {
     const loaded = skills.load();
     const proposals = new ProposalBook(store, memory);
     const sessions = new SessionModel(store, { idleExpiryMs: 6 * 60 * 60 * 1000 });
-    const trackers = new TrackerBook();
+    const trackers = new TrackerBook(store);
     const reverts = new RevertBook();
 
     const approvals = new ApprovalBook(store, {
@@ -1002,6 +1002,53 @@ export class Gateway {
         return { detail: `${name} finished.`, ref: name };
       });
       return reply.send({ activity });
+    });
+
+    /**
+     * Setting a reminder, follow-up or watch by hand (D-49).
+     *
+     * These could only be created by the model, through the `remind_me` tool —
+     * so the one thing a workspace most needs to be trusted with was reachable
+     * only by asking for it in prose and hoping it parsed. Monitoring is the
+     * primary surface; it gets a form.
+     *
+     * The time is parsed here rather than by a model: "next Thursday" is a
+     * question with a wrong answer, and a reminder set for the wrong Thursday is
+     * indistinguishable from one that failed.
+     */
+    app.post('/api/trackers', async (req, reply) => {
+      const body = req.body as { kind?: unknown; what?: unknown; dueAt?: unknown } | undefined;
+      const kind = String(body?.kind ?? '');
+      const what = typeof body?.what === 'string' ? body.what.trim() : '';
+
+      if (!['reminder', 'follow-up', 'watch'].includes(kind)) {
+        return reply.code(400).send({ error: `"${kind}" is not a kind of tracker.` });
+      }
+      if (!what) return reply.code(400).send({ error: 'Say what to keep an eye on.' });
+
+      let dueAt: Date | undefined;
+      if (typeof body?.dueAt === 'string' && body.dueAt) {
+        const parsed = new Date(body.dueAt);
+        if (Number.isNaN(parsed.getTime())) {
+          return reply.code(400).send({ error: 'That is not a time I can read.' });
+        }
+        dueAt = parsed;
+      }
+
+      // A reminder with no time never fires, which is a silent no-op wearing the
+      // appearance of a promise. A watch with no time is correct — it fires on
+      // change, never on a schedule.
+      if (kind !== 'watch' && !dueAt) {
+        return reply.code(400).send({ error: 'A reminder needs a time, or it will never fire.' });
+      }
+
+      const tracker = trackers.add({
+        kind: kind as 'reminder' | 'follow-up' | 'watch',
+        what,
+        ...(dueAt ? { dueAt } : {}),
+      });
+      store.appendAudit({ taskId: null, action: 'tracker.add', detail: { kind, what } });
+      return { tracker };
     });
 
     app.delete('/api/trackers/:id', async (req, reply) => {

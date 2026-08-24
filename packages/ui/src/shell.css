@@ -799,3 +799,14 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .home__now--quiet .home__now-what { color: var(--text-2); }
 .home__now-what { font-size: 13px; color: var(--text-1); }
 .home__now-detail { font-size: 11px; color: var(--text-3); max-width: 34ch; }
+
+/* ── setting something to watch (D-49) ─────────────────────────── */
+
+.tracker-add { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; margin-bottom: var(--sp-4); }
+/* `.clp-input` is width:100%, which made the select take a row to itself and
+   broke the form into two. */
+.tracker-add select.clp-input { flex: 0 0 auto; width: auto; min-width: 190px; }
+/* The subject takes the room, because it is the part with something to say. */
+.tracker-add input[type='text'] { flex: 1; min-width: 220px; }
+.tracker-add input[type='datetime-local'] { flex: 0 0 auto; width: auto; min-width: 210px; }
+.tracker-add__error { flex-basis: 100%; margin: 0; }
