@@ -44,6 +44,19 @@ describe('how much of the brain lights up', () => {
     expect(signalCount('thinking', 500)).toBe(signalCount('thinking', 50));
   });
 
+  it('lights a signal at rest, rather than none at all', () => {
+    /**
+     * Regression. Signals were selected as `poolIndex % 13`, but the spokes take
+     * the first 44 slots of the pool and force them off — so every slot the rule
+     * chose at rest fell inside that range and **nothing ever lit when idle**.
+     * Working showed 13 of an intended 32 for the same reason.
+     *
+     * Found by counting lit paths in the browser, not by looking: two missing
+     * sparks in a field of 360 is not something the eye reports.
+     */
+    expect(signalCount('idle', 0)).toBeGreaterThan(0);
+  });
+
   it('goes dark when the gateway is not answering', () => {
     // Nothing is running, because nothing can be. A shape still pulsing while
     // she is unreachable is the interface lying about its own state.

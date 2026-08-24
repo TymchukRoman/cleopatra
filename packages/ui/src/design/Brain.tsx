@@ -89,6 +89,9 @@ const ZR = 430;
 /** Pinhole distance. Larger is a longer lens: less perspective, less drama. */
 const FOCAL = 900;
 
+/** How far the cursor's local effect carries, in viewBox units. */
+const CURSOR_REACH = 190;
+
 const NODE_COUNT = 360;
 const GLYPH_COUNT = 11;
 export const EDGE_POOL = 760;
@@ -143,13 +146,31 @@ function makeNodes(): Node[] {
   return nodes;
 }
 
-function energy(state: OrbState, running: number): { speed: number; reach: number; signals: number } {
-  if (state === 'offline') return { speed: 0, reach: 52, signals: 0 };
-  if (state === 'failed') return { speed: 0.3, reach: 50, signals: 1 };
-  if (state === 'awaiting') return { speed: 0.6, reach: 64, signals: 4 };
+/**
+ * How alive the field is, from what is actually running.
+ *
+ * The gap between resting and working was too small to notice. Resting is now
+ * genuinely quiet — a third of the old drift, half the lit paths, a slow breath
+ * — so that working can be loud without either state looking wrong. An ambient
+ * object that is always at seven-tenths has no way to tell you anything.
+ */
+function energy(state: OrbState, running: number): {
+  speed: number; reach: number; signals: number; breath: number;
+} {
+  if (state === 'offline') return { speed: 0, reach: 48, signals: 0, breath: 0 };
+  if (state === 'failed') return { speed: 0.16, reach: 46, signals: 1, breath: 0.008 };
+  if (state === 'awaiting') return { speed: 0.3, reach: 58, signals: 3, breath: 0.02 };
 
   const load = Math.min(running, 6) / 6;
-  return { speed: 0.7 + load * 2.6, reach: 58 + load * 28, signals: 4 + Math.round(load * 26) };
+  return {
+    // Resting drifts; working sweeps. Ten times over, not a nudge.
+    speed: 0.24 + load * 2.9,
+    reach: 52 + load * 34,
+    signals: 2 + Math.round(load * 30),
+    // The pulse itself slows down at rest, which is most of what makes the
+    // quiet state read as quiet rather than as merely dimmer.
+    breath: 0.012 + load * 0.026,
+  };
 }
 
 export function Brain({ state, running = 0 }: BrainProps): ReactElement {
@@ -181,11 +202,21 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
     const lastTone: number[] = new Array(EDGE_POOL).fill(-1);
     const lastHidden: boolean[] = new Array(EDGE_POOL).fill(false);
     let frame = 0;
+    /**
+     * Elapsed time in frame-equivalents at 60fps, not a frame counter.
+     *
+     * It *was* a counter — `t += 1` every frame — which quietly made animation
+     * speed a function of frame rate. Dark mode runs at ~52fps because
+     * `drop-shadow` on 360 nodes forces off-screen compositing; light mode sets
+     * those filters to `none` and hits 60. So the same brain ran about 15%
+     * faster in light mode, which is what was reported, and would have run at
+     * half speed on a slower machine.
+     *
+     * Advancing by measured time makes the motion identical everywhere and is
+     * the difference between an animation and a frame-rate readout.
+     */
     let t = 0;
-    // Eased rotation offsets, so the volume turns toward the cursor rather than
-    // snapping to it.
-    let tiltX = 0;
-    let tiltY = 0;
+    let last = performance.now();
 
     const onMove = (e: PointerEvent): void => {
       if (!host) return;
@@ -215,19 +246,36 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
     host?.addEventListener('pointerdown', onDown);
 
     const draw = (): void => {
-      const { speed, reach, signals } = energyRef.current;
-      t += 1;
+      const { speed, reach, signals, breath: breathRate } = energyRef.current;
 
+      const now = performance.now();
+      /**
+       * Clamped to four frames.
+       *
+       * A backgrounded tab resumes with a gap of seconds, and an unclamped step
+       * would teleport every node across the field in one frame — which looks
+       * like a crash, not a catch-up.
+       */
+      const dt = Math.min((now - last) / 16.667, 4);
+      last = now;
+      t += dt;
+
+      /**
+       * The pointer no longer turns the volume.
+       *
+       * Tilting the whole object toward the cursor made the brain feel like a
+       * thing being dragged — every mouse movement anywhere on screen swung all
+       * 360 nodes, which is a lot of motion to spend on a hover. It reacts
+       * locally now: what is near the cursor lights up and eases aside, and the
+       * rest of the field carries on.
+       */
       const pointer = pointerRef.current;
-      // Eased: a hard follow makes the object feel stuck to the mouse.
-      const wantX = pointer.active ? pointer.y * 0.38 : 0;
-      const wantY = pointer.active ? pointer.x * 0.55 : 0;
-      tiltX += (wantX - tiltX) * 0.045;
-      tiltY += (wantY - tiltY) * 0.045;
+      const px = pointer.active ? ((pointer.x + 1) / 2) * W : -9999;
+      const py = pointer.active ? ((pointer.y + 1) / 2) * H : -9999;
 
       const spin = reduced ? 0 : t * 0.0016 * speed;
-      const ax = tiltX;
-      const ay = spin + tiltY;
+      const ax = 0.28;
+      const ay = spin;
       const cosY = Math.cos(ay); const sinY = Math.sin(ay);
       const cosX = Math.cos(ax); const sinX = Math.sin(ax);
 
@@ -239,12 +287,12 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
         if (!reduced && speed > 0) {
           // Turn about the vertical axis in the node's own frame, so the volume
           // is not a rigid body — inner shells sweep faster.
-          const a = n.va * speed / Math.max(n.rad, 0.2);
+          const a = (n.va * speed * dt) / Math.max(n.rad, 0.2);
           const c = Math.cos(a); const s = Math.sin(a);
           const nx = n.x * c - n.z * s;
           n.z = n.x * s + n.z * c;
           n.x = nx;
-          n.y += n.vy * speed;
+          n.y += n.vy * speed * dt;
           if (Math.abs(n.y) > n.rad) n.vy = -n.vy;
         }
 
@@ -257,9 +305,9 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
         const k = FOCAL / (FOCAL + z2 * ZR);
         const x = CX + x1 * XR * k;
         const y = CY + y1 * YR * k;
-        xs[i] = x; ys[i] = y; ks[i] = k;
+        ks[i] = k;
 
-        const breath = 1 + Math.sin(t * 0.021 + n.phase) * 0.24;
+        const breath = 1 + Math.sin(t * breathRate + n.phase) * (0.14 + breathRate * 6);
 
         /**
          * Brightness falls off with distance from the centre and with depth.
@@ -269,6 +317,31 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
          * as a flat disc with a hotspot.
          */
         let bright = (1.25 - n.rad * 0.55) * (0.45 + (k - 0.62) * 1.5);
+
+        /**
+         * Local response to the cursor.
+         *
+         * Within `CURSOR_REACH` a node brightens, swells a little and eases
+         * away from the pointer — the displacement is applied at draw time and
+         * never written back, so hovering cannot slowly deform the field.
+         */
+        let ox = 0;
+        let oy = 0;
+        let swell = 1;
+        if (pointer.active) {
+          const pdx = x - px;
+          const pdy = y - py;
+          const pd2 = pdx * pdx + pdy * pdy;
+          if (pd2 < CURSOR_REACH * CURSOR_REACH) {
+            const pd = Math.sqrt(pd2) || 1;
+            const near = 1 - pd / CURSOR_REACH;
+            bright += near * 0.9;
+            swell = 1 + near * 0.55;
+            const push = near * near * 26;
+            ox = (pdx / pd) * push;
+            oy = (pdy / pd) * push;
+          }
+        }
 
         // A click sends a ring out; nodes brighten and swell as it passes.
         for (let ri = 0; ri < ripples.length; ri += 1) {
@@ -281,20 +354,25 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
         }
         bright = Math.max(0.05, Math.min(bright, 2));
 
+        // Written after the cursor offset, so edges start where the dot is drawn.
+        const dx0 = x + ox;
+        const dy0 = y + oy;
+        xs[i] = dx0; ys[i] = dy0;
+
         if (n.glyph >= 0) {
           const g = glyphRefs.current[n.glyph];
           if (g) {
-            const s = (Math.max(n.r, 5.4) * 3.2 * breath * k) / 12;
+            const s = (Math.max(n.r, 5.4) * 3.2 * breath * k * swell) / 12;
             g.setAttribute('transform',
-              `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s.toFixed(3)}) translate(-12 -12)`);
+              `translate(${dx0.toFixed(1)} ${dy0.toFixed(1)}) scale(${s.toFixed(3)}) translate(-12 -12)`);
             g.setAttribute('opacity', Math.min(bright * 0.7, 1).toFixed(3));
           }
         } else {
           const dot = dotRefs.current[i];
           if (dot) {
-            dot.setAttribute('cx', x.toFixed(1));
-            dot.setAttribute('cy', y.toFixed(1));
-            dot.setAttribute('r', (n.r * breath * k).toFixed(2));
+            dot.setAttribute('cx', dx0.toFixed(1));
+            dot.setAttribute('cy', dy0.toFixed(1));
+            dot.setAttribute('r', (n.r * breath * k * swell).toFixed(2));
             dot.setAttribute('opacity', Math.min(bright, 1).toFixed(3));
           }
         }
@@ -326,6 +404,20 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
        */
       const reach2 = reach * reach;
 
+      /**
+       * Signals are counted among the proximity edges, not the whole pool.
+       *
+       * They were selected as `e % 13` over the pool index — but the spokes
+       * occupy the first 44 slots and force `data-live` off, so every slot the
+       * rule chose at rest fell inside that range and **no signal ever lit when
+       * idle**. Working lit 13 of an intended 32 for the same reason. Counting
+       * from the first proximity edge is the fix; found by measuring the lit
+       * count rather than by looking at it, because two missing sparks in a
+       * field of 360 is not something the eye reports.
+       */
+      let linked = 0;
+      const every = 13;
+
       for (let i = 0; i < nodes.length && e < EDGE_POOL; i += 1) {
         for (let j = i + 1; j < nodes.length && e < EDGE_POOL; j += 1) {
           const dx = xs[i]! - xs[j]!;
@@ -354,7 +446,8 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
              * 1,500 redundant writes a frame was several milliseconds of the
              * budget for nothing.
              */
-            const live = e % 13 === 0 && e / 13 < signals ? 'true' : 'false';
+            const live = linked % every === 0 && linked / every < signals ? 'true' : 'false';
+            linked += 1;
             if (lastLive[e] !== live) { path.setAttribute('data-live', live); lastLive[e] = live; }
             // An edge takes the tone of its first end, so colour travels along
             // the graph instead of speckling it.
@@ -372,8 +465,8 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
         lastHidden[e] = true;
       }
 
-      const busy = Math.min(signals / 30, 1);
-      const pulse = 1 + Math.sin(t * (0.024 + busy * 0.05)) * (0.13 + busy * 0.16);
+      const busy = Math.min(signals / 32, 1);
+      const pulse = 1 + Math.sin(t * (0.012 + busy * 0.06)) * (0.07 + busy * 0.22);
       coreRef.current?.setAttribute('transform',
         `translate(${CX} ${CY}) scale(${pulse.toFixed(3)}) translate(${-CX} ${-CY})`);
       /**

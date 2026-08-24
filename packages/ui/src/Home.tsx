@@ -64,6 +64,40 @@ function Lately({ activities }: { activities: Activity[] }): ReactElement | null
 }
 
 /**
+ * What she is thinking, while she is thinking it.
+ *
+ * The step lines the runner already emits — "Reading a page", "Using repo_exec"
+ * — streamed along the bottom of the stage while anything is running, and gone
+ * the moment nothing is.
+ *
+ * Deliberately faint and deliberately low. It sits under the core where the node
+ * field is thinnest, at the size and weight of a caption, so it is legible if
+ * you look at it and invisible if you do not. Making it prominent would be a log
+ * viewer stapled to a hero; the point is that the room can tell she is busy
+ * without anyone reading a word of it.
+ */
+function Working({ running }: { running: Activity[] }): ReactElement | null {
+  if (running.length === 0) return null;
+
+  // Newest last, and only a few: this is a glance, not a transcript.
+  const lines = running
+    .map((a) => a.steps.at(-1)?.text)
+    .filter((line): line is string => Boolean(line))
+    .slice(0, 3);
+  if (lines.length === 0) return null;
+
+  return (
+    <div className="home__thinking" aria-live="polite">
+      {lines.map((line, i) => (
+        // Keyed by position: the text at a given slot changes constantly, and
+        // keying on it would remount the row on every step.
+        <span className="home__thinking-line" key={i}>{line}</span>
+      ))}
+    </div>
+  );
+}
+
+/**
  * The left rail: the verbs (D-49).
  *
  * Automate, monitor, reach — written as things you do rather than places you
@@ -192,6 +226,8 @@ export function Home(props: HomeProps): ReactElement {
             </button>
           ))}
         </nav>
+
+        <Working running={running} />
 
         <aside className="home__side home__side--now" aria-label="What is happening">
           {/* The state, in words. It was a card under the brain; the rail already

@@ -687,10 +687,14 @@
 
 /* Vibrant on purpose. A node that is mostly surface colour disappears into the
    ground; these are lit objects sitting in their own glow. */
+/* No per-node glow.
+   A `drop-shadow` on each of 360 nodes is 360 off-screen composites a frame — it
+   cost about seven frames a second for a halo too small to resolve on a two-pixel
+   dot. The hubs keep theirs, because those are large enough for it to read, and
+   the wash behind the field supplies the bloom everything else was borrowing. */
 .brain__node {
   fill: color-mix(in oklab, var(--brain-hue) 90%, var(--surface));
   stroke: var(--gold-200); stroke-width: .9;
-  filter: drop-shadow(0 0 5px color-mix(in oklab, var(--brain-hue) 60%, transparent));
 }
 .brain__node[data-hub="true"] {
   fill: var(--gold-200);
@@ -989,9 +993,11 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 
 /* The glow follows the tone, or a turquoise node sits in a gold halo and the
    colour is cancelled by its own light. */
-.brain__node[data-tone="2"] { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--faience-300) 70%, transparent)); }
-.brain__node[data-tone="3"] { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--nile-300) 70%, transparent)); }
-.brain__node[data-tone="4"] { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--terracotta-300) 70%, transparent)); }
+/* The glow follows the tone on the hubs, or a turquoise node sits in a gold
+   halo and its colour is cancelled by its own light. */
+.brain__node[data-hub="true"][data-tone="2"] { filter: drop-shadow(0 0 9px color-mix(in oklab, var(--faience-300) 80%, transparent)); }
+.brain__node[data-hub="true"][data-tone="3"] { filter: drop-shadow(0 0 9px color-mix(in oklab, var(--nile-300) 80%, transparent)); }
+.brain__node[data-hub="true"][data-tone="4"] { filter: drop-shadow(0 0 9px color-mix(in oklab, var(--terracotta-300) 80%, transparent)); }
 
 /* Papyrus: the same three stones, from the dark end of each ramp. On paper they
    are pigments rather than lights. */
@@ -1029,3 +1035,29 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 /* The words still need to sit on something at this size. */
 .app:has(.home) .clp-topbar .clp-crumbs,
 .app:has(.home) .topbar-greeting { text-shadow: 0 1px 6px var(--bg); }
+
+/* ── what she is thinking, while she is thinking it ────────────── */
+
+/* Under the core, where the field is thinnest, at caption weight. Legible if you
+   look at it and invisible if you do not — prominent would be a log viewer
+   stapled to a hero, and the point is that the room can tell she is busy without
+   anyone reading a word. */
+.home__thinking {
+  position: absolute; bottom: var(--sp-6); left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  z-index: 2; pointer-events: none; max-width: 62ch;
+}
+.home__thinking-line {
+  font-family: var(--font-data); font-size: 11px; color: var(--text-3);
+  opacity: .72; letter-spacing: .02em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+  animation: thinking-in var(--dur-3) var(--ease-out);
+}
+/* The newest line is the one being worked on, so it is the one that reads. */
+.home__thinking-line:last-child { color: var(--text-2); opacity: 1; }
+
+@keyframes thinking-in { from { opacity: 0; transform: translateY(4px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .home__thinking-line { animation: none; }
+}
