@@ -1240,3 +1240,80 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 
 .link-select { accent-color: var(--accent); flex: none; cursor: pointer; }
 .link-list > li.is-selected { background: var(--gold-wash); border-radius: var(--r-sm); }
+
+/* ── The shortcut sheet ─────────────────────────────────────────────────────
+   Rendered from the same table the handlers read, so it cannot list a key that
+   does nothing — which is worse than having no help screen at all.          */
+
+.shortcuts { padding: var(--sp-5); }
+.shortcuts__title {
+  margin: 0 0 var(--sp-4);
+  font-family: var(--font-display); font-size: 1.15rem; font-weight: 400;
+  color: var(--text-1);
+}
+.shortcuts__list { margin: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.shortcuts__row { display: flex; gap: var(--sp-3); align-items: baseline; }
+.shortcuts__row dt { flex: none; width: 5.5rem; }
+.shortcuts__row dd { margin: 0; color: var(--text-2); font-size: .88rem; }
+
+.clp-kbd {
+  display: inline-block;
+  padding: 2px var(--sp-2);
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-sm);
+  font-family: var(--font-data);
+  font-size: .78rem;
+  color: var(--text-1);
+}
+
+.shortcuts__close { margin-block-start: var(--sp-4); }
+
+/* ── Pins and the first-steps list, in Home's right rail ────────────────────
+   Both are absent by default: pins until the owner makes one, the checklist
+   once its steps are done. Home is one composition that fits the window, so
+   anything added to that rail has to be able to not be there.               */
+
+.home__pins { display: flex; flex-direction: column; gap: var(--sp-1); }
+.home__pin {
+  display: flex; align-items: baseline; gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-sm);
+  text-decoration: none;
+  transition: background var(--dur-1) var(--ease-out);
+}
+.home__pin:hover { background: var(--hover-wash); }
+.home__pin-label {
+  flex: 1; min-width: 0;
+  color: var(--text-1); font-size: .86rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.home__pin-kind { color: var(--text-3); font-size: .64rem; }
+
+.pin-btn.is-pinned { color: var(--accent-text); }
+
+.onboarding { display: flex; flex-direction: column; gap: var(--sp-2); }
+.onboarding__head { display: flex; align-items: baseline; gap: var(--sp-2); }
+.onboarding__count { color: var(--text-3); font-size: .72rem; margin-inline-start: auto; }
+.onboarding__hide {
+  border: 0; background: none; cursor: pointer;
+  color: var(--text-3); font-size: 1rem; line-height: 1; padding: 0 var(--sp-1);
+}
+.onboarding__hide:hover { color: var(--text-1); }
+
+.onboarding__steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.onboarding__step {
+  display: flex; gap: var(--sp-2); align-items: flex-start;
+  padding: var(--sp-2); border-radius: var(--r-sm);
+}
+.onboarding__step.is-done { opacity: .55; }
+.onboarding__mark { flex: none; color: var(--accent); font-size: .8rem; line-height: 1.4; }
+.onboarding__body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.onboarding__what { color: var(--text-1); font-size: .84rem; }
+.onboarding__why { color: var(--text-3); font-size: .74rem; line-height: 1.4; }
+.onboarding__go {
+  flex: none; border: 0; background: none; cursor: pointer;
+  color: var(--accent-text); font-size: .76rem; padding: 0;
+}
+.onboarding__go:hover { text-decoration: underline; }
+.onboarding__note { margin: 0; color: var(--text-3); font-size: .7rem; line-height: 1.45; }

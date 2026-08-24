@@ -26,6 +26,7 @@ import { MemoryView } from './views/MemoryView.js';
 import { WatchesView } from './views/WatchesView.js';
 import { SearchView } from './views/SearchView.js';
 import { DigestView } from './views/DigestView.js';
+import { useGlobalKeys, SHORTCUTS, GO_KEYS } from './keys.js';
 import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
 import { Orb, orbState } from './design/Orb.js';
@@ -98,6 +99,35 @@ function Greeting(): ReactElement {
         {now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}
       </span>
     </span>
+  );
+}
+
+/**
+ * The shortcut sheet, rendered from the same table the handlers read.
+ *
+ * A help screen that lists a key which does nothing is worse than no help
+ * screen, so there is one source and both use it.
+ */
+function Shortcuts({ onClose }: { onClose: () => void }): ReactElement {
+  return (
+    <div className="clp-modal-scrim" onClick={onClose} role="presentation">
+      <div className="clp-modal shortcuts" onClick={(e) => e.stopPropagation()}
+           role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+        <h2 className="shortcuts__title">Keyboard</h2>
+        <dl className="shortcuts__list">
+          {SHORTCUTS.map((shortcut) => (
+            <div className="shortcuts__row" key={shortcut.keys}>
+              <dt><kbd className="clp-kbd">{shortcut.keys}</kbd></dt>
+              <dd>{shortcut.what}</dd>
+            </div>
+          ))}
+        </dl>
+        <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm shortcuts__close"
+                onClick={onClose} autoFocus>
+          Close
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -247,6 +277,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
   const [caps, setCaps] = useState<CapabilityReport[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [booting, setBooting] = useState(true);
   const [taskCount, setTaskCount] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
@@ -280,16 +311,30 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
   useEffect(() => { void load(); }, [load]);
   useClosedOnNavigation(useCallback(() => setPaletteOpen(false), []));
 
+  /**
+   * The keyboard, properly (D-49).
+   *
+   * ⌘K was the only shortcut, which made the fast path an island — everything
+   * else on the dashboard was mouse-only. `keys.ts` owns the rules, chiefly the
+   * one this replaces the old handler for: a single-key shortcut must never fire
+   * while someone is typing, or it is not a shortcut, it is a bug that eats
+   * their sentence.
+   */
+  useGlobalKeys({
+    destinations: GO_KEYS,
+    onGo: (id) => { go(id as never); },
+    onPalette: () => setPaletteOpen(true),
+    onHelp: () => setHelpOpen((v) => !v),
+  });
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPaletteOpen(true);
-      }
-      if (e.key === 'Escape') setPaletteOpen(false);
+    const onEscape = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      setPaletteOpen(false);
+      setHelpOpen(false);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
   }, []);
 
   const title = DESTINATIONS.find((d) => d.id === view)?.label ?? 'Home';
@@ -438,6 +483,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
       </div>
 
       {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
+      {helpOpen && <Shortcuts onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }

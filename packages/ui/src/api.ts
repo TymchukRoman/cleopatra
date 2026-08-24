@@ -246,6 +246,26 @@ export const digests = {
   list: () => json<{ digests: DigestRow[] }>('/api/digests'),
 };
 
+export interface Pin {
+  kind: 'watch' | 'link' | 'job' | 'project' | 'repo' | 'tool';
+  label: string;
+  /** Always a hash route — a pin cannot become an off-site link. */
+  href: string;
+}
+
+/**
+ * What the owner wants on Home (D-49).
+ *
+ * Server-side rather than `localStorage`: the dashboard is reachable over
+ * Tailscale, and pins that lived only on the desktop would be missing from the
+ * phone — which is the device Home matters most on.
+ */
+export const pins = {
+  list: () => json<{ pins: Pin[] }>('/api/pins'),
+  set: (next: Pin[]) =>
+    json<{ pins: Pin[] }>('/api/pins', { method: 'PUT', body: JSON.stringify({ pins: next }) }),
+};
+
 export const watches = {
   list: () => json<{ watches: Watch[] }>('/api/watches'),
   history: (id: string) => json<{ history: WatchCheck[] }>(`/api/watches/${id}/history`),

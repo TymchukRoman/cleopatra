@@ -4,7 +4,8 @@ import { ORB_WORDS, orbState } from './design/Orb.js';
 import { Brain } from './design/Brain.js';
 import { useActivities } from './activity.js';
 import { useResource } from './views/shared.js';
-import { agenda } from './api.js';
+import { agenda, pins as pinsApi, watches as watchesApi, links as linksApi } from './api.js';
+import { Onboarding } from './Onboarding.js';
 import type { CapabilityReport, Health, Summary, Activity } from './api.js';
 
 /**
@@ -126,6 +127,37 @@ function until(iso: string | null): string {
 }
 
 /**
+ * What the owner pinned (D-49).
+ *
+ * Home shows what is *happening*, which is the right default and is nobody's
+ * choice. A pin is the one place on this screen the owner decides what belongs
+ * — the watch they check daily, the project they are in the middle of.
+ *
+ * Renders nothing at all when there are none, so the composition below is
+ * untouched for anyone who never pins anything. That matters more than the
+ * feature does: Home is one view that fits the window without scrolling, and a
+ * section that is always present for the sake of being available is the thing
+ * that would break it.
+ */
+function Pinned(): ReactElement | null {
+  const { data } = useResource(() => pinsApi.list());
+  const pins = data?.pins ?? [];
+  if (pins.length === 0) return null;
+
+  return (
+    <div className="home__pins">
+      <span className="clp-caps home__side-title">Pinned</span>
+      {pins.map((pin) => (
+        <a className="home__pin" key={pin.href} href={pin.href}>
+          <span className="home__pin-label">{pin.label}</span>
+          <span className="home__pin-kind clp-caps">{pin.kind}</span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/**
  * The right rail: what is happening and what is next.
  *
  * Deliberately not stat tiles. Those counted things — "5 capabilities ready"
@@ -188,6 +220,33 @@ function Now({ running, pendingApprovals }: {
   );
 }
 
+/**
+ * The getting-started list, with the counts it needs to know what is done.
+ *
+ * Its own component so Home does not fetch three more things on every render for
+ * a card that is absent for everyone past their first week.
+ */
+function FirstSteps({ caps }: { caps: CapabilityReport[] }): ReactElement | null {
+  const jobs = useResource(() => agenda.jobs());
+  const watching = useResource(() => watchesApi.list());
+  const kept = useResource(() => linksApi.list());
+
+  // Nothing until every count is in: a checklist that ticks boxes as its fetches
+  // land reads as though it is undoing itself.
+  if (!jobs.data || !watching.data || !kept.data) return null;
+
+  return (
+    <Onboarding
+      caps={caps}
+      counts={{
+        watches: watching.data.watches.length,
+        automations: jobs.data.automations?.length ?? 0,
+        links: kept.data.links.length,
+      }}
+    />
+  );
+}
+
 export interface HomeProps {
   health: Health | null;
   summary: Summary | null;
@@ -235,6 +294,12 @@ export function Home(props: HomeProps): ReactElement {
               belonged (D-19 §4). */}
           <span className="clp-caps home__side-title">{words.label}</span>
           <Now running={running} pendingApprovals={pendingApprovals} />
+          {/* First, and only while there is something to say. On a fresh install
+              this rail is nearly empty, so it costs nothing; by the time there
+              is real content here it has gone (D-36, D-49). */}
+          <FirstSteps caps={props.caps} />
+          {/* Above Lately: what the owner chose outranks what merely happened. */}
+          <Pinned />
           <Lately activities={all} />
         </aside>
 

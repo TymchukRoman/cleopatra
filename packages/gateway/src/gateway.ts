@@ -140,6 +140,33 @@ function firstUrl(text: string): string | null {
   return null;
 }
 
+/**
+ * What the owner pinned to Home.
+ *
+ * Capped at six. Home is one composition that fits the window with no scroll;
+ * an uncapped list would be the one thing on that screen able to push the brain
+ * out of it.
+ */
+const Pins = z.array(z.object({
+  /** Where it came from, for the icon and for grouping. */
+  kind: z.enum(['watch', 'link', 'job', 'project', 'repo', 'tool']),
+  label: z.string().min(1).max(120),
+  /** A hash route. Validated as one so a pin cannot become an off-site link. */
+  href: z.string().min(2).max(200).regex(/^#\//),
+})).max(6);
+
+function readPins(store: Store): z.infer<typeof Pins> {
+  const raw = store.getSetting('home.pins');
+  if (!raw) return [];
+  try {
+    const parsed = Pins.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    // A settings row edited by hand must not take Home down with it.
+    return [];
+  }
+}
+
 export interface GatewayOptions {
   stateDir: string;
   port?: number;
@@ -1416,6 +1443,29 @@ export class Gateway {
      * included and marked as such — they are most of them, and they are the
      * evidence the monitoring is working.
      */
+    /**
+     * What the owner wants on Home (D-49).
+     *
+     * A setting rather than a table: it is one short list belonging to one
+     * person, it has no relations, and a table for it would be a migration and a
+     * set of endpoints bought against a schema that is `{label, href}`.
+     *
+     * Stored server-side rather than in `localStorage` so it survives a
+     * different browser — the dashboard is reachable over Tailscale, and pins
+     * that only existed on the desktop would be missing from the phone, which is
+     * the device Home matters most on.
+     */
+    app.get('/api/pins', async () => ({ pins: readPins(store) }));
+
+    app.put('/api/pins', async (req, reply) => {
+      const body = req.body as { pins?: unknown } | undefined;
+      const parsed = Pins.safeParse(body?.pins);
+      if (!parsed.success) return reply.code(400).send({ error: 'That is not a list of pins.' });
+
+      store.setSetting('home.pins', JSON.stringify(parsed.data));
+      return { pins: parsed.data };
+    });
+
     app.get('/api/digests', async () => ({ digests: store.listDigests(30) }));
 
     app.get('/api/endpoints', async () => ({ endpoints: deps.endpointBook.list() }));

@@ -2,6 +2,7 @@ import { useState, type ReactElement } from 'react';
 import { watches, agenda, type Watch, type WatchCheck } from '../api.js';
 import { Icon } from '../design/icons.js';
 import { Loading, Empty, Failed, useResource, relative, when } from './shared.js';
+import { PinButton } from '../PinButton.js';
 
 /**
  * Watches, with their history (D-49).
@@ -145,6 +146,7 @@ function WatchRow({ watch, onDropped }: { watch: Watch; onDropped: () => void })
         <button type="button" className="clp-btn clp-btn--ghost" disabled={busy} onClick={drop}>
           Stop watching
         </button>
+        <PinButton pin={{ kind: 'watch', label: watch.url, href: '#/watches' }} />
       </div>
 
       {open && (
