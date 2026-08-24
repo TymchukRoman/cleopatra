@@ -93,7 +93,7 @@ function Facts({ projectId, facts, onChanged }: {
 
 export function ProjectPage({ id }: { id: string }): ReactElement {
   const { data, error, loading, reload } = useResource(() => api.page(id), [id]);
-  const { ofKind } = useActivities();
+  const { runningOfKind, byId } = useActivities();
   const [url, setUrl] = useState('');
   const [linkActivity, setLinkActivity] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -186,10 +186,12 @@ export function ProjectPage({ id }: { id: string }): ReactElement {
             </button>
           </form>
           {problem && <p className="clp-field__error">{problem}</p>}
-          {ofKind('link.add')
+          {runningOfKind('link.add')
             .filter((a) => a.projectId === id)
-            .slice(0, 3)
             .map((a) => <ActivityLine activity={a} key={a.id} />)}
+          {linkActivity && byId(linkActivity)?.state !== 'running' && (
+            <ActivityLine activity={byId(linkActivity)} />
+          )}
 
           <ul className="link-list">
             {data.links.map((link) => (

@@ -44,7 +44,7 @@ function group(all: LinkRecord[]): [string, LinkRecord[]][] {
 
 export function LinksView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => api.list());
-  const { ofKind } = useActivities();
+  const { runningOfKind, byId } = useActivities();
   const [url, setUrl] = useState('');
   const [label, setLabel] = useState('');
   const [pending, setPending] = useState<string | null>(null);
@@ -89,8 +89,10 @@ export function LinksView(): ReactElement {
       </form>
       {problem && <p className="clp-field__error">{problem}</p>}
 
-      {/* Everything being filed right now, whichever tab asked for it. */}
-      {ofKind('link.add').slice(0, 4).map((a) => <ActivityLine activity={a} key={a.id} />)}
+      {/* What is being filed right now — plus the outcome of the one this page
+          asked for, which is the only finished card worth keeping on screen. */}
+      {runningOfKind('link.add').map((a) => <ActivityLine activity={a} key={a.id} />)}
+      {pending && byId(pending)?.state !== 'running' && <ActivityLine activity={byId(pending)} />}
 
       {loading && <Loading />}
       {error && <Failed reason={error} />}

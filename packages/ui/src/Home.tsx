@@ -52,12 +52,16 @@ function nextAction(pendingApprovals: number, health: Health | null): NextAction
 }
 
 /**
- * Seven days of activity.
+ * Seven days of activity, word-sized.
  *
- * A sparkline earns its place here because the question it answers — has she
- * been doing anything — is one a number cannot answer and a chart with axes
- * would over-answer. Thin mark, recessive baseline, no gridlines, one labelled
- * end: the shape is the whole message.
+ * A sparkline is a graphic the size of a word — that is the whole idea. Stretched
+ * to the full 1120px measure it became a wobbling rule with seven points spread
+ * across a metre of screen, which reads as a divider rather than a shape, and
+ * put its own labels a thousand pixels apart.
+ *
+ * So it sits inline beside the heading it belongs to, at 132×28, with the number
+ * next to it. Area under the line rather than a bare stroke: at this size a 2px
+ * line alone is too thin to read a trend from.
  */
 function Sparkline({ history }: { history: { day: string; count: number }[] }): ReactElement | null {
   const peak = Math.max(...history.map((d) => d.count), 0);
@@ -70,30 +74,24 @@ function Sparkline({ history }: { history: { day: string; count: number }[] }): 
    * activity is a sentence, not a chart.
    */
   if (history.length < 2 || peak === 0) {
-    return <p className="sparkline__none">Nothing in the last seven days.</p>;
+    return <span className="sparkline__none">nothing in the last seven days</span>;
   }
 
   const step = 100 / (history.length - 1);
-  const points = history.map((d, i) => `${i * step},${28 - (d.count / peak) * 26}`);
+  const points = history.map((d, i) => `${i * step},${26 - (d.count / peak) * 22}`);
   const total = history.reduce((sum, d) => sum + d.count, 0);
-  const last = history.at(-1)!;
 
   return (
-    <div className="sparkline">
-      <svg className="sparkline__svg" viewBox="0 0 100 32" preserveAspectRatio="none"
-        role="img" aria-label={`${total} things over seven days, ${last.count} of them today.`}
+    <span className="sparkline">
+      <svg className="sparkline__svg" viewBox="0 0 100 28" preserveAspectRatio="none"
+        role="img" aria-label={`${total} things over seven days, ${history.at(-1)!.count} of them today.`}
       >
-        <line className="sparkline__base" x1="0" y1="30" x2="100" y2="30" vectorEffect="non-scaling-stroke" />
+        {/* Closed back to the baseline so the shape has weight at this size. */}
+        <polygon className="sparkline__area" points={`0,28 ${points.join(' ')} 100,28`} />
         <polyline className="sparkline__line" points={points.join(' ')} vectorEffect="non-scaling-stroke" />
-        {/* No point markers. The viewBox is stretched to the card's width, which
-            turns any circle into an ellipse — and the last value is already
-            labelled in words below, which is the selective label that matters. */}
       </svg>
-      <div className="sparkline__labels">
-        <span>7 days · {total} in total</span>
-        <span className="clp-num">{last.count} today</span>
-      </div>
-    </div>
+      <span className="sparkline__total clp-num">{total} in 7 days</span>
+    </span>
   );
 }
 
@@ -108,19 +106,21 @@ function when(iso: string): string {
 /**
  * The live activity rail: what she has been doing, most recent first.
  *
- * Renders nothing when there is nothing. The sparkline above already says the
- * week was quiet, and two sentences in a row both reporting an absence reads as
- * a card apologising for itself.
+ * Renders nothing when there is nothing. The line above already says the week
+ * was quiet, and two sentences in a row both reporting an absence reads as a
+ * card apologising for itself.
  */
 function Rail({ activities }: { activities: Activity[] }): ReactElement | null {
   if (activities.length === 0) return null;
 
   return (
     <div className="rail">
-      {activities.slice(0, 6).map((activity) => (
+      {activities.slice(0, 7).map((activity) => (
         <div className="rail__row" key={activity.id}>
           <span className="clp-badge clp-badge--soft" data-state={activity.state}>{activity.state}</span>
           <span className="rail__what">{activity.label}</span>
+          {/* The detail is the tail of the sentence the label starts, so it
+              stays beside it rather than being flung to the far margin. */}
           <span className="rail__detail">
             {activity.state === 'running'
               ? activity.steps.at(-1)?.text ?? 'starting'
@@ -200,6 +200,19 @@ export function Home(props: HomeProps): ReactElement {
                   ? `${running.length} thing${running.length === 1 ? '' : 's'} running right now.`
                   : words.detail}
               </span>
+
+              {/* Where she is reachable from. System state, so it sits with the
+                  rest of it rather than as a footnote to the activity list. */}
+              {/* Short, because the hero is not the place for a paragraph. The
+                  whole sentence, with what to do about it, is in Settings under
+                  Remote access — which is where you would go to change it. */}
+              {health && (
+                <span className="orb-state__bind clp-num">
+                  {health.bind.tailscaleRefused || health.bind.restartPending
+                    ? 'loopback only · remote access pending'
+                    : 'loopback only'}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -221,15 +234,10 @@ export function Home(props: HomeProps): ReactElement {
         <div className="home__frame-head">
           <span className="home__motif"><Sun size={22} /></span>
           <span className="home__frame-title">Lately</span>
+          {/* Beside the title, where a word-sized graphic belongs. */}
+          <Sparkline history={history} />
         </div>
-        <Sparkline history={history} />
         <Rail activities={all} />
-        {health && (
-          <p className="home__frame-note">
-            Bound to <span className="clp-num">{health.bind.health === 'green' ? 'loopback' : 'loopback only'}</span>
-            {' — '}{health.bind.reason}
-          </p>
-        )}
       </section>
 
       {summary && <Capabilities caps={caps} summary={summary} onChanged={onChanged} />}

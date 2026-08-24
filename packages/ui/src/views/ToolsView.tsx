@@ -106,7 +106,7 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
 
 export function ToolsView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => api.list());
-  const { ofKind } = useActivities();
+  const { runningOfKind, byId } = useActivities();
   const [request, setRequest] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -120,7 +120,7 @@ export function ToolsView(): ReactElement {
   });
 
   /** Generations still going, whichever tab or session started them. */
-  const generating = ofKind('tool.generate').filter((a) => a.state === 'running');
+  const generating = runningOfKind('tool.generate');
 
   async function create(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -155,8 +155,10 @@ export function ToolsView(): ReactElement {
       </form>
       {problem && <p className="clp-field__error">{problem}</p>}
 
-      {/* What is being written, and what the last attempt came to. */}
-      {ofKind('tool.generate').slice(0, 3).map((a) => <ActivityLine activity={a} key={a.id} />)}
+      {/* What is being written now, and how the one this page asked for ended.
+          The full history belongs on Home, not above the form. */}
+      {generating.map((a) => <ActivityLine activity={a} key={a.id} />)}
+      {pending && byId(pending)?.state !== 'running' && <ActivityLine activity={byId(pending)} />}
 
       {loading && <Loading />}
       {error && <Failed reason={error} />}
@@ -169,7 +171,7 @@ export function ToolsView(): ReactElement {
       )}
 
       {data?.tools.map((tool) => (
-        <section className="clp-card tool" key={tool.id}>
+        <section className={`clp-card tool${open === tool.name ? ' is-open' : ''}`} key={tool.id}>
           <header className="tool-head">
             <button
               type="button" className="tool-name"

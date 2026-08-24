@@ -137,6 +137,7 @@ export function TasksView(): ReactElement {
   }
 
   return (
+    <div className="ledger">
     <table className="clp-table">
       <thead>
         <tr><th>State</th><th>Source</th><th>Started</th><th>Attempts</th><th>Id</th><th /></tr>
@@ -149,7 +150,7 @@ export function TasksView(): ReactElement {
             <td className="clp-num">{relative(t.createdAt)}</td>
             <td className="clp-num">{t.attempts}</td>
             <td className="clp-num">{t.id.slice(0, 8)}</td>
-            <td>
+            <td className="cell-action">
               {['running', 'routing', 'steering'].includes(t.state) && (
                 <button
                   className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
@@ -163,7 +164,22 @@ export function TasksView(): ReactElement {
         ))}
       </tbody>
     </table>
+    </div>
   );
+}
+
+/**
+ * The audit detail, as something a person reads.
+ *
+ * It was `JSON.stringify` — braces, quotes and colons around four short values,
+ * in the one place whose whole purpose is answering "what exactly did it do
+ * overnight, and why?" at breakfast. Same information, one third the punctuation.
+ */
+function detailLine(detail: unknown): string {
+  if (detail === null || typeof detail !== 'object') return String(detail ?? '');
+  return Object.entries(detail as Record<string, unknown>)
+    .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join('  ');
 }
 
 export function LogsView(): ReactElement {
@@ -181,6 +197,7 @@ export function LogsView(): ReactElement {
   }
 
   return (
+    <div className="ledger ledger--wide">
     <table className="clp-table">
       <thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead>
       <tbody>
@@ -188,13 +205,12 @@ export function LogsView(): ReactElement {
           <tr key={i}>
             <td className="clp-num">{relative(e.at)}</td>
             <td className="clp-num">{e.action}</td>
-            <td className="clp-num" style={{ maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {JSON.stringify(e.detail)}
-            </td>
+            <td className="clp-num log-detail">{detailLine(e.detail)}</td>
           </tr>
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 

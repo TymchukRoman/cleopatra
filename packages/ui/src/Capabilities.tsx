@@ -12,6 +12,37 @@ import { api, type CapabilityReport, type Summary } from './api.js';
  * back — not even masked with a reveal (D-39).
  */
 
+/**
+ * How to set up the things that are not a secret to paste.
+ *
+ * Three rows read "Not set up yet." and offered nothing at all — a dead end
+ * wearing the same clothes as the rows that can be fixed here. These cannot be
+ * fixed here, and saying how is the least a status list owes you.
+ *
+ * Keyed by capability id rather than by `needs`, because "what you do about it"
+ * is a property of the capability, not of the credential it happens to want.
+ */
+const SETUP_HELP: Record<string, { note: string; command?: string }> = {
+  'remote.tailscale': {
+    note: 'Reachable from your phone over Tailscale. Cleopatra binds to the tailnet '
+      + 'only once a dashboard password exists (D-41), and picks it up on restart.',
+  },
+  'engine.omniroute': {
+    note: 'Optional. Gives her other models through a local router — she works fine without it.',
+    command: 'cleo connect omniroute',
+  },
+  'engine.local': {
+    note: 'Optional. A small local model does the cheap judging for automatic model choice.',
+    command: 'cleo connect ollama',
+  },
+  calendar: {
+    note: 'Needs a Google OAuth project of your own. Until then she simply has no calendar.',
+  },
+  'voice.out': {
+    note: 'Windows speech. Hear it with `cleo say "something"` before deciding whether it will do.',
+  },
+};
+
 const SECRET_LABELS: Record<string, { label: string; help: string }> = {
   'telegram.botToken': {
     label: 'Telegram bot token',
@@ -224,7 +255,12 @@ export function Capabilities({ caps, summary, onChanged }: {
                 <div className="cap__note">{meta.help}</div>
               )}
               {cap.state.status === 'unconfigured' && !meta && (
-                <div className="cap__note">Not set up yet.</div>
+                <div className="cap__note">
+                  {SETUP_HELP[cap.id]?.note ?? 'Not set up yet.'}
+                  {SETUP_HELP[cap.id]?.command && (
+                    <> <code className="clp-num">{SETUP_HELP[cap.id]!.command}</code></>
+                  )}
+                </div>
               )}
               {cap.state.status === 'degraded' && <div className="cap__note">{cap.state.reason}</div>}
               {cap.state.status === 'failed' && <div className="cap__note">{cap.state.reason}</div>}

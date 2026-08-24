@@ -26,6 +26,15 @@ interface Feed {
   byId: (id: string | null) => Activity | null;
   /** Only the ones this view started, so a Links panel does not show tool runs. */
   ofKind: (kind: Activity['kind']) => Activity[];
+  /**
+   * What is happening *now* of a given kind.
+   *
+   * The distinction matters and getting it wrong was visible: the Links page
+   * showed `ofKind('link.add')`, which is every link ever filed, so four
+   * finished cards from days earlier sat above the form on a fresh page load.
+   * A panel that says "what is going on" must not be a history.
+   */
+  runningOfKind: (kind: Activity['kind']) => Activity[];
   /** Live, or reconnecting. A stale feed that looks live is worse than a warning. */
   connected: boolean;
   refresh: () => void;
@@ -67,13 +76,24 @@ export function ActivityFeed({ children }: { children: ReactNode }): ReactElemen
   }, []);
 
   const value = useMemo<Feed>(() => {
-    const all = [...byIdMap.values()]
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    /**
+     * Running first, then by recency.
+     *
+     * Sorting purely by time buried a live run under six finished ones, which is
+     * exactly backwards for a rail whose question is "what is happening". A
+     * thing still going is more relevant than a thing that stopped, whatever the
+     * timestamps say.
+     */
+    const all = [...byIdMap.values()].sort((a, b) => {
+      const live = Number(b.state === 'running') - Number(a.state === 'running');
+      return live !== 0 ? live : Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    });
     return {
       all,
       running: all.filter((a) => a.state === 'running'),
       byId: (id) => (id ? byIdMap.get(id) ?? null : null),
       ofKind: (kind) => all.filter((a) => a.kind === kind),
+      runningOfKind: (kind) => all.filter((a) => a.kind === kind && a.state === 'running'),
       connected,
       refresh,
     };

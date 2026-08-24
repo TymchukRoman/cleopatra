@@ -9,7 +9,10 @@
 .stack { display: flex; flex-direction: column; gap: var(--sp-4); }
 .section-title { margin: var(--sp-5) 0 var(--sp-3); }
 .section-title:first-child { margin-top: 0; }
-.muted { color: var(--text-2); font-size: 13px; margin: 0 0 var(--sp-3); }
+/* Prose gets a measure. A sentence set across the full 1120px is a sentence the
+   eye loses its place in on the way back to the left margin — the oldest rule in
+   typesetting, and the easiest one to lose when a layout is built out of cards. */
+.muted { color: var(--text-2); font-size: 13px; margin: 0 0 var(--sp-3); max-width: 78ch; }
 
 /* Monospaced blocks: payloads, diffs, generated programs. Read precisely. */
 .clp-code {
@@ -62,9 +65,12 @@
 
 /* ── quick links ───────────────────────────────────────────────── */
 
-.link-add { display: flex; gap: var(--sp-3); margin-bottom: var(--sp-5); }
-.link-add .clp-input:first-child { flex: 2; }
-.link-add .clp-input { flex: 1; }
+/* A URL is not a paragraph and a name is not an essay. Capping the fields
+   stops a two-word answer being given a metre of runway. */
+.link-add { display: flex; gap: var(--sp-3); align-items: flex-start; margin-bottom: var(--sp-5); }
+.link-add .clp-input { flex: 1; min-width: 0; max-width: 420px; }
+.link-add .clp-input:first-child { flex: 2; max-width: 560px; }
+.link-add .clp-btn { flex: none; }
 
 .link-list { list-style: none; margin: 0; padding: 0; }
 .link-list li { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border-1); }
@@ -72,22 +78,29 @@
 /* A drawn glyph, never an image from the link — the extract schema forbids the
    other thing upstream, and this is where that shows. */
 .link-icon { color: var(--accent-text); width: 1.25rem; text-align: center; flex: none; }
-.link-list a { flex: 1; color: var(--text-1); }
+/* The title takes what it needs; the service follows it rather than being
+   pushed against the far margin with the width of the page in between. */
+.link-list a { flex: none; max-width: 52ch; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-list a:hover { color: var(--accent-text); }
-.link-service { color: var(--text-3); font-size: 12px; font-family: var(--font-data); }
+.link-service { flex: 1; min-width: 0; color: var(--text-3); font-size: 12px; font-family: var(--font-data); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-remove { background: none; border: 0; color: var(--text-3); font-size: 18px; line-height: 1; padding: 0 var(--sp-2); cursor: pointer; border-radius: var(--r-sm); }
 .link-remove:hover { color: var(--text-1); background: var(--hover-wash); }
 
 /* ── tools ─────────────────────────────────────────────────────── */
 
-.tool-add { display: flex; gap: var(--sp-3); margin-bottom: var(--sp-5); }
-.tool-add textarea { flex: 1; resize: vertical; }
+.tool-add { display: flex; gap: var(--sp-3); align-items: flex-start; margin-bottom: var(--sp-5); }
+.tool-add textarea { flex: 1; min-width: 0; max-width: 680px; resize: vertical; }
+.tool-add .clp-btn { flex: none; }
 
 .tool, .project { margin-bottom: var(--sp-4); }
 .tool-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); }
-.tool-name { background: none; border: 0; padding: 0; cursor: pointer; font-family: var(--font-data); color: var(--accent-text); font-size: 13px; }
+/* A marker, because the row was a line of text with a stray × on the end and
+   nothing suggesting the name did anything when clicked. */
+.tool-name { display: inline-flex; align-items: center; gap: var(--sp-2); background: none; border: 0; padding: 0; cursor: pointer; font-family: var(--font-data); color: var(--accent-text); font-size: 13px; }
+.tool-name::before { content: '\25B8'; color: var(--text-3); transition: transform var(--dur-1) var(--ease-out); }
+.tool.is-open .tool-name::before, .project.is-open .tool-name::before { transform: rotate(90deg); }
 .tool-name:hover { text-decoration: underline; }
-.tool-desc { flex: 1; color: var(--text-2); font-size: 13px; }
+.tool-desc { flex: 1; min-width: 0; color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tool-run { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 var(--sp-4) var(--sp-4); }
 .tool-field { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -127,7 +140,7 @@
 .caps .cap:last-child { border-bottom: 0; }
 .cap__body { flex: 1; min-width: 0; }
 .cap__name { font-size: 14px; font-weight: var(--fw-med); }
-.cap__note { font-size: 13px; color: var(--text-2); margin-top: 2px; line-height: 1.5; }
+.cap__note { font-size: 13px; color: var(--text-2); margin-top: 2px; line-height: 1.5; max-width: 78ch; }
 .cap__connect { margin-top: var(--sp-3); }
 
 /* A state at a glance, before the label is read. `unconfigured` is the muted
@@ -239,6 +252,9 @@
 :root[data-theme='light'] .orb__core { fill: color-mix(in oklab, var(--orb-hue) 14%, var(--surface)); }
 
 .orb-state { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+/* Where she is reachable from — true, useful, and not the headline. It was
+   rendering at body size in monospace and became the longest line in the hero. */
+.orb-state__bind { font-size: 11px; color: var(--text-3); max-width: 60ch; margin-top: 2px; }
 /* The state in words, always. Colour and motion are never the only channel. */
 .orb-state__label { font-family: var(--font-display); font-size: 15px; color: var(--text-1); }
 .orb-state__detail { font-size: 13px; color: var(--text-2); line-height: 1.6; max-width: 46ch; }
@@ -247,20 +263,26 @@
 
 .home__hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--sp-4); padding: var(--sp-4) 0 var(--sp-2); }
 
-.sparkline { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }
-.sparkline__none { font-size: 13px; color: var(--text-3); margin: 0 0 var(--sp-3); }
-.sparkline__svg { width: 100%; height: 40px; overflow: visible; }
-/* Recessive: the grid is context, the line is the data. */
-.sparkline__base { stroke: var(--border-1); stroke-width: 1; }
-.sparkline__line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.sparkline__dot { fill: var(--accent); }
-.sparkline__labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); }
+/* A sparkline is a graphic the size of a word. Stretched to the full measure it
+   became a wobbling rule with its own two labels a thousand pixels apart, so it
+   sits inline beside the heading it belongs to instead. */
+.sparkline { display: inline-flex; align-items: center; gap: var(--sp-3); margin-left: auto; }
+.sparkline__svg { width: 132px; height: 28px; display: block; }
+.sparkline__line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+/* Area as well as line: at 28px tall a 1.5px stroke alone has no shape to read. */
+.sparkline__area { fill: var(--gold-wash); stroke: none; }
+.sparkline__total, .sparkline__none { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.sparkline__none { margin-left: auto; }
 
-.rail { display: flex; flex-direction: column; gap: var(--sp-2); }
-.rail__row { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border-1); }
+/* The rail. Label and detail are one sentence in two weights, so they stay
+   together — flinging the detail to the far margin made a 900px gap out of a
+   clause and its continuation. */
+.rail { display: flex; flex-direction: column; }
+.rail__row { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-1); }
 .rail__row:last-child { border-bottom: 0; }
-.rail__what { flex: 1; min-width: 0; font-size: 13px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail__detail { font-size: 12px; color: var(--text-2); }
+.rail__row .clp-badge { flex: none; }
+.rail__what { flex: none; max-width: 38ch; font-size: 13px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail__detail { flex: 1; min-width: 0; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail__when { font-size: 11px; color: var(--text-3); flex: none; }
 
 /* ── activity lines ────────────────────────────────────────────── */
@@ -329,14 +351,38 @@
 .jobs-head .section-title { margin-bottom: var(--sp-3); }
 
 .profile-edit { display: flex; flex-direction: column; gap: var(--sp-3); margin-bottom: var(--sp-4); }
-.profile-edit .clp-input { width: 100%; font-family: var(--font-data); font-size: 12px; line-height: 1.6; }
+/* The standing profile is prose that gets edited, so it wants a measure twice
+   over: to read, and to know where a line will land while typing it. */
+.profile-edit .clp-input { width: 100%; max-width: 74ch; font-family: var(--font-data); font-size: 12px; line-height: 1.7; }
+.profile-edit .clp-field { max-width: 74ch; }
 .profile-edit__actions { display: flex; gap: var(--sp-2); }
 
 /* ── settings ──────────────────────────────────────────────────── */
 
 .settings-block { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5); }
 .settings-block__row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
-.settings-block__note { font-size: 13px; color: var(--text-2); line-height: 1.6; margin: 0; }
+.settings-block__note { font-size: 13px; color: var(--text-2); line-height: 1.6; margin: 0; max-width: 76ch; }
 .settings-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); }
 .settings-grid .clp-field { min-width: 0; }
 .settings-grid .clp-input { width: 100%; }
+
+
+/* ── the measure, per surface ───────────────────────────────────── */
+
+/* Dense records read better narrower than the full 1120. A five-column table of
+   short values stretched to the measure puts a hundred pixels of nothing between
+   each pair, so joining a state to its id means crossing the whole screen. */
+.ledger { max-width: 920px; }
+/* Marked rather than `:last-child`: Logs' last column is its detail, and
+   right-aligning that put the record hard against the far margin, away from the
+   header it belongs under. */
+.cell-action { text-align: right; white-space: nowrap; }
+
+/* Project cards keep a common height, so a one-line summary and a two-line one
+   do not produce a ragged row. */
+.project-card { min-height: 128px; }
+.project-card__meta { display: flex; align-items: baseline; gap: 6px; }
+/* Logs carries a wider detail column than the other ledgers, because its detail
+   is the record rather than a reference to one. */
+.ledger--wide { max-width: 1120px; }
+.log-detail { max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

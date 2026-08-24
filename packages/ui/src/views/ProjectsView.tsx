@@ -68,8 +68,13 @@ function ProjectList(): ReactElement {
           >
             <span className="project-card__name">{project.name}</span>
             {project.summary && <span className="project-card__summary">{project.summary}</span>}
-            <span className="clp-num project-card__meta">
-              {new Date(project.updatedAt).toLocaleDateString()}
+            {/* Labelled and in the app's own format. A bare `8/24/2026` says
+                neither what happened then nor which of the two dates it is. */}
+            <span className="project-card__meta">
+              touched{' '}
+              <span className="clp-num">
+                {new Date(project.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
+              </span>
             </span>
           </button>
         ))}

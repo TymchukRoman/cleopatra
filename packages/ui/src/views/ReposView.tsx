@@ -133,7 +133,7 @@ export function ReposView(): ReactElement {
       )}
 
       {data?.repos.map((repo) => (
-        <section className="clp-card project" key={repo.id}>
+        <section className={`clp-card project${active === repo.id ? ' is-open' : ''}`} key={repo.id}>
           <header className="tool-head">
             <button
               type="button" className="tool-name"
