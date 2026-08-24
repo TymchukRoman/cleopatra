@@ -61,8 +61,7 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
           <span>{input.label}</span>
 
           {input.kind === 'file' && (
-            <input
-              type="file" {...(input.accept ? { accept: input.accept } : {})}
+            <input className="clp-input" type="file" {...(input.accept ? { accept: input.accept } : {})}
               onChange={(e) => {
                 const picked = e.target.files?.[0];
                 if (picked) setFiles((f) => ({ ...f, [input.name]: picked }));
@@ -70,13 +69,13 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
             />
           )}
           {input.kind === 'text' && (
-            <input type="text" onChange={(e) => setValues((v) => ({ ...v, [input.name]: e.target.value }))} />
+            <input className="clp-input" type="text" onChange={(e) => setValues((v) => ({ ...v, [input.name]: e.target.value }))} />
           )}
           {input.kind === 'number' && (
-            <input type="number" onChange={(e) => setValues((v) => ({ ...v, [input.name]: Number(e.target.value) }))} />
+            <input className="clp-input" type="number" onChange={(e) => setValues((v) => ({ ...v, [input.name]: Number(e.target.value) }))} />
           )}
           {input.kind === 'select' && (
-            <select onChange={(e) => setValues((v) => ({ ...v, [input.name]: e.target.value }))}>
+            <select className="clp-input" onChange={(e) => setValues((v) => ({ ...v, [input.name]: e.target.value }))}>
               <option value="">Choose…</option>
               {(input.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
@@ -84,14 +83,14 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
         </label>
       ))}
 
-      <button type="submit" disabled={busy}>{busy ? 'Running…' : 'Start'}</button>
+      <button className="clp-btn clp-btn--secondary clp-btn--md" type="submit" disabled={busy}>{busy ? 'Running…' : 'Start'}</button>
 
-      {result && !result.ok && <p className="state-error">{result.error}</p>}
+      {result && !result.ok && <p className="clp-field__error">{result.error}</p>}
       {result?.ok && (
         <div className="tool-result">
           <span>Done in {(result.durationMs / 1000).toFixed(1)}s.</span>
           {tool.produces === 'text'
-            ? <pre className="cartouche-payload">{result.text}</pre>
+            ? <pre className="clp-code">{result.text}</pre>
             : <a href={api.resultUrl(tool.name, result.runId)} download>Download the result</a>}
         </div>
       )}
@@ -132,17 +131,17 @@ export function ToolsView(): ReactElement {
   return (
     <>
       <form className="tool-add" onSubmit={(e) => void create(e)}>
-        <textarea
+        <textarea className="clp-input"
           value={request} rows={2} aria-label="What should the tool do?"
           placeholder="Describe a tool — “remove rows from a CSV where the name field is empty”"
           onChange={(e) => setRequest(e.target.value)}
         />
-        <button type="submit" disabled={creating || !request.trim()}>
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={creating || !request.trim()}>
           {creating ? 'Writing it…' : 'Add tool'}
         </button>
       </form>
       {creating && <Loading rows={2} />}
-      {problem && <p className="state-error">{problem}</p>}
+      {problem && <p className="clp-field__error">{problem}</p>}
 
       {loading && <Loading />}
       {error && <Failed reason={error} />}
@@ -155,7 +154,7 @@ export function ToolsView(): ReactElement {
       )}
 
       {data?.tools.map((tool) => (
-        <section className="tool" key={tool.id}>
+        <section className="clp-card tool" key={tool.id}>
           <header className="tool-head">
             <button
               type="button" className="tool-name"
@@ -164,7 +163,7 @@ export function ToolsView(): ReactElement {
               {tool.name}
             </button>
             <span className="tool-desc">{tool.description}</span>
-            <span className="pill" data-state={tool.language}>{tool.language}</span>
+            <span className="clp-badge clp-badge--soft" data-state={tool.language}>{tool.language}</span>
             <button type="button" className="link-remove" aria-label={`Delete ${tool.name}`}
               onClick={() => void remove(tool.name)}>×</button>
           </header>
@@ -174,8 +173,8 @@ export function ToolsView(): ReactElement {
               <ToolRunner tool={tool} />
               <details>
                 {/* Shown, not hidden: they are about to run it. */}
-                <summary className="mono">What it does, in code</summary>
-                <pre className="cartouche-payload">{tool.code}</pre>
+                <summary className="clp-num">What it does, in code</summary>
+                <pre className="clp-code">{tool.code}</pre>
               </details>
             </>
           )}

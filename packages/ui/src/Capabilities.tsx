@@ -75,12 +75,13 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
         detail="Set a password to unlock the dashboard. Until one exists, Cleopatra listens only on this machine and refuses remote access."
       />
 
-      <form className="panel" onSubmit={submit}>
-        <h2 className="panel-title">Set a dashboard password</h2>
+      <form className="clp-card gate__panel" onSubmit={submit}>
+        <h2 className="gate__title">Set a dashboard password</h2>
 
-        <label className="field">
-          <span className="label">Password — at least 12 characters</span>
+        <label className="clp-field">
+          <span className="clp-field__label">Password — at least 12 characters</span>
           <input
+            className="clp-input"
             type="password"
             value={password}
             autoComplete="new-password"
@@ -90,9 +91,10 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
           />
         </label>
 
-        <label className="field">
-          <span className="label">Confirm password</span>
+        <label className="clp-field">
+          <span className="clp-field__label">Confirm password</span>
           <input
+            className="clp-input"
             type="password"
             value={confirm}
             autoComplete="new-password"
@@ -101,15 +103,15 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
           />
         </label>
 
-        <button className="btn" type="submit" disabled={!ready}>
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!ready}>
           {busy ? 'Setting…' : 'Set password'}
         </button>
 
-        {tooShort && <p className="error">Needs at least 12 characters.</p>}
-        {mismatch && <p className="error">The two entries do not match.</p>}
-        {error && <p className="error">{error}</p>}
+        {tooShort && <p className="clp-field__error">Needs at least 12 characters.</p>}
+        {mismatch && <p className="clp-field__error">The two entries do not match.</p>}
+        {error && <p className="clp-field__error">{error}</p>}
 
-        <p className="hint">
+        <p className="gate__hint">
           This is the only thing Cleopatra requires before you can use her. Everything
           else — Claude, Telegram, Discord, backups — is optional and can be set up
           later, here or with <code>cleo secret set</code>.
@@ -141,11 +143,12 @@ function SignIn({ onDone }: { onDone: () => void }): ReactElement {
   return (
     <>
       <Orb state="idle" label="Locked" detail="Sign in to see what Cleopatra has been doing." />
-      <form className="panel" onSubmit={submit}>
-        <h2 className="panel-title">Sign in</h2>
-        <label className="field">
-          <span className="label">Dashboard password</span>
+      <form className="clp-card gate__panel" onSubmit={submit}>
+        <h2 className="gate__title">Sign in</h2>
+        <label className="clp-field">
+          <span className="clp-field__label">Dashboard password</span>
           <input
+            className="clp-input"
             type="password"
             value={password}
             autoComplete="current-password"
@@ -153,17 +156,31 @@ function SignIn({ onDone }: { onDone: () => void }): ReactElement {
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
-        <button className="btn" type="submit" disabled={!password || busy}>
+        <button className="clp-btn clp-btn--secondary clp-btn--md" type="submit" disabled={!password || busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-        {error && <p className="error">{error}</p>}
-        <p className="hint">
+        {error && <p className="clp-field__error">{error}</p>}
+        <p className="gate__hint">
           Forgotten it? Remove the stored hash with <code>cleo secret rm ui.password</code>
           {' '}from this machine, then restart and set a new one.
         </p>
       </form>
     </>
   );
+}
+
+/**
+ * A capability state in the system's badge tones.
+ *
+ * `unconfigured` is deliberately neutral, not a warning. It is the expected
+ * state of a fresh install (D-36), and colouring it amber would put six alarm
+ * markers on a healthy machine the first time anyone opens it.
+ */
+function capTone(status: string): string {
+  if (status === 'ready') return 'clp-badge--ok';
+  if (status === 'failed') return 'clp-badge--danger';
+  if (status === 'degraded') return 'clp-badge--warn';
+  return '';
 }
 
 export function Capabilities({ caps, summary, onChanged }: {
@@ -182,10 +199,16 @@ export function Capabilities({ caps, summary, onChanged }: {
   }
 
   return (
-    <section className="panel">
-      <h2 className="panel-title">
-        What Cleopatra can do — {summary.ready} ready, {summary.unconfigured} not set up
-      </h2>
+    <section className="clp-card caps">
+      <div className="clp-card__head">
+        <div>
+          <div className="clp-card__title">What Cleopatra can do</div>
+          <div className="clp-card__sub">
+            {summary.ready} ready · {summary.unconfigured} not set up
+            {summary.failed > 0 ? ` · ${summary.failed} failed` : ''}
+          </div>
+        </div>
+      </div>
 
       {caps.map((cap) => {
         const needs = cap.state.status === 'unconfigured' ? cap.state.needs : [];
@@ -194,22 +217,23 @@ export function Capabilities({ caps, summary, onChanged }: {
 
         return (
           <div className="cap" key={cap.id} data-status={cap.state.status}>
-            <span className="dot" data-status={cap.state.status} aria-hidden="true" />
-            <div style={{ flex: 1 }}>
-              <div className="cap-name">{cap.label}</div>
+            <span className="cap__dot" data-status={cap.state.status} aria-hidden="true" />
+            <div className="cap__body">
+              <div className="cap__name">{cap.label}</div>
               {cap.state.status === 'unconfigured' && meta && (
-                <div className="cap-note">{meta.help}</div>
+                <div className="cap__note">{meta.help}</div>
               )}
               {cap.state.status === 'unconfigured' && !meta && (
-                <div className="cap-note">Not set up yet.</div>
+                <div className="cap__note">Not set up yet.</div>
               )}
-              {cap.state.status === 'degraded' && <div className="cap-note">{cap.state.reason}</div>}
-              {cap.state.status === 'failed' && <div className="cap-note">{cap.state.reason}</div>}
-              {saved === secret && <div className="cap-note">Saved. Reload to re-check.</div>}
+              {cap.state.status === 'degraded' && <div className="cap__note">{cap.state.reason}</div>}
+              {cap.state.status === 'failed' && <div className="cap__note">{cap.state.reason}</div>}
+              {saved === secret && <div className="cap__note">Saved. Reload to re-check.</div>}
 
               {secret && open === cap.id && (
-                <div style={{ marginTop: 'var(--space-3)' }}>
+                <div style={{ marginTop: 'var(--sp-3)' }}>
                   <input
+                    className="clp-input"
                     type="password"
                     value={value}
                     autoFocus
@@ -217,11 +241,11 @@ export function Capabilities({ caps, summary, onChanged }: {
                     aria-label={meta?.label ?? secret}
                     onChange={(e) => setValue(e.target.value)}
                   />
-                  <div style={{ marginTop: 'var(--space-3)', display: 'flex', gap: 'var(--space-2)' }}>
-                    <button className="btn" type="button" disabled={!value} onClick={() => void save(secret)}>
+                  <div style={{ marginTop: 'var(--sp-3)', display: 'flex', gap: 'var(--sp-2)' }}>
+                    <button className="clp-btn clp-btn--secondary clp-btn--sm" type="button" disabled={!value} onClick={() => void save(secret)}>
                       Save
                     </button>
-                    <button className="btn btn-quiet" type="button" onClick={() => setOpen(null)}>
+                    <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button" onClick={() => setOpen(null)}>
                       Cancel
                     </button>
                   </div>
@@ -229,12 +253,12 @@ export function Capabilities({ caps, summary, onChanged }: {
               )}
 
               {secret && open !== cap.id && (
-                <button className="btn btn-quiet skip" type="button" onClick={() => setOpen(cap.id)}>
+                <button className="clp-btn clp-btn--secondary clp-btn--sm cap__connect" type="button" onClick={() => setOpen(cap.id)}>
                   Connect {cap.label}
                 </button>
               )}
             </div>
-            <span className="cap-status">
+            <span className={`clp-badge clp-badge--soft ${capTone(cap.state.status)}`}>
               {cap.state.status === 'unconfigured' ? 'not set up' : cap.state.status}
             </span>
           </div>

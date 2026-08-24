@@ -70,19 +70,17 @@ export function LinksView(): ReactElement {
   return (
     <>
       <form className="link-add" onSubmit={(e) => void add(e)}>
-        <input
-          type="url" value={url} placeholder="Paste a link"
+        <input className="clp-input" type="url" value={url} placeholder="Paste a link"
           onChange={(e) => setUrl(e.target.value)} aria-label="Link URL"
         />
-        <input
-          type="text" value={label} placeholder="Label (optional)"
+        <input className="clp-input" type="text" value={label} placeholder="Label (optional)"
           onChange={(e) => setLabel(e.target.value)} aria-label="Label"
         />
-        <button type="submit" disabled={busy || !url.trim()}>
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={busy || !url.trim()}>
           {busy ? 'Filing…' : 'Add'}
         </button>
       </form>
-      {problem && <p className="state-error">{problem}</p>}
+      {problem && <p className="clp-field__error">{problem}</p>}
 
       {loading && <Loading />}
       {error && <Failed reason={error} />}
@@ -95,8 +93,8 @@ export function LinksView(): ReactElement {
       )}
 
       {data && group(data.links).map(([category, items]) => (
-        <section key={category} style={{ marginBottom: 'var(--space-5)' }}>
-          <h3 className="section-title">{category}</h3>
+        <section key={category} style={{ marginBottom: 'var(--sp-5)' }}>
+          <h3 className="clp-caps section-title">{category}</h3>
           <ul className="link-list">
             {items.map((link) => (
               <li key={link.id}>
@@ -106,7 +104,7 @@ export function LinksView(): ReactElement {
                 </a>
                 <span className="link-service">{link.service}</span>
                 {/* Says it plainly rather than pretending the guess was good. */}
-                {!link.classified && <span className="pill" data-state="unsorted">unfiled</span>}
+                {!link.classified && <span className="clp-badge clp-badge--soft clp-badge--warn">unfiled</span>}
                 <button
                   type="button" className="link-remove" aria-label={`Remove ${link.title}`}
                   onClick={() => void remove(link.id)}

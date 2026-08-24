@@ -1,5 +1,23 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { api, agenda, Unauthorized, type CapabilityReport, type TaskRow, type AuditEntry } from './api.js';
+import { Icon } from './design/icons.js';
+import { Sun } from './design/motifs.js';
+
+/**
+ * A task or job state, in the design system's badge tones.
+ *
+ * Mapped rather than colour-coded ad hoc: `ok`, `warn` and `danger` are the
+ * system's semantic tones, and anything unrecognised stays neutral instead of
+ * guessing. A state that renders as "probably fine" is worse than one that
+ * renders as plain.
+ */
+function badgeTone(state: string): string {
+  if (['done', 'ready', 'approved'].includes(state)) return 'clp-badge--ok';
+  if (['failed', 'expired', 'cancelled', 'denied'].includes(state)) return 'clp-badge--danger';
+  if (['awaiting_approval', 'deferred_quota', 'paused', 'unsorted'].includes(state)) return 'clp-badge--warn';
+  if (['running', 'routing', 'steering', 'queued'].includes(state)) return 'clp-badge--nile';
+  return '';
+}
 
 /**
  * The Inspect views (Design §8).
@@ -15,9 +33,9 @@ import { api, agenda, Unauthorized, type CapabilityReport, type TaskRow, type Au
 export function Loading({ rows = 4 }: { rows?: number }): ReactElement {
   // Skeletons mirroring the final layout, not a spinner (Design §5).
   return (
-    <div aria-busy="true" aria-label="Loading">
+    <div aria-busy="true" aria-label="Loading" className="stack">
       {Array.from({ length: rows }, (_, i) => (
-        <div className="skeleton" key={i} style={{ width: `${100 - i * 8}%` }} />
+        <div className="clp-skeleton" key={i} style={{ height: 18, width: `${100 - i * 8}%` }} />
       ))}
     </div>
   );
@@ -25,22 +43,23 @@ export function Loading({ rows = 4 }: { rows?: number }): ReactElement {
 
 export function Empty({ title, children }: { title: string; children: ReactNode }): ReactElement {
   return (
-    <div className="state">
-      <div className="state-title">{title}</div>
-      <div>{children}</div>
+    <div className="clp-empty">
+      {/* The sun over the Nile — a motif, decorative, never a control. */}
+      <div className="clp-empty__icon"><Sun size={18} /></div>
+      <div className="clp-empty__title">{title}</div>
+      <div className="clp-empty__desc">{children}</div>
     </div>
   );
 }
 
 export function Failed({ reason }: { reason: string }): ReactElement {
   return (
-    <div className="state state-error">
-      <div className="state-title">That did not load</div>
-      <div>{reason}</div>
-      <details style={{ marginTop: 'var(--space-3)' }}>
-        <summary className="mono">Details</summary>
-        <p className="mono">{reason}</p>
-      </details>
+    <div className="clp-alert clp-alert--danger" role="alert">
+      <span className="clp-alert__icon">{Icon.alert()}</span>
+      <div className="clp-alert__body">
+        <div className="clp-alert__title">That did not load</div>
+        <div>{reason}</div>
+      </div>
     </div>
   );
 }
@@ -97,18 +116,18 @@ export function TasksView(): ReactElement {
   }
 
   return (
-    <table className="rows">
+    <table className="clp-table">
       <thead>
         <tr><th>State</th><th>Source</th><th>Started</th><th>Attempts</th><th>Id</th></tr>
       </thead>
       <tbody>
         {data.tasks.map((t: TaskRow) => (
           <tr key={t.id}>
-            <td><span className="pill" data-state={t.state}>{t.state.replace(/_/g, ' ')}</span></td>
+            <td><span className={`clp-badge clp-badge--soft ${badgeTone(t.state)}`} data-state={t.state}>{t.state.replace(/_/g, ' ')}</span></td>
             <td>{t.source}</td>
-            <td className="mono">{relative(t.createdAt)}</td>
-            <td className="mono">{t.attempts}</td>
-            <td className="mono">{t.id.slice(0, 8)}</td>
+            <td className="clp-num">{relative(t.createdAt)}</td>
+            <td className="clp-num">{t.attempts}</td>
+            <td className="clp-num">{t.id.slice(0, 8)}</td>
           </tr>
         ))}
       </tbody>
@@ -131,14 +150,14 @@ export function LogsView(): ReactElement {
   }
 
   return (
-    <table className="rows">
+    <table className="clp-table">
       <thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead>
       <tbody>
         {data.entries.map((e: AuditEntry, i: number) => (
           <tr key={i}>
-            <td className="mono">{relative(e.at)}</td>
-            <td className="mono">{e.action}</td>
-            <td className="mono" style={{ maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <td className="clp-num">{relative(e.at)}</td>
+            <td className="clp-num">{e.action}</td>
+            <td className="clp-num" style={{ maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {JSON.stringify(e.detail)}
             </td>
           </tr>
@@ -172,52 +191,52 @@ export function JobsView(): ReactElement {
   return (
     <>
       {data.paused && (
-        <div className="state state-error" style={{ marginBottom: 'var(--space-4)' }}>
-          <div className="state-title">Background work is paused</div>
+        <div className="clp-alert clp-alert--warn" style={{ marginBottom: 'var(--sp-4)' }}>
+          <div className="clp-alert__title">Background work is paused</div>
           <div>Nothing scheduled will run until you say resume.</div>
         </div>
       )}
 
-      <h3 className="section-title">Schedule</h3>
+      <h3 className="clp-caps section-title">Schedule</h3>
       {data.jobs.length === 0 ? (
         <Empty title="Nothing is scheduled">
           The clock is not running. That is a bug rather than a setting — Cleopatra
           schedules her own upkeep at boot.
         </Empty>
       ) : (
-        <table className="rows">
+        <table className="clp-table">
           <thead>
             <tr><th>Job</th><th>What it does</th><th>Next</th></tr>
           </thead>
           <tbody>
             {data.jobs.map((j) => (
               <tr key={j.name}>
-                <td className="mono">{j.name}</td>
+                <td className="clp-num">{j.name}</td>
                 <td>{j.description}</td>
-                <td className="mono">{when(j.nextRun)}</td>
+                <td className="clp-num">{when(j.nextRun)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
 
-      <h3 className="section-title" style={{ marginTop: 'var(--space-6)' }}>Waiting on</h3>
+      <h3 className="clp-caps section-title" style={{ marginTop: 'var(--sp-6)' }}>Waiting on</h3>
       {data.trackers.length === 0 ? (
         <Empty title="Nothing outstanding">
           Ask me to remind you about something, follow up if you have not heard back,
           or watch a page for changes.
         </Empty>
       ) : (
-        <table className="rows">
+        <table className="clp-table">
           <thead>
             <tr><th>Kind</th><th>What</th><th>Due</th></tr>
           </thead>
           <tbody>
             {data.trackers.map((t) => (
               <tr key={t.id}>
-                <td><span className="pill" data-state={t.kind}>{t.kind}</span></td>
+                <td><span className={`clp-badge clp-badge--soft ${badgeTone(t.kind)}`} data-state={t.kind}>{t.kind}</span></td>
                 <td>{t.what}</td>
-                <td className="mono">{when(t.dueAt)}</td>
+                <td className="clp-num">{when(t.dueAt)}</td>
               </tr>
             ))}
           </tbody>
@@ -269,24 +288,24 @@ export function MemoryView({ caps }: { caps: CapabilityReport[] }): ReactElement
     <>
       {pending.length > 0 && (
         <>
-          <h3 className="section-title">Waiting on your review</h3>
+          <h3 className="clp-caps section-title">Waiting on your review</h3>
           {pending.map((p) => (
-            <div className="cartouche" key={p.id}>
-              <div className="cartouche-title">
-                She wants to remember something in <span className="mono">{p.namespace}/{p.name}</span>
+            <div className="clp-card review-card" key={p.id}>
+              <div className="review-card__title">
+                She wants to remember something in <span className="clp-num">{p.namespace}/{p.name}</span>
               </div>
-              <pre className="cartouche-payload">{p.diff}</pre>
+              <pre className="clp-code">{p.diff}</pre>
               <details>
                 <summary>Why</summary>
                 <p>{p.rationale}</p>
               </details>
-              <div className="cartouche-actions">
+              <div className="review-card__actions">
                 {/* Equal weight, like the tier-3 card. Keeping is not the default. */}
-                <button className="cartouche-btn" type="button" disabled={busy === p.id}
+                <button className="clp-btn clp-btn--secondary clp-btn--sm" type="button" disabled={busy === p.id}
                   onClick={() => void decide(p.id, 'approve')}>
                   Keep it
                 </button>
-                <button className="cartouche-btn" type="button" disabled={busy === p.id}
+                <button className="clp-btn clp-btn--secondary clp-btn--sm" type="button" disabled={busy === p.id}
                   onClick={() => void decide(p.id, 'reject')}>
                   Discard
                 </button>
@@ -303,17 +322,17 @@ export function MemoryView({ caps }: { caps: CapabilityReport[] }): ReactElement
         </Empty>
       ) : (
         memory.data.namespaces.map((ns) => (
-          <section key={ns.name} style={{ marginBottom: 'var(--space-6)' }}>
-            <h3 className="section-title">{ns.name}</h3>
+          <section key={ns.name} style={{ marginBottom: 'var(--sp-6)' }}>
+            <h3 className="clp-caps section-title">{ns.name}</h3>
             <p className="muted">{NAMESPACE_NOTE[ns.name]}</p>
             {ns.documents.length === 0
               ? <p className="muted">Empty.</p>
               : ns.documents.map((doc) => (
                 <details key={doc.name}>
-                  <summary className="mono">{doc.name}</summary>
+                  <summary className="clp-num">{doc.name}</summary>
                   {doc.ok
-                    ? <pre className="cartouche-payload">{doc.content}</pre>
-                    : <p className="state-error">{doc.reason}</p>}
+                    ? <pre className="clp-code">{doc.content}</pre>
+                    : <p className="clp-field__error">{doc.reason}</p>}
                 </details>
               ))}
           </section>

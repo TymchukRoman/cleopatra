@@ -453,7 +453,12 @@ prohibition; §7's motion restrictions; §12's anti-pattern list.
 
 ---
 
-### D-18 — The neon has an identity: lapis and gold, not generic cyan **[resolved]**
+### D-18 — The neon has an identity: lapis and gold, not generic cyan **[superseded by D-45]**
+
+> **Superseded 2026-08-24.** The owner supplied a complete design system for
+> Cleopatra — obsidian and royal gold, Marcellus/Outfit/IBM Plex Mono, luxury
+> through restraint. Lapis is gone and the neon glow with it. D-45 records what
+> replaced this and what it cost.
 
 **Decision.** The glow system uses exactly two emissive hues — **Egyptian blue
 lapis** (`#4C6FFF` core) and **Egyptian gold** (`#F5C24B`) — plus status colors.
@@ -1158,5 +1163,49 @@ registered.
   and has to say so rather than looking failed.
 - Handoffs are capped. A workflow that needs more than six is one the owner
   should look at.
+
+---
+
+
+---
+
+### D-45 — The design system is vendored, and restraint replaces neon **[settled]**
+
+**Decision.** Cleopatra's interface is built from the supplied Cleopatra design
+system: obsidian dark as the primary theme with a papyrus light theme, royal gold
+`#C2A05A` as the only accent, Marcellus for display, Outfit for UI, IBM Plex Mono
+for data. The tokens and component CSS are **copied** into `packages/ui/src/design`
+rather than referenced.
+
+**Because.** It is a complete, coherent language written for this product, and it
+answers the brief better than what it replaced. The old system was neon: glows,
+bloom, halos, lapis-on-void. This one is the same instinct — regal, Egyptian,
+unmistakably not a template — reached through restraint instead of luminosity.
+
+Copied rather than referenced because the source directory is named
+`design_system_temp`, and a running product should not depend on a path the owner
+may reasonably delete. An upgrade is then a visible diff rather than a silent
+change underneath.
+
+**What it costs.**
+- **The gold budget is a real constraint.** One gold-filled element per view, and
+  it is the primary action. Three views claimed two; a test now enforces it,
+  because "the important thing" stops meaning anything at two.
+- **Approve and Deny are both secondary.** Making Approve the gold primary would
+  be a thumb on the scale wearing a design costume (D-11).
+- The old `--space-*`, `--glow-*` and `--lapis-*` tokens are gone. The app's own
+  CSS is layout only; a colour literal in it is a review failure, and a test says so.
+- The orb and the grain layer are deleted. The orb encoded run state and nothing
+  replaced that yet — Home says it in words instead, which is what the design
+  requirements always asked for as the accessible fallback.
+
+**Amendments to the system as supplied.**
+- **Fonts are self-hosted.** The system loads them from the Google Fonts CDN.
+  Cleopatra is a local-first personal agent: a CDN font tells a third party every
+  time the owner opens the dashboard, and falls back to Times New Roman whenever
+  the network is down. 140K of woff2, latin and latin-ext only.
+- **The "no emoji, ever" rule is scoped to the interface.** Chat cartouches keep
+  their leading glyph: a Telegram message competes for attention in a feed of
+  ordinary messages, which is not the problem a dashboard has.
 
 ---

@@ -1,0 +1,18 @@
+/* The Cleopatra design system, vendored from design_system_temp.
+ *
+ * Copied rather than referenced so the app has no dependency on a directory
+ * named "temp", and so an upgrade is a visible diff rather than a silent change
+ * under the running product.
+ *
+ * Only `fonts.css` was altered: the original loads from the Google Fonts CDN,
+ * and this one is self-hosted. See that file for why.
+ */
+@import './tokens/fonts.css';
+@import './tokens/colors.css';
+@import './tokens/typography.css';
+@import './tokens/spacing.css';
+@import './tokens/borders.css';
+@import './tokens/shadows.css';
+@import './tokens/motion.css';
+@import './tokens/base.css';
+@import './components.css';

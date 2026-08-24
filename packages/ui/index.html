@@ -1,12 +1,24 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Cleopatra</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
+    <!--
+      Theme before first paint. Doing this in React costs one frame of the wrong
+      theme on every load, which on an obsidian-first app is a white flash in a
+      dark room. Inline and tiny on purpose; the module in src/theme.ts owns
+      everything else.
+    -->
+    <script>
+      try {
+        var c = localStorage.getItem('cleo.theme');
+        var light = c === 'light'
+          || (c !== 'dark' && window.matchMedia('(prefers-color-scheme: light)').matches);
+        if (light) document.documentElement.setAttribute('data-theme', 'light');
+      } catch (e) { /* obsidian is the default; a blocked localStorage is not an error */ }
+    </script>
   </head>
   <body>
     <div id="root"></div>

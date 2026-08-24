@@ -1,23 +1,28 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { DESTINATIONS, currentView, go, grouped, type ViewId } from './nav.js';
 import { api, Unauthorized, type CapabilityReport, type Health, type Summary } from './api.js';
-import { Orb } from './Orb.js';
+import { Icon } from './design/icons.js';
+import { ThemeToggle } from './ThemeToggle.js';
+import { Home } from './Home.js';
 import { LinksView } from './views/LinksView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ProjectsView } from './views/ProjectsView.js';
 import { Capabilities } from './Capabilities.js';
-import { StatTiles, QuotaMeter, Sparkline } from './Metrics.js';
 import { TasksView, LogsView, JobsView, MemoryView, Loading } from './views.js';
 import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
 
 /**
- * The Control UI shell (Design §4, §5).
+ * The Control UI shell.
  *
- * Keyboard-first, as §5 requires: every destination is reachable by tab, ⌘K opens
- * the palette, Esc closes the top-most layer. Focus rings get the aura treatment
- * rather than being quietened — a neon system that hides focus is a neon system
- * nobody can use without a mouse.
+ * Sidebar, topbar, content — the composition the design system demonstrates,
+ * because a bespoke layout would be the one part of the interface not speaking
+ * the language everything inside it speaks.
+ *
+ * Keyboard-first: every destination is reachable by tab, ⌘K opens the palette,
+ * Esc closes the top-most layer. Focus is the design system's gold ring and is
+ * never removed — a system that hides focus is one nobody can use without a
+ * mouse.
  */
 
 function useHashView(): ViewId {
@@ -45,27 +50,40 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
   }
 
   return (
-    <div className="palette-backdrop" onClick={onClose} role="presentation">
-      <div className="palette" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Command palette">
-        <input
-          autoFocus
-          value={query}
-          placeholder="Go to…"
-          aria-label="Search commands"
-          onChange={(e) => { setQuery(e.target.value); setActive(0); }}
-          onKeyDown={onKeyDown}
-        />
-        {matches.map((d, i) => (
-          <button
-            key={d.id}
-            className="palette-item"
-            data-active={i === active}
-            onClick={() => { go(d.id); onClose(); }}
-          >
-            {d.label}
-          </button>
-        ))}
-        {matches.length === 0 && <div className="palette-item">Nothing matches “{query}”.</div>}
+    <div className="clp-modal-scrim" onClick={onClose} role="presentation">
+      <div
+        className="palette"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Go to"
+      >
+        <div className="palette__field">
+          <input
+            className="clp-input"
+            autoFocus
+            value={query}
+            placeholder="Go to…"
+            aria-label="Search destinations"
+            onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+            onKeyDown={onKeyDown}
+          />
+        </div>
+        <div className="palette__list">
+          {matches.map((d, i) => (
+            <button
+              key={d.id}
+              type="button"
+              className={`clp-menu__item${i === active ? ' is-active' : ''}`}
+              onClick={() => { go(d.id); onClose(); }}
+            >
+              {d.icon()}
+              <span>{d.label}</span>
+            </button>
+          ))}
+          {matches.length === 0 && (
+            <div className="palette__none">Nothing matches “{query}”.</div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -79,6 +97,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [booting, setBooting] = useState(true);
   const [taskCount, setTaskCount] = useState(0);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -86,9 +105,15 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
       setHealth(h);
       setCaps(c.capabilities);
       setSummary(c.summary);
+
       // Real telemetry only — a tile never invents a value to fill the row.
       const t = await api.tasks().catch(() => ({ tasks: [] }));
       setTaskCount(t.tasks.length);
+
+      // The rail badge was hardcoded to zero, so a waiting approval was
+      // invisible from every screen except its own.
+      const a = await api.approvals().catch(() => ({ approvals: [] }));
+      setPendingApprovals(a.approvals.length);
     } catch (err) {
       if (err instanceof Unauthorized) onSignedOut();
     } finally {
@@ -104,97 +129,108 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
         e.preventDefault();
         setPaletteOpen(true);
       }
-      // Esc always closes the top-most layer (Design §5).
       if (e.key === 'Escape') setPaletteOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const pendingApprovals = 0;
   const title = DESTINATIONS.find((d) => d.id === view)?.label ?? 'Home';
 
   return (
     <div className="app">
-      <nav className="rail" aria-label="Sections">
-        <div className="rail-brand">Cleopatra</div>
+      <nav className="clp-sidenav" aria-label="Sections">
+        <div className="clp-sidenav__brand">
+          <img src="/brand/mark.svg" width="22" height="22" alt="" />
+          <span className="clp-brand brand-word">Cleopatra</span>
+        </div>
 
         {grouped().map(({ group, items }) => (
-          <div key={group ?? 'settings'}>
-            {group && <div className="rail-group">{group}</div>}
+          <div key={group ?? 'system'}>
+            {group && <div className="clp-sidenav__label">{group}</div>}
             {items.map((d) => (
               <button
                 key={d.id}
-                className="rail-item"
+                type="button"
+                className={`clp-sidenav__item${view === d.id ? ' is-active' : ''}`}
                 aria-current={view === d.id ? 'page' : undefined}
                 onClick={() => go(d.id)}
               >
-                <span className="rail-mark" aria-hidden="true" />
-                {d.label}
+                {d.icon()}
+                <span>{d.label}</span>
                 {d.id === 'approvals' && pendingApprovals > 0 && (
-                  <span className="rail-badge">{pendingApprovals}</span>
+                  <span className="clp-badge clp-badge--gold clp-sidenav__end">{pendingApprovals}</span>
                 )}
               </button>
             ))}
           </div>
         ))}
 
-        <div className="rail-spacer" />
-        <button className="rail-item" onClick={() => void api.signOut().then(onSignedOut)}>
-          <span className="rail-mark" aria-hidden="true" />
-          Sign out
-        </button>
+        <div className="clp-sidenav__foot">
+          <button
+            type="button"
+            className="clp-sidenav__item"
+            onClick={() => void api.signOut().then(onSignedOut)}
+          >
+            {Icon.logout()}
+            <span>Sign out</span>
+          </button>
+        </div>
       </nav>
 
-      <main className="main">
-        <div className="view-head">
-          <h1 className="view-title">{title}</h1>
-          <span className="mono">⌘K</span>
-        </div>
+      <div className="app-main">
+        <header className="clp-topbar">
+          <div className="clp-topbar__side">
+            <nav className="clp-crumbs" aria-label="Breadcrumb">
+              <span>Cleopatra</span>
+              <span className="clp-crumbs__sep" aria-hidden="true">◆</span>
+              <span className="is-current">{title}</span>
+            </nav>
+          </div>
 
-        {booting && <Loading />}
+          <div className="clp-topbar__side">
+            <ThemeToggle />
+            <button
+              type="button"
+              className="clp-btn clp-btn--ghost clp-btn--sm"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Go to"
+            >
+              <span className="clp-num">⌘K</span>
+            </button>
+          </div>
+        </header>
 
-        {!booting && view === 'home' && (
-          <>
-            <Orb
-              state={summary?.failed ? 'failed' : 'idle'}
-              label={summary?.failed ? 'Something is wrong' : 'Idle'}
-              detail={
-                summary?.failed
-                  ? 'One or more capabilities are failing — see below.'
-                  : 'Nothing running. Cleopatra is watching and will speak when there is something worth saying.'
-              }
+        <main className="app-content">
+          {booting && <Loading />}
+
+          {!booting && view === 'home' && (
+            <Home
+              health={health}
+              summary={summary}
+              caps={caps}
+              taskCount={taskCount}
+              pendingApprovals={pendingApprovals}
+              onChanged={() => void load()}
             />
-            <StatTiles stats={[
-              { label: 'Ready', value: String(summary?.ready ?? 0), href: '#/settings', hint: 'capabilities' },
-              { label: 'Not set up', value: String(summary?.unconfigured ?? 0), href: '#/settings' },
-              { label: 'Tasks', value: String(taskCount), href: '#/tasks', hint: 'all time' },
-              { label: 'Bind', value: health?.bind.health ?? '—', href: '#/settings', hint: 'loopback' },
-            ]} />
+          )}
 
-            {summary && <Capabilities caps={caps} summary={summary} onChanged={() => void load()} />}
-            <p className="ops">
-              {summary && `${summary.ready} ready · ${summary.unconfigured} not set up · ${summary.failed} failed`}
-              {health && ` · bind ${health.bind.health}`}
-            </p>
-          </>
-        )}
-
-        {!booting && view === 'chat' && (
-          <Chat engineReady={caps.some((c) => c.id === 'engine.claude' && c.state.status === 'ready')} />
-        )}
-        {!booting && view === 'approvals' && <Approvals />}
-        {!booting && view === 'tasks' && <TasksView />}
-        {!booting && view === 'jobs' && <JobsView />}
-        {!booting && view === 'memory' && <MemoryView caps={caps} />}
-        {!booting && view === 'tools' && <ToolsView />}
-        {!booting && view === 'projects' && <ProjectsView />}
-        {!booting && view === 'links' && <LinksView />}
-        {!booting && view === 'logs' && <LogsView />}
-        {!booting && view === 'settings' && summary && (
-          <Capabilities caps={caps} summary={summary} onChanged={() => void load()} />
-        )}
-      </main>
+          {!booting && view === 'chat' && (
+            <Chat engineReady={caps.some((c) => c.id === 'engine.claude' && c.state.status === 'ready')} />
+          )}
+          {!booting && view === 'approvals' && <Approvals />}
+          {!booting && view === 'tools' && <ToolsView />}
+          {!booting && view === 'projects' && <ProjectsView />}
+          {!booting && view === 'tasks' && <TasksView />}
+          {!booting && view === 'jobs' && <JobsView />}
+          {!booting && view === 'memory' && <MemoryView caps={caps} />}
+          {!booting && view === 'links' && <LinksView />}
+          {!booting && view === 'logs' && <LogsView />}
+          {!booting && view === 'settings' && summary && (
+            <Capabilities caps={caps} summary={summary} onChanged={() => void load()} />
+          )}
+        </main>
+      </div>
 
       {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
     </div>

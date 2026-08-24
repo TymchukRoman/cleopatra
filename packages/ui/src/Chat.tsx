@@ -129,11 +129,11 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     <div className="chat">
       <div className="chat-log" role="log" aria-live="polite" aria-label="Conversation">
         {messages.length === 0 && (
-          <div className="state">
-            <div className="state-title">
+          <div className="clp-empty">
+            <div className="clp-empty__title">
               {engineReady ? 'No conversation yet' : 'Connect Claude to talk'}
             </div>
-            <div>
+            <div className="clp-empty__desc">
               {engineReady
                 ? 'Say something. Long answers stream as they are written.'
                 : 'Cleopatra needs Claude connected before she can answer. Settings → Connections.'}
@@ -142,12 +142,12 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
         )}
 
         {messages.map((m, i) => (
-          <div className={`msg msg-${m.role}`} key={i} data-error={m.error ? 'true' : undefined}>
-            <div className="msg-text">{m.text || (m.role === 'cleopatra' && busy ? '' : m.text)}</div>
-            {m.meta && <div className="msg-meta">{m.meta}</div>}
+          <div className="chat-msg" data-role={m.role} key={i} data-error={m.error ? 'true' : undefined}>
+            <div className="chat-msg__text">{m.text || (m.role === 'cleopatra' && busy ? '' : m.text)}</div>
+            {m.meta && <div className="chat-meta">{m.meta}</div>}
             {m.role === 'cleopatra' && m.text && speechSupported() && (
               <button
-                className="btn btn-quiet msg-speak"
+                className="clp-btn clp-btn--ghost clp-btn--sm chat-msg__speak"
                 type="button"
                 aria-label={speakingIndex === i ? 'Stop reading aloud' : 'Read aloud'}
                 onClick={() => toggleSpeak(i, m.text)}
@@ -162,6 +162,7 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
 
       <form className="chat-compose" onSubmit={send}>
         <input
+          className="clp-input"
           type="text"
           value={draft}
           placeholder={
@@ -173,11 +174,11 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
           disabled={!engineReady || link !== 'open'}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <button className="btn" type="submit" disabled={!draft.trim() || busy || !engineReady || link !== 'open'}>
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!draft.trim() || busy || !engineReady || link !== 'open'}>
           {busy ? 'Thinking…' : link === 'lost' ? 'Disconnected' : 'Send'}
         </button>
         {link === 'lost' && (
-          <button className="btn btn-quiet" type="button" onClick={() => window.location.reload()}>
+          <button className="clp-btn clp-btn--secondary clp-btn--md" type="button" onClick={() => window.location.reload()}>
             Reload
           </button>
         )}

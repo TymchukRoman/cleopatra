@@ -18,7 +18,7 @@ function WorkflowRun({ run }: { run: WorkflowRecord }): ReactElement {
   return (
     <div className="workflow">
       <div className="workflow-head">
-        <span className="pill" data-state={run.state}>{run.state}</span>
+        <span className="clp-badge clp-badge--soft" data-state={run.state}>{run.state}</span>
         <span className="workflow-task">{run.task}</span>
         {run.stoppedBy && <span className="workflow-stopped">{run.stoppedBy.replace(/-/g, ' ')}</span>}
       </div>
@@ -30,7 +30,7 @@ function WorkflowRun({ run }: { run: WorkflowRecord }): ReactElement {
             {step.output && (
               <details>
                 <summary>what they said</summary>
-                <pre className="cartouche-payload">{step.output}</pre>
+                <pre className="clp-code">{step.output}</pre>
               </details>
             )}
           </li>
@@ -84,14 +84,13 @@ export function ProjectsView(): ReactElement {
   return (
     <>
       <form className="link-add" onSubmit={(e) => void addProject(e)}>
-        <input
-          type="text" value={root} aria-label="Repository path"
+        <input className="clp-input" type="text" value={root} aria-label="Repository path"
           placeholder="Path to a git repository"
           onChange={(e) => setRoot(e.target.value)}
         />
-        <button type="submit" disabled={!root.trim()}>Register</button>
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!root.trim()}>Register</button>
       </form>
-      {problem && <p className="state-error">{problem}</p>}
+      {problem && <p className="clp-field__error">{problem}</p>}
 
       {data && data.projects.length === 0 && (
         <Empty title="No projects yet">
@@ -102,7 +101,7 @@ export function ProjectsView(): ReactElement {
       )}
 
       {data?.projects.map((project) => (
-        <section className="project" key={project.id}>
+        <section className="clp-card project" key={project.id}>
           <header className="tool-head">
             <button
               type="button" className="tool-name"
@@ -110,7 +109,7 @@ export function ProjectsView(): ReactElement {
             >
               {project.name}
             </button>
-            <span className="tool-desc mono">{project.root}</span>
+            <span className="tool-desc clp-num">{project.root}</span>
             <button
               type="button" className="link-remove" aria-label={`Remove ${project.name}`}
               onClick={() => void api.remove(project.id).then(reload)}
@@ -125,12 +124,11 @@ export function ProjectsView(): ReactElement {
                 className="link-add"
                 onSubmit={(e) => { e.preventDefault(); void startWork(project); }}
               >
-                <input
-                  type="text" value={task} aria-label="What should they do?"
+                <input className="clp-input" type="text" value={task} aria-label="What should they do?"
                   placeholder="Add a CSV export alongside the XLSX one"
                   onChange={(e) => setTask(e.target.value)}
                 />
-                <button type="submit" disabled={busy || !task.trim()}>
+                <button className="clp-btn clp-btn--secondary clp-btn--md" type="submit" disabled={busy || !task.trim()}>
                   {busy ? 'Working…' : 'Start'}
                 </button>
               </form>

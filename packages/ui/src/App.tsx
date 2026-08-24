@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { api, Unauthorized, type Health } from './api.js';
-import { Orb } from './Orb.js';
+import { Sun } from './design/motifs.js';
 import { Shell } from './Shell.js';
 
 /**
@@ -40,35 +40,34 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
 
   return (
     <>
-      <Orb
-        state="waiting"
-        label="Waiting for you"
-        detail="Set a password to unlock the dashboard. Until one exists, Cleopatra listens only on this machine and refuses remote access."
-      />
-      <form className="panel" onSubmit={submit}>
-        <h2 className="panel-title">Set a dashboard password</h2>
+      <p className="gate__lede">
+        Set a password to unlock the dashboard. Until one exists she listens only on
+        this machine and refuses remote access.
+      </p>
+      <form className="clp-card gate__panel" onSubmit={submit}>
+        <h2 className="gate__title">Set a dashboard password</h2>
 
-        <label className="field">
-          <span className="label">Password — at least 12 characters</span>
-          <input type="password" value={password} autoComplete="new-password" autoFocus
+        <label className="clp-field">
+          <span className="clp-field__label">Password — at least 12 characters</span>
+          <input className="clp-input" type="password" value={password} autoComplete="new-password" autoFocus
                  aria-invalid={tooShort} onChange={(e) => setPassword(e.target.value)} />
         </label>
 
-        <label className="field">
-          <span className="label">Confirm password</span>
-          <input type="password" value={confirm} autoComplete="new-password"
+        <label className="clp-field">
+          <span className="clp-field__label">Confirm password</span>
+          <input className="clp-input" type="password" value={confirm} autoComplete="new-password"
                  aria-invalid={mismatch} onChange={(e) => setConfirm(e.target.value)} />
         </label>
 
-        <button className="btn" type="submit" disabled={!ready}>
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!ready}>
           {busy ? 'Setting…' : 'Set password'}
         </button>
 
-        {tooShort && <p className="error">Needs at least 12 characters.</p>}
-        {mismatch && <p className="error">The two entries do not match.</p>}
-        {error && <p className="error">{error}</p>}
+        {tooShort && <p className="clp-field__error">Needs at least 12 characters.</p>}
+        {mismatch && <p className="clp-field__error">The two entries do not match.</p>}
+        {error && <p className="clp-field__error">{error}</p>}
 
-        <p className="hint">
+        <p className="gate__hint">
           This is the only thing Cleopatra requires before you can use her. Everything
           else — Claude, Telegram, Discord, backups — is optional and can be set up
           later, here or with <code>cleo secret set</code>.
@@ -100,18 +99,18 @@ function SignIn({ onDone }: { onDone: () => void }): ReactElement {
   return (
     <>
       <Orb state="idle" label="Locked" detail="Sign in to see what Cleopatra has been doing." />
-      <form className="panel" onSubmit={submit}>
-        <h2 className="panel-title">Sign in</h2>
-        <label className="field">
-          <span className="label">Dashboard password</span>
-          <input type="password" value={password} autoComplete="current-password" autoFocus
+      <form className="clp-card gate__panel" onSubmit={submit}>
+        <h2 className="gate__title">Sign in</h2>
+        <label className="clp-field">
+          <span className="clp-field__label">Dashboard password</span>
+          <input className="clp-input" type="password" value={password} autoComplete="current-password" autoFocus
                  onChange={(e) => setPassword(e.target.value)} />
         </label>
-        <button className="btn" type="submit" disabled={!password || busy}>
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!password || busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-        {error && <p className="error">{error}</p>}
-        <p className="hint">
+        {error && <p className="clp-field__error">{error}</p>}
+        <p className="gate__hint">
           Forgotten it? Remove the stored hash with <code>cleo secret rm ui.password</code>{' '}
           from this machine, then restart and set a new one.
         </p>
@@ -146,25 +145,23 @@ export function App(): ReactElement {
 
   return (
     <>
-      <div className="void" />
-      <div className="grain" />
-
       {shellReady ? (
         <Shell onSignedOut={() => setLocked(true)} />
       ) : (
-        <main className="shell">
-          <header className="masthead">
-            <h1 className="wordmark">Cleopatra</h1>
-            <span className="tagline">
+        <main className="gate">
+          <header className="gate__brand">
+            <span className="gate__mark"><Sun size={30} /></span>
+            <h1 className="clp-brand gate__wordmark">Cleopatra</h1>
+            <span className="clp-caps">
               {health ? (health.setupRequired ? 'first run' : locked ? 'locked' : 'ready') : 'connecting…'}
             </span>
           </header>
 
           {error && (
-            <div className="panel">
-              <h2 className="panel-title">Cannot reach the gateway</h2>
-              <p className="cap-note">{error}</p>
-              <p className="hint">Is it running? Start it with <code>cleo start</code>.</p>
+            <div className="clp-alert clp-alert--danger" role="alert">
+              <h2 className="clp-alert__title">Cannot reach the gateway</h2>
+              <p className="gate__hint">{error}</p>
+              <p className="gate__hint">Is it running? Start it with <code>cleo start</code>.</p>
             </div>
           )}
 

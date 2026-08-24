@@ -1,0 +1,25 @@
+<!-- @dsCard group="Components" viewport="700x400" name="Feedback" subtitle="Alerts, toasts, badges, tags, progress, loading, empty" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../styles.css">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script src="../../_ds_bundle.js"></script>
+<style>body{margin:0;padding:18px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 24px}.col{display:flex;flex-direction:column;gap:12px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}</style></head><body><div id="root"></div>
+<script type="text/babel">
+const {Alert,Toast,Badge,Tag,Tooltip,Progress,Spinner,Skeleton,EmptyState,Button,IconButton}=window.CleopatraDesignSystem_e9996c;
+const Dl=<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11m-5-4 5 5 5-5M4 20h16"/></svg>;
+function Demo(){return <div class="grid">
+<div class="col">
+<Alert tone="warn" title="Payment method expiring">Update billing before 1 September.</Alert>
+<Toast tone="ok" title="Report exported" description="ledger-q3.csv is ready." onDismiss={()=>{}}/>
+<Progress label="Storage" value={62} showValue/>
+<div class="row"><Spinner size={20} label="Preparing export"/><Skeleton width={140} height={14}/><Skeleton width={36} height={36} circle/></div>
+</div>
+<div class="col">
+<div class="row"><Badge tone="gold">Sovereign</Badge><Badge tone="ok" dot>Active</Badge><Badge tone="warn" dot>Pending</Badge><Badge tone="danger" variant="solid">Overdue</Badge><Badge tone="nile" variant="outline">Draft</Badge><Badge>Neutral</Badge></div>
+<div class="row"><Tag onRemove={()=>{}}>Q3 2026</Tag><Tag onRemove={()=>{}}>Alexandria</Tag><Tooltip content="Export as CSV"><IconButton icon={Dl} label="Export" variant="outline"/></Tooltip><span style={{fontSize:11,color:"var(--text-3)"}}>← hover</span></div>
+<div style={{border:"1px solid var(--border-1)",borderRadius:"var(--r-lg)"}}><EmptyState title="No contracts yet" description="Contracts you draft will appear here." action={<Button size="sm">Draft contract</Button>}/></div>
+</div>
+</div>;}
+ReactDOM.createRoot(document.getElementById('root')).render(<Demo/>);
+</script></body></html>

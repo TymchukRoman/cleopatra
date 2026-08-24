@@ -1,0 +1,43 @@
+<!-- @dsCard group="Cleopatra App" viewport="1440x820" name="Cleopatra app" subtitle="Interactive UI kit — login, dashboard, settings" -->
+<!doctype html><html><head><meta charset="utf-8"><title>Cleopatra — App</title><link rel="icon" href="../../assets/favicon.svg"><link rel="stylesheet" href="../../styles.css">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script src="../../_ds_bundle.js"></script>
+<style>body{margin:0}#toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:10px;z-index:200}</style></head>
+<body><div id="root"></div>
+<script type="text/babel" src="icons.jsx"></script>
+<script type="text/babel" src="AppShell.jsx"></script>
+<script type="text/babel" src="LoginScreen.jsx"></script>
+<script type="text/babel" src="DashboardScreen.jsx"></script>
+<script type="text/babel" src="SettingsScreen.jsx"></script>
+<script type="text/babel">
+const {EmptyState,Button,Toast,Modal,Field,Input,Select,DateInput}=window.CleopatraDesignSystem_e9996c;
+const CRUMBS={dashboard:[{label:"Overview"},{label:"Dashboard"}],insights:[{label:"Overview"},{label:"Insights"}],reports:[{label:"Overview"},{label:"Reports"}],contracts:[{label:"Ledger"},{label:"Contracts"}],treasury:[{label:"Ledger"},{label:"Treasury"}],council:[{label:"Ledger"},{label:"Council"}],settings:[{label:"System"},{label:"Settings"}]};
+const STUB={insights:"Oracle insights land here as they are divined.",reports:"Exported reports will be kept here for 90 days.",contracts:"The full contract ledger lives here.",treasury:"Treasury movements and reserves.",council:"Manage council members and their seats."};
+function App(){
+const [authed,setAuthed]=React.useState(false);
+const [route,setRoute]=React.useState("dashboard");
+const [toasts,setToasts]=React.useState([]);
+const [draft,setDraft]=React.useState(false);
+const toast=(tone,title,description)=>{const id=Date.now()+Math.random();setToasts(t=>[...t,{id,tone,title,description}]);setTimeout(()=>setToasts(t=>t.filter(x=>x.id!==id)),5200);};
+const login=()=>{setAuthed(true);setRoute("dashboard");toast("ok","Welcome back, Naya","The realm kept well in your absence.");};
+const logout=()=>{setAuthed(false);toast("info","Signed out","Until next time.");};
+const body=route==="dashboard"?<window.DashboardScreen toast={toast} openDraft={()=>setDraft(true)}/>
+:route==="settings"?<window.SettingsScreen toast={toast}/>
+:<div style={{maxWidth:520,margin:"80px auto 0"}} data-screen-label="Stub"><div style={{border:"1px solid var(--border-1)",borderRadius:"var(--r-lg)",background:"var(--surface)"}}><EmptyState title={"Nothing here yet"} description={STUB[route]} action={<Button size="sm" variant="secondary" onClick={()=>setRoute("dashboard")}>Back to dashboard</Button>}/></div></div>;
+return <>
+{authed?<window.AppShell route={route} onRoute={setRoute} crumbs={CRUMBS[route]||[]} onLogout={logout}>{body}</window.AppShell>:<window.LoginScreen onLogin={login}/>}
+<Modal open={draft} onClose={()=>setDraft(false)} title="Draft contract" footer={<><Button variant="ghost" onClick={()=>setDraft(false)}>Cancel</Button><Button onClick={()=>{setDraft(false);toast("ok","Contract drafted","It awaits your seal in the ledger.");}}>Create draft</Button></>}>
+<div style={{display:"flex",flexDirection:"column",gap:14}}>
+<Field label="Title" required><Input placeholder="e.g. Nile Shipping Accord"/></Field>
+<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
+<Field label="Counterparty"><Select placeholder="Choose" options={[{value:"p",label:"Ptolemy & Sons"},{value:"b",label:"Byblos Trading Co."},{value:"t",label:"House of Thoth"}]}/></Field>
+<Field label="Due date"><DateInput defaultValue="2026-09-30"/></Field>
+</div>
+</div>
+</Modal>
+<div id="toasts">{toasts.map(t=><Toast key={t.id} tone={t.tone} title={t.title} description={t.description} onDismiss={()=>setToasts(x=>x.filter(y=>y.id!==t.id))}/>)}</div>
+</>;}
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script></body></html>

@@ -1,0 +1,9 @@
+:root{
+--r-xs:2px;--r-sm:4px;--r-md:8px;--r-lg:12px;--r-xl:20px;--r-full:999px;
+--chamfer:12px;/* @kind radius */
+--bw:1px;/* @kind other */
+--line-gold:linear-gradient(90deg,transparent,var(--gold-500) 20%,var(--gold-500) 80%,transparent);/* @kind color */
+--line-gold-fade:linear-gradient(90deg,transparent,rgba(194,160,90,.55),transparent);/* @kind color */
+--gold-brush:linear-gradient(180deg,var(--gold-400),var(--gold-500) 55%,var(--gold-600));/* @kind color */
+--gold-brush-hover:linear-gradient(180deg,var(--gold-300),var(--gold-400) 55%,var(--gold-500));/* @kind color */
+}

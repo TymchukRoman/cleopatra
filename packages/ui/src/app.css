@@ -1,207 +1,85 @@
-/*
- * The neon system — Design §2.
+/* Layout only.
  *
- * Effect vocabulary, each a named token rather than an ad-hoc value:
- *   aura   layered halo BEHIND an element, never on text that must meet contrast
- *   bloom  large soft radial field on the background layer, two per screen maximum
- *   grain  fine noise over everything, which kills the banding large dark
- *          gradients produce on 8-bit panels
- *   pulse  one soft expansion, then still — never a loop
- *
- * Layer order, back to front: void → bloom → grid → surfaces → aura → content → grain.
+ * Everything visual — colour, type, spacing, borders, shadows, motion — comes
+ * from the design system in src/design. This file exists for the handful of
+ * compositions the system does not ship: the app frame, the Home arrangement,
+ * and the palette. If a rule here sets a colour or a font, it is in the wrong
+ * file.
  */
 
-*, *::before, *::after { box-sizing: border-box; }
+:root { --sidebar-w: 264px; --topbar-h: 64px; }
 
-body {
-  margin: 0;
-  background: var(--bg-void);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: 15px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
+/* ── app frame ─────────────────────────────────────────────────── */
+
+.app { display: flex; height: 100vh; overflow: hidden; }
+.app-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.app-content { flex: 1; overflow-y: auto; padding: 28px 32px; background: var(--bg); }
+.app-content > * { max-width: 1120px; margin-inline: auto; }
+
+.brand-word { font-size: 13px; color: var(--text-1); }
+
+/* ── home ──────────────────────────────────────────────────────── */
+
+.home { display: flex; flex-direction: column; gap: var(--sp-6); animation: clp-rise var(--dur-3) var(--ease-out); }
+.home__head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--sp-4); }
+.home__sub { color: var(--text-2); font-size: 14px; margin-top: 4px; }
+
+.home__stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-4); }
+/* A stat is a link to the thing it counts, so it gets a button's affordances
+   without a button's chrome.
+   `display:flex` matters: a <button> centres its content, so a card with no
+   hint line floated its label and value below the ones that had one — four
+   tiles that were meant to read as a row, sitting at three different heights. */
+.home__stat { display: flex; padding: 18px 20px; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.home__stat .clp-stat { flex: 1; }
+.home__stat-hint { font-size: 12px; color: var(--text-3); }
+
+.home__frame-head { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.home__motif { color: var(--accent-text); display: inline-flex; }
+.home__frame-title { font-weight: var(--fw-semi); font-size: 15px; }
+.home__frame-body { font-size: 14px; line-height: 1.6; color: var(--text-2); }
+.home__frame-note { font-size: 12px; color: var(--text-3); margin-top: var(--sp-3); }
+
+/* ── command palette ───────────────────────────────────────────── */
+
+.clp-modal-scrim { position: fixed; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; z-index: 50; }
+.palette { width: min(480px, 92vw); background: var(--surface); border: 1px solid var(--border-2); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); overflow: hidden; animation: clp-rise var(--dur-2) var(--ease-out); }
+.palette__field { padding: var(--sp-3); border-bottom: 1px solid var(--border-1); }
+.palette__field .clp-input { width: 100%; }
+.palette__list { max-height: 44vh; overflow-y: auto; padding: var(--sp-2); }
+.palette__list .clp-menu__item { width: 100%; }
+.palette__none { padding: var(--sp-4); font-size: 13px; color: var(--text-3); text-align: center; }
+
+/* ── responsive ────────────────────────────────────────────────── */
+
+@media (max-width: 1100px) {
+  :root { --sidebar-w: 68px; }
+  /* Icons only: the label is the first thing that can go without losing the
+     destination. */
+  .clp-sidenav__item span:not(.clp-badge), .clp-sidenav__label, .brand-word { display: none; }
+  .clp-sidenav__item { justify-content: center; }
+  .home__stats { grid-template-columns: repeat(2, 1fr); }
 }
 
-/* ── background layers ─────────────────────────────────────────── */
-
-.void {
-  position: fixed;
-  inset: 0;
-  z-index: -2;
-  background:
-    radial-gradient(60rem 40rem at 12% -10%, var(--lapis-bloom), transparent 65%),
-    radial-gradient(50rem 36rem at 92% 108%, var(--gold-bloom), transparent 62%),
-    var(--bg-void);
+@media (max-width: 760px) {
+  .app-content { padding: 20px 16px; }
+  .home__stats { grid-template-columns: 1fr; }
+  .home__head { flex-direction: column; align-items: stretch; }
 }
 
-/* Grain sits above everything and is inert to the pointer. */
-.grain {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  pointer-events: none;
-  opacity: var(--grain-opacity);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+/* Ambient motion is a courtesy, not information (Design §12). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
-/* ── shell ─────────────────────────────────────────────────────── */
+/* ── first run and sign in ─────────────────────────────────────── */
 
-.shell { max-width: 62rem; margin: 0 auto; padding: var(--space-7) var(--space-5) var(--space-8); }
-
-.masthead { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-7); }
-
-/* The wordmark: antiquity rendered in light. Classical Roman capitals with an
-   aura are what stop this reading as a generic synthwave dashboard. */
-.wordmark {
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: clamp(1.5rem, 4vw, 2.1rem);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-primary);
-  text-shadow: 0 0 24px var(--lapis-halo);
-  margin: 0;
-}
-
-.tagline { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); letter-spacing: .04em; }
-
-/* ── presence orb ──────────────────────────────────────────────── */
-
-.orb-row { display: flex; align-items: center; gap: var(--space-5); margin-bottom: var(--space-7); flex-wrap: wrap; }
-
-.orb {
-  width: 92px; height: 92px; border-radius: 50%;
-  position: relative; flex: none;
-  /* Three stops make a sphere rather than a disc: a specular highlight, the body
-     hue, and a darkened terminator at the far edge. */
-  background:
-    radial-gradient(circle at 32% 26%, rgba(255,255,255,.75), transparent 32%),
-    radial-gradient(circle at 38% 32%, var(--lapis-400), transparent 58%),
-    radial-gradient(circle at 66% 74%, var(--lapis-500) 20%, var(--lapis-600) 78%);
-  box-shadow: var(--glow-lg), var(--orb-shade);
-  animation: breathe var(--motion-ambient) ease-in-out infinite;
-}
-/* The halo lives on a pseudo-element so it can bleed past the sphere's edge. */
-.orb::after {
-  content: '';
-  position: absolute; inset: -34%;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--lapis-halo), transparent 62%);
-  z-index: -1;
-}
-.orb[data-state='waiting'] {
-  background:
-    radial-gradient(circle at 32% 26%, rgba(255,255,255,.8), transparent 30%),
-    radial-gradient(circle at 38% 32%, var(--gold-400), transparent 58%),
-    radial-gradient(circle at 66% 74%, var(--gold-500) 20%, var(--gold-600) 80%);
-  box-shadow: var(--glow-gold), var(--orb-shade-gold);
-  animation-duration: calc(var(--motion-ambient) / 2);
-}
-.orb[data-state='waiting']::after { background: radial-gradient(circle, var(--gold-halo), transparent 62%); }
-/* Stillness reads as wrong, which is the point. */
-.orb[data-state='failed'] {
-  background: radial-gradient(circle at 40% 34%, var(--danger), var(--danger-deep) 72%);
-  box-shadow: var(--glow-danger);
-  animation: none;
-}
-
-@keyframes breathe {
-  0%, 100% { transform: scale(1);    filter: brightness(1); }
-  50%      { transform: scale(1.04); filter: brightness(1.18); }
-}
-
-.orb-state { font-family: var(--font-display); letter-spacing: .12em; text-transform: uppercase; font-size: 13px; color: var(--accent-text); }
-.orb-detail { color: var(--text-secondary); max-width: 34rem; margin-top: var(--space-2); }
-
-/* ── cards ─────────────────────────────────────────────────────── */
-
-.panel {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  padding: var(--space-5);
-  margin-bottom: var(--space-5);
-}
-
-.panel-title {
-  font-family: var(--font-display);
-  text-transform: uppercase; letter-spacing: .14em;
-  font-size: 12px; color: var(--text-secondary);
-  margin: 0 0 var(--space-4);
-}
-
-/* ── capability rows ───────────────────────────────────────────── */
-
-.cap { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); }
-.cap:first-of-type { border-top: none; }
-
-.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; flex: none; }
-.dot[data-status='ready']        { background: var(--success); box-shadow: 0 0 10px var(--success); }
-.dot[data-status='unconfigured'] { background: var(--text-muted); }
-.dot[data-status='degraded']     { background: var(--warning); box-shadow: 0 0 10px var(--warning); }
-.dot[data-status='failed']       { background: var(--danger);  box-shadow: 0 0 10px var(--danger); }
-
-.cap-name { font-weight: 600; }
-/* Unconfigured is dimmed, never error-coloured — new, not broken (Design §8). */
-.cap[data-status='unconfigured'] .cap-name { color: var(--text-secondary); font-weight: 400; }
-.cap-note { font-size: 13px; color: var(--text-muted); }
-.cap-status { margin-left: auto; font-family: var(--font-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); padding-top: 2px; }
-
-/* ── controls ──────────────────────────────────────────────────── */
-
-.field { display: block; margin-bottom: var(--space-4); }
-.label { display: block; font-size: 13px; color: var(--text-secondary); margin-bottom: var(--space-2); }
-
-input[type='password'], input[type='text'] {
-  width: 100%; padding: 10px 12px;
-  background: var(--bg-raised);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-ctl);
-  color: var(--text-primary);
-  font-family: var(--font-ui); font-size: 15px;
-}
-input:focus-visible, button:focus-visible, a:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  box-shadow: var(--glow-sm);
-}
-
-.btn {
-  font-family: var(--font-ui); font-size: 15px; font-weight: 600;
-  padding: 10px 18px; border-radius: var(--radius-ctl);
-  border: 1px solid transparent; cursor: pointer;
-  background: var(--accent); color: var(--on-accent);
-  box-shadow: var(--glow-md);
-  transition: transform var(--motion-fast) ease-out, filter var(--motion-fast) ease-out;
-}
-.btn:hover { filter: brightness(1.12); }
-.btn:active { transform: translateY(1px); }
-.btn[disabled] { opacity: .5; cursor: not-allowed; box-shadow: none; }
-
-.btn-quiet { background: transparent; color: var(--accent-text); border-color: var(--border-subtle); box-shadow: none; }
-
-.hint { font-size: 13px; color: var(--text-muted); margin-top: var(--space-3); }
-.error { color: var(--danger); font-size: 13px; margin-top: var(--space-3); }
-
-.ops { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); letter-spacing: .04em; margin-top: var(--space-6); }
-
-.banner {
-  border: 1px solid var(--gold-600);
-  border-radius: var(--radius-cartouche);
-  padding: var(--space-4) var(--space-5);
-  background: var(--bg-surface);
-  box-shadow: var(--glow-gold);
-  margin-bottom: var(--space-6);
-  animation: pulse-once var(--motion-slow) ease-out 1;
-}
-@keyframes pulse-once {
-  from { transform: scale(.995); opacity: .7; }
-  to   { transform: scale(1);    opacity: 1; }
-}
-.banner-title { font-family: var(--font-display); letter-spacing: .12em; text-transform: uppercase; font-size: 12px; color: var(--gold-400); margin: 0 0 var(--space-2); }
-
-.skip { display: inline-block; margin-top: var(--space-4); }
-
-code { font-family: var(--font-mono); font-size: .9em; color: var(--accent-text); }
+.gate { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-5); padding: var(--sp-6); background: var(--bg); }
+.gate__brand { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
+.gate__mark { color: var(--accent-text); }
+.gate__wordmark { font-size: 22px; color: var(--text-1); }
+.gate__lede { max-width: 44ch; text-align: center; color: var(--text-2); font-size: 14px; line-height: 1.6; }
+.gate__panel { width: min(420px, 92vw); padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); }
+.gate__title { font-size: 18px; font-weight: var(--fw-semi); }
+.gate__hint { font-size: 12px; color: var(--text-3); line-height: 1.6; }
+.gate__panel .clp-input { width: 100%; }

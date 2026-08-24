@@ -1,0 +1,24 @@
+html{color-scheme:dark}
+[data-theme="light"]{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text-1);font:var(--fw-reg) var(--fs-body)/var(--lh-body) var(--font-ui);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,h2,h3,h4,h5,h6{margin:0;font-family:var(--font-ui);color:var(--text-1);line-height:var(--lh-heading);text-wrap:pretty}
+h1{font-size:var(--fs-h1);font-weight:var(--fw-semi);letter-spacing:-.01em}
+h2{font-size:var(--fs-h2);font-weight:var(--fw-semi);letter-spacing:-.005em}
+h3{font-size:var(--fs-h3);font-weight:var(--fw-semi)}
+h4{font-size:var(--fs-h4);font-weight:var(--fw-semi)}
+h5{font-size:var(--fs-h5);font-weight:var(--fw-med)}
+h6{font-size:var(--fs-h6);font-weight:var(--fw-semi);text-transform:uppercase;letter-spacing:var(--ls-caps);color:var(--text-3)}
+p{margin:0;text-wrap:pretty}
+a{color:var(--accent-text);text-decoration:none;transition:color var(--dur-1) var(--ease-out)}
+a:hover{color:var(--accent-hover);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+::selection{background:rgba(194,160,90,.32)}
+:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.clp-display{font-family:var(--font-display);font-weight:400;letter-spacing:.02em}
+.clp-brand{font-family:var(--font-display);letter-spacing:var(--ls-brand);text-transform:uppercase}
+.clp-caps{font-size:var(--fs-label);font-weight:var(--fw-semi);text-transform:uppercase;letter-spacing:var(--ls-caps);color:var(--text-3)}
+.clp-num{font-family:var(--font-data);font-feature-settings:'tnum'}
+.clp-hairline{border:0;height:1px;background:var(--line-gold-fade)}
+:root{--texture-noise:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='0.5'/></svg>");/* @kind other */}
+.clp-texture{position:relative}
+.clp-texture::after{content:'';position:absolute;inset:0;background-image:var(--texture-noise);opacity:.05;pointer-events:none;mix-blend-mode:overlay}

@@ -1,444 +1,141 @@
-/*
- * The app shell — Design §4.
+/* App compositions.
  *
- * Eight destinations in three groups (D-20). The original "exactly six" left two
- * specified surfaces homeless: job *definitions* (Tasks shows runs, not
- * definitions) and the Digest, which Home now absorbs.
+ * The design system ships the components; this file arranges them into the few
+ * screens that are specific to Cleopatra — chat, the cartouche, tools, projects,
+ * links. Every value here is a system token. A literal colour or font in this
+ * file is a bug.
  */
 
-.app {
-  display: grid;
-  grid-template-columns: 232px 1fr;
-  min-height: 100vh;
-}
+.stack { display: flex; flex-direction: column; gap: var(--sp-4); }
+.section-title { margin: var(--sp-5) 0 var(--sp-3); }
+.section-title:first-child { margin-top: 0; }
+.muted { color: var(--text-2); font-size: 13px; margin: 0 0 var(--sp-3); }
 
-/* ── rail ──────────────────────────────────────────────────────── */
-
-.rail {
-  border-right: 1px solid var(--border-subtle);
-  padding: var(--space-5) var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  overflow-y: auto;
-}
-
-.rail-brand {
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  padding: 0 var(--space-3) var(--space-5);
-  text-shadow: 0 0 18px var(--lapis-halo);
-}
-
-.rail-group {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  padding: var(--space-4) var(--space-3) var(--space-2);
-}
-
-.rail-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  padding: 9px var(--space-3);
-  border: 1px solid transparent;
-  border-radius: var(--radius-ctl);
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
-  transition: color var(--motion-fast) ease-out, background var(--motion-fast) ease-out;
-}
-.rail-item:hover { color: var(--text-primary); background: var(--bg-surface); }
-
-/* The active item is the only place the rail glows. */
-.rail-item[aria-current='page'] {
-  color: var(--text-primary);
-  background: var(--bg-surface);
-  border-color: var(--border-subtle);
-  box-shadow: var(--glow-sm);
-}
-.rail-item[aria-current='page'] .rail-mark { background: var(--accent); box-shadow: var(--glow-sm); }
-
-.rail-mark {
-  width: 3px;
-  height: 16px;
-  border-radius: 2px;
-  background: transparent;
-  flex: none;
-}
-
-.rail-badge {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--gold-500);
-  color: var(--on-accent);
-  box-shadow: var(--glow-gold);
-}
-
-.rail-spacer { flex: 1; }
-
-/* ── main ──────────────────────────────────────────────────────── */
-
-.main { padding: var(--space-6) var(--space-7) var(--space-8); max-width: 1100px; }
-
-.view-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-bottom: var(--space-6);
-  flex-wrap: wrap;
-}
-
-.view-title {
-  font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  margin: 0;
-}
-
-.view-sub { color: var(--text-secondary); font-size: 14px; }
-
-/* ── the three designed states (Design §5) ─────────────────────── */
-
-.state {
-  padding: var(--space-7) var(--space-5);
-  text-align: center;
-  color: var(--text-secondary);
-  border: 1px dashed var(--border-subtle);
-  border-radius: var(--radius-card);
-}
-.state-title { color: var(--text-primary); margin-bottom: var(--space-2); }
-.state-error { border-style: solid; border-color: var(--danger); }
-
-/* Skeletons mirror the final layout rather than spinning. */
-.skeleton {
-  height: 14px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--bg-surface), var(--bg-raised), var(--bg-surface));
-  background-size: 200% 100%;
-  animation: sweep 1.4s linear infinite;
-  margin-bottom: var(--space-3);
-}
-@keyframes sweep {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
-}
-
-/* ── data tables ───────────────────────────────────────────────── */
-
-.rows { width: 100%; border-collapse: collapse; font-size: 14px; }
-.rows th {
-  text-align: left;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  font-weight: 400;
-  padding: 0 var(--space-3) var(--space-3);
-}
-.rows td { padding: var(--space-3); border-top: 1px solid var(--border-subtle); }
-.rows tbody tr:hover { background: var(--bg-surface); }
-.mono { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
-
-.pill {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-.pill[data-state='done'] { color: var(--success); border-color: var(--success); }
-.pill[data-state='failed'] { color: var(--danger); border-color: var(--danger); }
-.pill[data-state='running'] { color: var(--accent-text); border-color: var(--accent); box-shadow: var(--glow-sm); }
-.pill[data-state='awaiting_approval'] { color: var(--gold-400); border-color: var(--gold-600); }
-
-/* ── command palette (Design §5) ───────────────────────────────── */
-
-.palette-backdrop {
-  position: fixed; inset: 0; z-index: 50;
-  background: rgba(5, 7, 15, .6);
-  display: flex; align-items: flex-start; justify-content: center;
-  padding-top: 12vh;
-}
-.palette {
-  width: min(560px, 92vw);
-  background: var(--bg-raised);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  box-shadow: var(--glow-lg);
-  overflow: hidden;
-}
-.palette input {
-  border: none; border-bottom: 1px solid var(--border-subtle);
-  border-radius: 0; background: transparent; font-size: 16px; padding: var(--space-4);
-}
-.palette input:focus-visible { outline: none; box-shadow: none; }
-.palette-item {
-  display: block; width: 100%; text-align: left;
-  padding: var(--space-3) var(--space-4);
-  background: transparent; border: none; color: var(--text-secondary);
-  font: inherit; cursor: pointer;
-}
-.palette-item[data-active='true'] { background: var(--bg-surface); color: var(--text-primary); }
-
-/* ── responsive (Design §4) ────────────────────────────────────── */
-
-@media (max-width: 860px) {
-  .app { grid-template-columns: 1fr; }
-  .rail {
-    position: fixed; bottom: 0; top: auto; left: 0; right: 0;
-    height: auto; flex-direction: row; overflow-x: auto;
-    border-right: none; border-top: 1px solid var(--border-subtle);
-    background: var(--bg-app); z-index: 20; padding: var(--space-2);
-  }
-  .rail-brand, .rail-group, .rail-spacer { display: none; }
-  .rail-item { flex-direction: column; gap: 2px; font-size: 11px; padding: var(--space-2); }
-  .main { padding: var(--space-5) var(--space-4) 88px; }
-  /* Ambient layers drop on small screens — battery over atmosphere. */
-  .void { background: var(--bg-void); }
-  .grain { display: none; }
-}
-
-/* ── metrics (Design §8) ───────────────────────────────────────── */
-
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-
-.tile {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-4);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  text-decoration: none;
-  color: inherit;
-  transition: border-color var(--motion-fast) ease-out;
-}
-.tile:hover { border-color: var(--accent); box-shadow: var(--glow-sm); }
-
-/* Values wear a TEXT token, never the series colour — a number is text. */
-.tile-value { font-family: var(--font-mono); font-size: 26px; color: var(--text-primary); line-height: 1.1; }
-.tile-label { font-size: 13px; color: var(--text-secondary); }
-.tile-hint { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
-
-.meter-block, .spark-block { margin: 0 0 var(--space-5); }
-.meter-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--space-2); }
-.meter-title { font-size: 13px; color: var(--text-secondary); }
-
-.meter {
-  height: 8px;
-  border-radius: 999px;
-  background: var(--bg-raised);
-  border: 1px solid var(--border-subtle);
-  overflow: hidden;
-}
-.meter-fill { height: 100%; transition: width var(--motion-base) ease-out; }
-/* Status by threshold, and always accompanied by the word (Design §3). */
-.meter-fill[data-level='good']    { background: var(--success); box-shadow: var(--glow-sm); }
-.meter-fill[data-level='warning'] { background: var(--warning); box-shadow: var(--glow-gold); }
-.meter-fill[data-level='serious'] { background: var(--danger);  box-shadow: var(--glow-danger); }
-
-.spark { width: 100%; max-width: 320px; height: 56px; display: block; }
-/* Recessive: present for reference, never competing with the data. */
-.spark-axis { stroke: var(--border-subtle); stroke-width: 1; }
-.spark-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.spark-dot  { fill: var(--accent); }
-
-@media (prefers-reduced-motion: reduce) {
-  .meter-fill { transition: none; }
-}
-
-/* ── chat (Design §8) ──────────────────────────────────────────── */
-
-.chat { display: flex; flex-direction: column; gap: var(--space-4); min-height: 60vh; }
-.chat-log { flex: 1; display: flex; flex-direction: column; gap: var(--space-4); }
-
-.msg { max-width: 62ch; }
-.msg-you { align-self: flex-end; text-align: right; }
-
-/* Cleopatra's own presence: a 2px lapis bar, faintly lit. */
-.msg-cleopatra {
-  border-left: 2px solid var(--accent);
-  padding-left: var(--space-4);
-  box-shadow: -6px 0 18px -12px var(--lapis-halo);
-}
-.msg[data-error='true'] { border-left-color: var(--danger); color: var(--danger); }
-
-.msg-text { white-space: pre-wrap; }
-.msg-meta { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: var(--space-2); }
-.msg-speak { margin-top: var(--space-2); padding: 4px 10px; font-size: 12px; }
-
-.chat-compose { display: flex; gap: var(--space-3); position: sticky; bottom: 0; padding: var(--space-3) 0; background: var(--bg-void); }
-.chat-compose input { flex: 1; }
-
-/* ── the cartouche (Design §2, §8) ─────────────────────────────── */
-
-.cartouche {
-  border: 1px solid var(--gold-600);
-  border-radius: var(--radius-cartouche);
-  padding: var(--space-5);
-  background: var(--bg-surface);
-  box-shadow: var(--glow-gold);
-  margin-bottom: var(--space-5);
-  /* Once, then still. A looping pulse is countdown pressure (Design §12). */
-  animation: cartouche-arrive var(--motion-slow) ease-out 1;
-}
-@keyframes cartouche-arrive {
-  from { transform: scale(.99); opacity: .75; }
-  to   { transform: scale(1);   opacity: 1; }
-}
-
-.cartouche-title {
-  font-family: var(--font-display);
-  font-size: 12px;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  color: var(--gold-400);
-  margin: 0 0 var(--space-4);
-}
-
-/* The exact payload, monospaced so it is read precisely. */
-.cartouche-payload {
-  font-family: var(--font-mono);
+/* Monospaced blocks: payloads, diffs, generated programs. Read precisely. */
+.clp-code {
+  font-family: var(--font-data);
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  color: var(--text-primary);
-  background: var(--bg-raised);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-ctl);
-  padding: var(--space-4);
-  margin: 0 0 var(--space-4);
+  color: var(--text-1);
+  background: var(--field-bg);
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-sm);
+  padding: var(--sp-4);
+  margin: 0 0 var(--sp-4);
   max-height: 40vh;
   overflow: auto;
 }
 
-.cartouche-actions { display: flex; gap: var(--space-3); }
-/* Equal weight, both of them. Deny is never quieter than Approve. */
-.cartouche-btn { flex: 1; max-width: 200px; background: var(--bg-raised); color: var(--text-primary); border: 1px solid var(--gold-600); box-shadow: none; }
-.cartouche-btn:hover { border-color: var(--gold-400); box-shadow: var(--glow-gold); }
+/* ── the cartouche ─────────────────────────────────────────────── */
 
-/* ── section headings and quiet copy ───────────────────────────── */
+/* Rises once on arrival, then holds. A looping animation on an approval is
+   countdown pressure, which the design rules forbid. */
+.cartouche { animation: clp-rise var(--dur-3) var(--ease-out) 1; }
+.cartouche__title { color: var(--accent-text); margin-bottom: var(--sp-4); }
+.cartouche__payload { max-height: 46vh; }
+.cartouche__actions { display: flex; gap: var(--sp-3); }
+/* Equal weight, both of them. Neither is the gold primary: making Approve the
+   filled button would be a thumb on the scale. */
+.cartouche__btn { flex: 1; max-width: 200px; }
 
-/* Used where a view holds two lists that answer different questions — the
-   schedule and the trackers, the namespaces of memory. Small caps in gold so a
-   heading reads as structure rather than as another row of content. */
-.section-title {
-  font-family: var(--font-display);
-  font-size: 12px;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  color: var(--gold-400);
-  margin: 0 0 var(--space-3);
-}
+.review-card { padding: var(--sp-5); margin-bottom: var(--sp-4); }
+.review-card__title { font-size: 14px; font-weight: var(--fw-semi); margin-bottom: var(--sp-3); }
+.review-card__actions { display: flex; gap: var(--sp-3); margin-top: var(--sp-3); }
 
-.muted { color: var(--text-secondary); margin: 0 0 var(--space-4); }
+/* ── chat ──────────────────────────────────────────────────────── */
+
+.chat { display: flex; flex-direction: column; height: calc(100vh - var(--topbar-h) - 56px); }
+.chat-log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); padding-bottom: var(--sp-4); }
+.chat-msg { max-width: 70ch; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.chat-msg[data-role='you'] { align-self: flex-end; background: var(--gold-wash); border: 1px solid var(--border-gold); }
+.chat-msg[data-role='cleopatra'] { align-self: flex-start; background: var(--surface); border: 1px solid var(--border-1); }
+.chat-msg[data-error='true'] { border-color: var(--danger); color: var(--danger); }
+.chat-meta { font-size: 11px; color: var(--text-3); font-family: var(--font-data); margin-top: var(--sp-2); }
+.chat-compose { display: flex; gap: var(--sp-3); padding: var(--sp-3) 0; }
+.chat-compose .clp-input { flex: 1; }
 
 /* ── quick links ───────────────────────────────────────────────── */
 
-.link-add { display: flex; gap: var(--space-3); margin-bottom: var(--space-5); }
-.link-add input[type='url'] { flex: 2; }
-.link-add input[type='text'] { flex: 1; }
+.link-add { display: flex; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+.link-add .clp-input:first-child { flex: 2; }
+.link-add .clp-input { flex: 1; }
 
 .link-list { list-style: none; margin: 0; padding: 0; }
-.link-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.link-list li:hover { background: var(--bg-raised); }
-
-/* A drawn glyph, never an image from the link — the schema forbids the other
-   thing upstream, and this is where that shows. */
-.link-icon { color: var(--gold-400); width: 1.25rem; text-align: center; flex: none; }
-.link-list a { flex: 1; color: var(--text-primary); text-decoration: none; }
-.link-list a:hover { color: var(--lapis-300); text-decoration: underline; }
-.link-service { color: var(--text-secondary); font-size: 12px; font-family: var(--font-mono); }
-
-.link-remove {
-  background: none; border: none; box-shadow: none;
-  color: var(--text-secondary); font-size: 18px; line-height: 1;
-  padding: 0 var(--space-2); cursor: pointer;
-}
-.link-remove:hover { color: var(--text-primary); }
+.link-list li { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border-1); }
+.link-list li:hover { background: var(--hover-wash); }
+/* A drawn glyph, never an image from the link — the extract schema forbids the
+   other thing upstream, and this is where that shows. */
+.link-icon { color: var(--accent-text); width: 1.25rem; text-align: center; flex: none; }
+.link-list a { flex: 1; color: var(--text-1); }
+.link-list a:hover { color: var(--accent-text); }
+.link-service { color: var(--text-3); font-size: 12px; font-family: var(--font-data); }
+.link-remove { background: none; border: 0; color: var(--text-3); font-size: 18px; line-height: 1; padding: 0 var(--sp-2); cursor: pointer; border-radius: var(--r-sm); }
+.link-remove:hover { color: var(--text-1); background: var(--hover-wash); }
 
 /* ── tools ─────────────────────────────────────────────────────── */
 
-.tool-add { display: flex; gap: var(--space-3); margin-bottom: var(--space-5); }
-.tool-add textarea { flex: 1; resize: vertical; font-family: var(--font-body); }
+.tool-add { display: flex; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+.tool-add textarea { flex: 1; resize: vertical; }
 
-.tool {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-ctl);
-  margin-bottom: var(--space-4);
-  background: var(--bg-surface);
-}
-.tool-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); }
-.tool-name {
-  background: none; border: none; box-shadow: none; padding: 0; cursor: pointer;
-  font-family: var(--font-mono); color: var(--gold-400); font-size: 13px;
-}
+.tool, .project { margin-bottom: var(--sp-4); }
+.tool-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); }
+.tool-name { background: none; border: 0; padding: 0; cursor: pointer; font-family: var(--font-data); color: var(--accent-text); font-size: 13px; }
 .tool-name:hover { text-decoration: underline; }
-.tool-desc { flex: 1; color: var(--text-secondary); font-size: 13px; }
+.tool-desc { flex: 1; color: var(--text-2); font-size: 13px; }
 
-.tool-run { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); }
-.tool-field { display: flex; flex-direction: column; gap: var(--space-2); }
-.tool-field > span { font-size: 12px; color: var(--text-secondary); }
-.tool-result { display: flex; flex-direction: column; gap: var(--space-2); font-size: 13px; }
+.tool-run { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 var(--sp-4) var(--sp-4); }
+.tool-field { display: flex; flex-direction: column; gap: var(--sp-2); }
+.tool-field > span { font-size: 12px; color: var(--text-2); }
+.tool-result { display: flex; flex-direction: column; gap: var(--sp-2); font-size: 13px; }
 
 /* ── projects and multi-agent runs ─────────────────────────────── */
 
-.project {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-ctl);
-  margin-bottom: var(--space-4);
-  background: var(--bg-surface);
-}
-.project-body { padding: 0 var(--space-4) var(--space-4); }
+.project-body { padding: 0 var(--sp-4) var(--sp-4); }
 
-.workflow {
-  border-left: 2px solid var(--gold-600);
-  padding-left: var(--space-4);
-  margin: var(--space-4) 0;
-}
-.workflow-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
+/* The gold hairline marks a run as a thread of work, not a list of rows. */
+.workflow { border-left: 1px solid var(--border-gold); padding-left: var(--sp-4); margin: var(--sp-4) 0; }
+.workflow-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
 .workflow-task { flex: 1; font-size: 13px; }
-.workflow-stopped { font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
+.workflow-stopped { font-family: var(--font-data); font-size: 11px; color: var(--text-3); }
 
 .workflow-steps { list-style: none; margin: 0; padding: 0; }
-.workflow-steps li { padding: var(--space-2) 0; border-bottom: 1px solid var(--border-subtle); }
-.workflow-steps li[data-state='failed'] .workflow-role { color: var(--status-critical, var(--gold-400)); }
-/* The role is the point of the row — who did this, at a glance. */
-.workflow-role { font-family: var(--font-display); font-size: 12px; letter-spacing: .08em; color: var(--gold-400); }
+.workflow-steps li { padding: var(--sp-2) 0; border-bottom: 1px solid var(--border-1); }
+.workflow-steps li[data-state='failed'] .workflow-role { color: var(--danger); }
+/* Who did this, at a glance — the role is the point of the row. */
+.workflow-role { font-family: var(--font-display); font-size: 12px; letter-spacing: var(--ls-wide); color: var(--accent-text); }
+
+/* ── theme toggle ──────────────────────────────────────────────── */
+
+.theme-toggle__label { display: none; }
+@media (min-width: 1240px) { .theme-toggle__label { display: inline; } }
+
+/* ── capabilities ──────────────────────────────────────────────── */
+
+.caps .cap {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-top: 1px solid var(--border-1);
+}
+.caps .cap:last-child { border-bottom: 0; }
+.cap__body { flex: 1; min-width: 0; }
+.cap__name { font-size: 14px; font-weight: var(--fw-med); }
+.cap__note { font-size: 13px; color: var(--text-2); margin-top: 2px; line-height: 1.5; }
+.cap__connect { margin-top: var(--sp-3); }
+
+/* A state at a glance, before the label is read. `unconfigured` is the muted
+   dot rather than a warning colour: it is the expected state of a fresh
+   install, and six amber marks on a healthy machine teaches people to ignore
+   the colour entirely. */
+.cap__dot { width: 7px; height: 7px; border-radius: var(--r-full); margin-top: 7px; flex: none; background: var(--text-disabled); }
+.cap__dot[data-status='ready'] { background: var(--ok); }
+.cap__dot[data-status='degraded'] { background: var(--warn); }
+.cap__dot[data-status='failed'] { background: var(--danger); }
+
+.caps .clp-input { width: 100%; max-width: 360px; }
+
+.chat-msg__text { white-space: pre-wrap; }
+.chat-msg__speak { margin-top: var(--sp-2); }
