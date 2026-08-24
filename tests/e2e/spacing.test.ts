@@ -82,7 +82,18 @@ async function flushEdges(view: string): Promise<string[]> {
   await page!.waitForTimeout(700);
 
   if (step) {
-    await page!.locator(step.click).first().click().catch(() => {});
+    /**
+     * Deliberately not swallowed.
+     *
+     * It used to be `.catch(() => {})`, and that turned this suite into one that
+     * cannot fail for the reason it exists. When the tools accordion became a
+     * page, `.tool-name` stopped matching — so both tool interactions spent
+     * Playwright's full timeout finding nothing, then measured the *list* view
+     * twice and reported green. A check whose target can be deleted without it
+     * noticing is decoration.
+     */
+    await page!.locator(step.click).first().click({ timeout: 10_000 });
+    await page!.waitForSelector(step.expect, { timeout: 10_000 });
     await page!.waitForTimeout(400);
   }
 
@@ -165,11 +176,12 @@ async function flushEdges(view: string): Promise<string[]> {
  * generated tool form and the code disclosure below it were both flush against
  * the card until someone opened one and looked.
  */
-const INTERACTIONS: Record<string, { view: string; click: string }> = {
-  'repos (open)': { view: 'repos', click: '.tool-name' },
-  'tools (open)': { view: 'tools', click: '.tool-name' },
-  'tools (code)': { view: 'tools', click: '.tool > details > summary' },
-  'a project': { view: 'projects', click: '.project-card' },
+const INTERACTIONS: Record<string, { view: string; click: string; expect: string }> = {
+  'repos (open)': { view: 'repos', click: '.tool-name', expect: '.project-body' },
+  // A tool is a page now, not a row that expands. The form, the inputs editor
+  // and the program are all on it, so one interaction covers what took two.
+  'a tool': { view: 'tools', click: '.tool-row__open', expect: '.tool-page' },
+  'a project': { view: 'projects', click: '.project-card', expect: '.fact-add' },
 };
 
 const VIEWS = [

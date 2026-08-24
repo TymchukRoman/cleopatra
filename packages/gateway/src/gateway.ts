@@ -823,6 +823,10 @@ export class Gateway {
                 activities.step(activity.id, text);
                 send('step', { text });
               },
+              // The work itself, block by block, as Claude Code would show it:
+              // thinking, the tool call with its arguments, what came back
+              // (issue 5). Already scrubbed by the runner.
+              onTranscript: (event) => send('transcript', event),
             });
             currentTask = null;
 
@@ -843,6 +847,9 @@ export class Gateway {
               profile: outcome.profile,
               notice: outcome.notice,
               awaitingApproval: outcome.awaitingApproval,
+              // Kept with the message, so a reload shows the work and not only
+              // the answer. The live stream above and this are the same events.
+              transcript: outcome.transcript,
             };
             chats.record(conversation.id, { role: 'cleopatra', text: outcome.text, meta });
             activities.finish(activity.id, {

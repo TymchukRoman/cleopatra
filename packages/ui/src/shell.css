@@ -482,3 +482,36 @@
 .cartouche__why .clp-caps { color: var(--text-3); margin-right: var(--sp-2); }
 /* Quiet. It is a fact about the card, not a countdown — Design §12. */
 .cartouche__expiry { font-size: 12px; color: var(--text-3); margin: 0 0 var(--sp-5); max-width: 78ch; }
+
+
+/* ── transcript: what the run actually did (issue 5) ───────────── */
+
+/* Quieter than the reply and indented under it. A transcript that competes with
+   the answer has replaced one problem with another. */
+.tx { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.tx-text { margin: 0; color: var(--text-2); font-size: 13px; white-space: pre-wrap; }
+
+.tx-thinking { font-size: 12px; color: var(--text-3); }
+.tx-thinking--redacted { margin: 0; font-style: italic; }
+.tx-thinking__head { background: none; border: 0; padding: 0; cursor: pointer; color: var(--text-3); font-size: 12px; font-style: italic; }
+.tx-thinking__head:hover { color: var(--text-2); }
+.tx-thinking__body { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); border-left: 1px solid var(--border-2); color: var(--text-3); white-space: pre-wrap; }
+
+/* The gold hairline marks a tool call as a step of work, the way a run's steps
+   are marked elsewhere. */
+.tx-tool { border-left: 2px solid var(--border-2); padding-left: var(--sp-3); }
+.tx-tool[data-state='done'] { border-left-color: var(--accent-line, var(--border-2)); }
+.tx-tool[data-state='failed'] { border-left-color: var(--danger-border, var(--border-2)); }
+.tx-tool__head { display: flex; align-items: baseline; gap: var(--sp-2); width: 100%; background: none; border: 0; padding: 2px 0; cursor: pointer; text-align: left; font-size: 12px; }
+.tx-tool__head:hover .tx-tool__name { text-decoration: underline; }
+.tx-tool__caret { color: var(--text-3); flex: none; }
+.tx-tool__name { font-family: var(--font-data); color: var(--accent-text); flex: none; }
+.tx-tool__args { flex: 1; min-width: 0; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-tool__pending { flex: none; color: var(--text-3); font-style: italic; }
+.tx-tool__failed { flex: none; color: var(--danger-text, var(--text-2)); }
+.tx-tool__body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) 0 var(--sp-3); }
+.tx-tool__section { display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
+.tx-tool__label { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; }
+/* Bounded: a returned file is evidence you go and look at, not a thing that
+   pushes the conversation off the screen. */
+.tx-tool__body .clp-code { max-height: 320px; overflow: auto; }

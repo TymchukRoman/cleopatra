@@ -14,6 +14,8 @@
  *    can rely on.
  */
 
+import type { TranscriptEvent } from './transcript.js';
+
 export interface RunUsage {
   inputTokens: number;
   outputTokens: number;
@@ -41,6 +43,26 @@ export type StreamEvent =
       usage: RunUsage | null;
       /** Tools this turn called, in order. The only honest source of "what is it doing". */
       toolUses: string[];
+      /**
+       * Everything the turn contained, in the order it happened (issue 5).
+       *
+       * Kept alongside `text` and `toolUses` rather than replacing them: the
+       * ceilings, the step narration and every fixture-based test are built on
+       * those two, and rewriting them to derive from this would move behaviour
+       * the transcript was only supposed to add to.
+       */
+      blocks: TranscriptEvent[];
+    }
+  | {
+      /**
+       * What the tools answered.
+       *
+       * These arrive as a `user` message and were ignored outright, so a pane
+       * could say a tool had been called and never what came back.
+       */
+      kind: 'tool_results';
+      sessionId: string | null;
+      blocks: Extract<TranscriptEvent, { type: 'tool_result' }>[];
     }
   | { kind: 'rate_limit'; info: RateLimitInfo }
   | {
@@ -82,7 +104,6 @@ function parseUsage(v: unknown): RunUsage | null {
   };
 }
 
-/** Concatenates the text blocks of an Anthropic message content array. */
 /** Tool names in an assistant turn's content blocks, for live progress. */
 function toolsFromContent(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -92,6 +113,87 @@ function toolsFromContent(v: unknown): string[] {
       const name = str(block['name']);
       if (name) out.push(name);
     }
+  }
+  return out;
+}
+
+/**
+ * A tool result's payload, which arrives as either a string or content blocks.
+ *
+ * Both shapes are real. Handling only the string one rendered "[object Object]"
+ * in the pane, which looks like a bug in the UI and is a bug in the parser.
+ */
+function resultContent(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (!Array.isArray(v)) return v === undefined || v === null ? '' : JSON.stringify(v);
+
+  return v
+    .map((block) => (isRecord(block) && block['type'] === 'text' ? str(block['text']) ?? '' : ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * An assistant turn, block by block, in order.
+ *
+ * Order is the information — a transcript that grouped tool calls after prose
+ * would misdescribe what the run did.
+ */
+function blocksFromContent(v: unknown): TranscriptEvent[] {
+  if (!Array.isArray(v)) return [];
+  const out: TranscriptEvent[] = [];
+
+  for (const block of v) {
+    if (!isRecord(block)) continue;
+
+    switch (block['type']) {
+      case 'text': {
+        const text = str(block['text']);
+        if (text) out.push({ type: 'text', text });
+        break;
+      }
+      case 'thinking': {
+        out.push({ type: 'thinking', text: str(block['thinking']) ?? '' });
+        break;
+      }
+      case 'redacted_thinking': {
+        // Encrypted by the API and unreadable by anyone. Marked rather than
+        // dropped, so the gap in the transcript is explained rather than blank.
+        out.push({ type: 'thinking', text: '', redacted: true });
+        break;
+      }
+      case 'tool_use': {
+        const name = str(block['name']);
+        if (name) {
+          out.push({
+            type: 'tool_use',
+            id: str(block['id']) ?? '',
+            name,
+            input: block['input'] ?? {},
+          });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
+/** The tool results carried by a `user` message. */
+function resultsFromContent(v: unknown): Extract<TranscriptEvent, { type: 'tool_result' }>[] {
+  if (!Array.isArray(v)) return [];
+  const out: Extract<TranscriptEvent, { type: 'tool_result' }>[] = [];
+
+  for (const block of v) {
+    if (!isRecord(block) || block['type'] !== 'tool_result') continue;
+    out.push({
+      type: 'tool_result',
+      id: str(block['tool_use_id']) ?? '',
+      content: resultContent(block['content']),
+      isError: block['is_error'] === true,
+    });
   }
   return out;
 }
@@ -156,7 +258,19 @@ export function classify(raw: unknown): StreamEvent {
         text: textFromContent(message['content']),
         usage: parseUsage(message['usage']),
         toolUses: toolsFromContent(message['content']),
+        blocks: blocksFromContent(message['content']),
       };
+    }
+
+    case 'user': {
+      // Not a turn and not usage — only what the tools said. Counting it as a
+      // turn would move every ceiling in the system.
+      const message = raw['message'];
+      if (!isRecord(message)) return IGNORE;
+      const blocks = resultsFromContent(message['content']);
+      return blocks.length === 0
+        ? IGNORE
+        : { kind: 'tool_results', sessionId: str(raw['session_id']), blocks };
     }
 
     case 'rate_limit_event': {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { speak, speechSupported, stopSpeaking } from './speech.js';
 import { conversations as api, type Conversation } from './api.js';
+import { Transcript, type TranscriptEvent } from './Transcript.js';
 import { go } from './nav.js';
 
 /**
@@ -34,6 +35,14 @@ interface Message {
   text: string;
   meta?: string;
   error?: boolean;
+  /**
+   * What the run did, in order (issue 5).
+   *
+   * Kept on the message rather than in a separate live-only buffer, so a reload
+   * shows the work and not just the answer — the same mistake the transcript
+   * itself was written to stop repeating.
+   */
+  transcript?: TranscriptEvent[];
 }
 
 function metaLine(m: {
@@ -97,6 +106,7 @@ export function Chat({ engineReady, conversationId }: {
           role: m.role === 'owner' ? 'you' : 'cleopatra',
           text: m.text,
           ...(m.meta?.error ? { error: true } : {}),
+          ...(m.meta?.transcript ? { transcript: m.meta.transcript } : {}),
           ...(metaLine(m.meta ?? {}) ? { meta: metaLine(m.meta ?? {})! } : {}),
         })));
       })
@@ -128,6 +138,23 @@ export function Chat({ engineReady, conversationId }: {
         return;
       }
 
+      // A block of work — thinking, a tool call, its result — appended to the
+      // reply being built. This is what makes a forty-second tool-using turn
+      // legible while it happens rather than after (issue 5).
+      if (type === 'transcript') {
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next.at(-1);
+          if (last?.role !== 'cleopatra') return prev;
+          next[next.length - 1] = {
+            ...last,
+            transcript: [...(last.transcript ?? []), data as TranscriptEvent],
+          };
+          return next;
+        });
+        return;
+      }
+
       setMessages((prev) => {
         const next = [...prev];
         const last = next.at(-1);
@@ -139,12 +166,16 @@ export function Chat({ engineReady, conversationId }: {
         if (type === 'done' && last?.role === 'cleopatra') {
           const d = data as {
             turns: number; tokens: number; stoppedBy: string; text?: string;
+            transcript?: TranscriptEvent[];
           };
           next[next.length - 1] = {
             ...last,
             // Prefer what streamed; fall back to the assembled text, which is what
             // a tool-using run may leave when its final turn emits no delta.
             text: last.text || (d.text ?? ''),
+            // The server's copy is authoritative — a socket that dropped a frame
+            // mid-run would otherwise leave a transcript with a hole in it.
+            ...(d.transcript?.length ? { transcript: d.transcript } : {}),
             ...(metaLine(d) ? { meta: metaLine(d)! } : {}),
           };
           return next;
@@ -287,9 +318,11 @@ export function Chat({ engineReady, conversationId }: {
             // An empty bubble is not a message. The placeholder sits there until
             // the first token arrives, and rendering it drew a small blank card
             // above the "thinking" line that read as a glitch.
-            m.role === 'cleopatra' && !m.text ? null : (
+            m.role === 'cleopatra' && !m.text && !m.transcript?.length ? null : (
             <div className="chat-msg" data-role={m.role} key={i} data-error={m.error ? 'true' : undefined}>
-              <div className="chat-msg__text">{m.text}</div>
+              {/* The work first, then the answer — the order it happened in. */}
+              {m.role === 'cleopatra' && m.transcript && <Transcript events={m.transcript} />}
+              {m.text && <div className="chat-msg__text">{m.text}</div>}
               {m.meta && <div className="chat-meta">{m.meta}</div>}
               {m.role === 'cleopatra' && m.text && speechSupported() && (
                 <button

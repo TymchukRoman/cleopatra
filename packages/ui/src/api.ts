@@ -333,6 +333,8 @@ export interface ChatMessage {
   meta: {
     turns?: number; tokens?: number; stoppedBy?: string;
     profile?: string; notice?: string; error?: boolean;
+    /** What the run did, in order. Already scrubbed by the gateway (issue 5). */
+    transcript?: import('./Transcript.js').TranscriptEvent[];
   } | null;
   at: string;
 }

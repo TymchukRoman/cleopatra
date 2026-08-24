@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createNdjsonSplitter } from './ndjson.js';
 import { classifyLine, type RateLimitInfo, type RunUsage } from './events.js';
+import { scrubTranscript, type TranscriptEvent } from './transcript.js';
 
 /**
  * Ceilings on an unattended run.
@@ -43,6 +44,14 @@ export interface RunResult {
   costUsdEstimate: number | null;
   /** From system/init — lets us assert the D-31 allowlist actually took hold. */
   effectiveTools: string[];
+  /**
+   * Everything the run did, in order, scrubbed (issue 5).
+   *
+   * Already scrubbed when it gets here, rather than at each consumer: this
+   * structure carries tool inputs and results, and a caller that forgets is a
+   * credential in the database. One chokepoint (`transcript.ts`).
+   */
+  transcript: TranscriptEvent[];
 }
 
 const ZERO_USAGE: RunUsage = {
@@ -66,6 +75,12 @@ export interface AccumulatorHooks {
    * crash (issue 7).
    */
   onStep?: (step: { kind: 'tool' | 'turn'; name: string }) => void;
+  /**
+   * Called for each block as it lands — text, thinking, a tool call, a tool
+   * result. This is what lets a pane show the work while it happens rather than
+   * a summary once it is over.
+   */
+  onTranscript?: (event: TranscriptEvent) => void;
 }
 
 /**
@@ -79,6 +94,7 @@ export function createRunAccumulator(caps: RunCaps, hooks: AccumulatorHooks = {}
 
   let sessionId: string | null = null;
   let effectiveTools: string[] = [];
+  const transcript: TranscriptEvent[] = [];
   let completedText = '';
   let streamedText = '';
   let turns = 0;
@@ -109,11 +125,33 @@ export function createRunAccumulator(caps: RunCaps, hooks: AccumulatorHooks = {}
         case 'assistant':
           turns += 1;
           sessionId = event.sessionId ?? sessionId;
+          for (const block of event.blocks) {
+            // Scrubbed one block at a time so the hook and the stored array see
+            // the same thing — a live pane must not be the one surface that
+            // gets the unredacted version.
+            const [safe] = scrubTranscript([block]);
+            if (safe) {
+              transcript.push(safe);
+              hooks.onTranscript?.(safe);
+            }
+          }
           for (const tool of event.toolUses) hooks.onStep?.({ kind: 'tool', name: tool });
           if (event.text) completedText += event.text;
           if (event.usage) usage = event.usage;
           if (turns > caps.maxTurns) breach = 'max_turns';
           else if (sumTokens(usage) > caps.maxTokens) breach = 'max_tokens';
+          break;
+
+        case 'tool_results':
+          // Not a turn: counting what a tool answered as a turn would move every
+          // ceiling in the system.
+          for (const block of event.blocks) {
+            const [safe] = scrubTranscript([block]);
+            if (safe) {
+              transcript.push(safe);
+              hooks.onTranscript?.(safe);
+            }
+          }
           break;
 
         case 'rate_limit':
@@ -150,6 +188,7 @@ export function createRunAccumulator(caps: RunCaps, hooks: AccumulatorHooks = {}
       stoppedBy: stoppedBy ?? breach ?? (sawError ? 'error' : 'end'),
       costUsdEstimate,
       effectiveTools,
+      transcript,
     };
   }
 
@@ -195,6 +234,7 @@ export interface RunOptions {
   env?: Record<string, string>;
   onDelta?: (text: string) => void;
   onStep?: AccumulatorHooks['onStep'];
+  onTranscript?: AccumulatorHooks['onTranscript'];
 }
 
 /** Native tools are denied on every invocation; capability arrives via MCP (D-31). */
@@ -295,6 +335,7 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
     const acc = createRunAccumulator(caps, {
       onDelta: opts.onDelta ?? ((): void => {}),
       onStep: opts.onStep ?? ((): void => {}),
+      onTranscript: opts.onTranscript ?? ((): void => {}),
     });
     // shell:false deliberately. `claude` is a native executable, and spawning
     // through cmd.exe mangles any argument containing spaces or quotes — which

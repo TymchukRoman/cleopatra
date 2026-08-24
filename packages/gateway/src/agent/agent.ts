@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import { runClaude, WORKSPACE_DIR, type RunResult } from '../runner/run.js';
+import type { TranscriptEvent } from '../runner/transcript.js';
 import { assertToolsetSafe, ToolsetViolation } from '../runner/toolset.js';
 import { chooseProvider, isProviderFailure, UNHEALTHY_FOR_MS, type ProviderState } from '../runner/fallback.js';
 import { route } from '../router/router.js';
@@ -82,6 +83,12 @@ export interface TurnRequest {
   onDelta?: (text: string) => void;
   /** What the run is doing, for a chat pane that would otherwise sit blank. */
   onStep?: (step: { kind: 'tool' | 'turn'; name: string }) => void;
+  /**
+   * Each block as it lands — text, thinking, a tool call, its result (issue 5).
+   *
+   * Already scrubbed by the runner. Surfaces may show it as-is.
+   */
+  onTranscript?: (event: TranscriptEvent) => void;
   onRouted?: (decision: { model: string; effort: string; reason: string; profile: ProfileName }) => void;
 }
 
@@ -96,6 +103,8 @@ export interface TurnOutcome {
   stoppedBy: string;
   /** Set when the turn stopped because it is waiting on the owner. */
   awaitingApproval: boolean;
+  /** Everything the run did, in order, scrubbed. Empty when it never started. */
+  transcript: TranscriptEvent[];
   error?: string;
 }
 
@@ -188,7 +197,7 @@ export class Agent {
     if (!admission.admit) {
       return {
         ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
-        stoppedBy: 'quota', awaitingApproval: false,
+        stoppedBy: 'quota', awaitingApproval: false, transcript: [],
         error: admission.reason ?? 'Out of quota for now.',
       };
     }
@@ -197,7 +206,8 @@ export class Agent {
     if (!fallback.provider) {
       return {
         ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
-        stoppedBy: 'no-provider', awaitingApproval: false, error: fallback.notice,
+        stoppedBy: 'no-provider', awaitingApproval: false, transcript: [],
+        error: fallback.notice,
       };
     }
 
@@ -301,6 +311,7 @@ export class Agent {
           steerable.recordStep(step.kind === 'tool' ? `Using ${step.name}` : 'Thinking');
           req.onStep?.(step);
         },
+        onTranscript: (event) => req.onTranscript?.(event),
       });
 
       // Verify the lock engaged before trusting a single byte of the output.
@@ -338,6 +349,7 @@ export class Agent {
         tokens: result.totalTokens,
         stoppedBy: result.stoppedBy,
         awaitingApproval,
+        transcript: result.transcript,
       };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -359,6 +371,7 @@ export class Agent {
         tokens: 0,
         stoppedBy: 'error',
         awaitingApproval: false,
+        transcript: [],
         error: err instanceof ToolsetViolation
           ? `Aborted — that run had ${err.unexpected.length} tool(s) available it should not: ` +
             `${err.unexpected.slice(0, 5).join(', ')}. Output discarded.`
