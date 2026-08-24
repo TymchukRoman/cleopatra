@@ -1061,3 +1061,129 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 @media (prefers-reduced-motion: reduce) {
   .home__thinking-line { animation: none; }
 }
+
+/* ── A view's own header ────────────────────────────────────────────────────
+   Views had no consistent heading: some opened with an <h2>, most opened with
+   a list and left the reader to infer where they were from the rail. A title
+   and one line saying what the screen is for costs almost nothing and is the
+   difference between a screen and a table.                                  */
+
+.view__head {
+  display: flex; align-items: flex-start; gap: var(--sp-4);
+  margin-block-end: var(--sp-2);
+}
+.view__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 400;
+  color: var(--text-1);
+}
+.view__lede {
+  margin: var(--sp-1) 0 0;
+  color: var(--text-2);
+  font-size: .9rem;
+  max-width: 62ch;
+  line-height: 1.55;
+}
+.view__head > :last-child:not(:first-child) { margin-inline-start: auto; flex: none; }
+
+/* ── Search ─────────────────────────────────────────────────────────────────
+   One box over every drawer (D-49). The filters narrow rather than switch:
+   nothing selected means everything, because someone who has just typed a word
+   should not have to already know which drawer the answer is in.            */
+
+.search { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
+.search__input { font-size: 1.05rem; }
+
+.search__kinds { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+
+.clp-chip {
+  border: 1px solid var(--border-2);
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: .25rem .7rem;
+  font-size: .82rem;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.clp-chip:hover { background: var(--hover-wash); color: var(--text-1); }
+.clp-chip--on {
+  background: var(--gold-wash);
+  border-color: var(--border-gold);
+  color: var(--accent-text);
+}
+.clp-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.search__clear { margin-inline-start: auto; }
+
+.search__results { gap: var(--sp-2); }
+.search__result { padding: var(--sp-3); }
+.search__result-head {
+  display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap;
+}
+.search__result-title { color: var(--text-1); font-weight: 500; text-decoration: none; }
+.search__result-title:hover { color: var(--accent-text); text-decoration: underline; }
+/* Honest about having nowhere to go: a dead link that looks live is worse. */
+.search__result-title--flat { color: var(--text-2); font-weight: 400; }
+.search__result-when { margin-inline-start: auto; color: var(--text-3); font-size: .8rem; }
+.search__result-snippet {
+  margin: var(--sp-1) 0 0;
+  color: var(--text-2);
+  font-size: .88rem;
+  line-height: 1.5;
+}
+
+/* ── Watches ────────────────────────────────────────────────────────────────
+   The screen exists to separate two silences: a watch that has looked forty
+   times and found nothing, and one that has been failing since Tuesday. Every
+   rule here serves that distinction.                                        */
+
+.watch-list { gap: var(--sp-3); }
+.watch { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+/* A broken watch is the only thing on this screen that needs doing something
+   about, so it carries an edge the eye finds before it reads anything. */
+.watch--broken { border-inline-start: 3px solid var(--danger); }
+
+.watch__head { display: flex; gap: var(--sp-3); align-items: flex-start; }
+.watch__what { flex: 1; min-width: 0; }
+.watch__url {
+  color: var(--text-1);
+  font-family: var(--font-data);
+  font-size: .9rem;
+  word-break: break-all;
+}
+.watch__for { margin: var(--sp-1) 0 0; color: var(--text-2); font-size: .88rem; }
+
+.watch__facts { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin: 0; }
+.watch__facts div { display: flex; flex-direction: column; gap: 2px; }
+.watch__facts dt {
+  color: var(--text-3); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
+}
+.watch__facts dd { margin: 0; color: var(--text-1); font-size: .9rem; }
+
+.watch__error {
+  display: flex; gap: var(--sp-2); align-items: flex-start;
+  margin: 0; padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-2); border-radius: var(--r-md);
+  color: var(--danger); font-size: .86rem;
+}
+.watch__error-icon { flex: none; display: inline-flex; }
+
+.watch__actions { display: flex; gap: var(--sp-2); }
+
+/* The boring checks are the point — a row of quiet marks is the evidence that
+   silence means "nothing happened" rather than "nothing ran". */
+.watch__history { display: flex; flex-direction: column; gap: var(--sp-3); }
+.watch__ticks { display: flex; gap: 3px; flex-wrap: wrap; }
+.watch__tick { width: 6px; height: 16px; border-radius: 2px; background: var(--surface-3); }
+.watch__tick--fired { background: var(--accent); }
+.watch__tick--failed { background: var(--danger); }
+
+.watch__events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.watch__event { display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap; font-size: .86rem; }
+.watch__event-when { color: var(--text-3); }
+.watch__event-detail { color: var(--text-2); }
+.watch__event--quiet { color: var(--text-3); font-style: italic; }
+.watch__history-empty { margin: 0; color: var(--text-3); font-size: .86rem; }

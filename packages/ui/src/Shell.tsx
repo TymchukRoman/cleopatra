@@ -23,6 +23,8 @@ import { TasksView } from './views/TasksView.js';
 import { LogsView } from './views/LogsView.js';
 import { JobsView } from './views/JobsView.js';
 import { MemoryView } from './views/MemoryView.js';
+import { WatchesView } from './views/WatchesView.js';
+import { SearchView } from './views/SearchView.js';
 import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
 import { Orb, orbState } from './design/Orb.js';
@@ -132,7 +134,15 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
         case 'watch':
           await agenda.addTracker({ kind: 'watch', what: action.payload });
           onClose();
-          go('jobs');
+          // Watches have their own screen now, and landing on it is how you find
+          // out that it exists.
+          go('watches');
+          break;
+        case 'search':
+          // No request from here: the view owns the query, the debounce and the
+          // filters, and a second fetch fired by the palette would race it.
+          onClose();
+          go('search', encodeURIComponent(action.payload));
           break;
         case 'ask':
           // Handed over rather than sent from here: the socket lives in Chat,
@@ -412,6 +422,8 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'repos' && (routeId ? <RepoPage id={routeId} /> : <ReposView />)}
           {!booting && view === 'tasks' && <TasksView />}
           {!booting && view === 'jobs' && <JobsView />}
+          {!booting && view === 'watches' && <WatchesView />}
+          {!booting && view === 'search' && <SearchView />}
           {!booting && view === 'memory' && <MemoryView caps={caps} />}
           {!booting && view === 'links' && <LinksView />}
           {!booting && view === 'logs' && <LogsView />}

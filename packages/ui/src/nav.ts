@@ -4,7 +4,7 @@ import { Icon } from './design/icons.js';
 /**
  * Navigation (Design §4, D-20 as amended).
  *
- * Twelve destinations in four groups. "Exactly six" left two specified surfaces
+ * Fourteen destinations in four groups. "Exactly six" left two specified surfaces
  * homeless — job *definitions* (Tasks shows runs) and the Digest, which Home
  * absorbs — and Tools, Repos and Links each earned one by being a feature
  * rather than a panel. Grouping is what keeps twelve scannable; a feature with
@@ -15,15 +15,17 @@ import { Icon } from './design/icons.js';
  * around a piece of work, which may point at several repos, or none. They were
  * briefly the same word and it made both of them unfindable.
  *
- * Routing is a hash, not a router library, with one optional segment for the
- * project page: `#/projects/<id>`. One user, twelve screens, one level of
- * nesting — a router dependency here would be more machinery than navigation.
+ * Routing is a hash, not a router library, with one optional segment used by
+ * the project page (`#/projects/<id>`) and by search (`#/search/<query>`, so a
+ * search survives a reload and can be linked to). One user, fourteen screens,
+ * one level of nesting — a router dependency here would be more machinery than
+ * navigation.
  */
 
 export type ViewId =
-  | 'home' | 'chat' | 'approvals' | 'tools'
+  | 'home' | 'chat' | 'approvals' | 'search' | 'tools'
   | 'projects' | 'repos'
-  | 'tasks' | 'jobs' | 'memory' | 'links' | 'logs'
+  | 'tasks' | 'jobs' | 'watches' | 'memory' | 'links' | 'logs'
   | 'settings';
 
 export type NavGroup = 'Overview' | 'Build' | 'Ledger' | null;
@@ -42,6 +44,15 @@ export interface Destination {
 export const DESTINATIONS: Destination[] = [
   { id: 'home', label: 'Home', group: 'Overview', icon: Icon.home },
   { id: 'chat', label: 'Chat', group: 'Overview', icon: Icon.chat },
+  /**
+   * Search is a destination as well as a keystroke (D-49).
+   *
+   * ⌘K reaches it faster and is how it will mostly be used, but a capability
+   * that exists only as a shortcut is one that half the people who would want it
+   * never discover. It sits under Overview because "where did I put that" is an
+   * overview question, not a ledger one.
+   */
+  { id: 'search', label: 'Search', group: 'Overview', icon: Icon.search },
   { id: 'approvals', label: 'Approvals', group: 'Overview', icon: Icon.seal },
 
   { id: 'projects', label: 'Projects', group: 'Build', icon: Icon.project },
@@ -50,6 +61,15 @@ export const DESTINATIONS: Destination[] = [
 
   { id: 'tasks', label: 'Tasks', group: 'Ledger', icon: Icon.tasks },
   { id: 'jobs', label: 'Jobs', group: 'Ledger', icon: Icon.clock },
+  /**
+   * Watches, out of the tracker list and onto a screen of their own.
+   *
+   * They were a line of text inside Jobs, so there was no way to see when one
+   * last looked or whether it still worked — and the normal state of a working
+   * watch is silence, which is indistinguishable from a broken one without a
+   * place to look.
+   */
+  { id: 'watches', label: 'Watches', group: 'Ledger', icon: Icon.eye },
   { id: 'memory', label: 'Memory', group: 'Ledger', icon: Icon.memory },
   { id: 'links', label: 'Links', group: 'Ledger', icon: Icon.link },
   { id: 'logs', label: 'Logs', group: 'Ledger', icon: Icon.logs },

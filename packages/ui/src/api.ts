@@ -169,6 +169,81 @@ export interface Automation {
   describes: string;
 }
 
+/**
+ * A watch, with how it has been getting on (D-49).
+ *
+ * `health` is computed by the gateway so every surface agrees on what counts as
+ * broken — a watch failing for hours is silent in exactly the way a healthy one
+ * is, and each screen deciding that for itself is how they end up disagreeing.
+ */
+export interface Watch {
+  id: string;
+  url: string;
+  /** What it is waiting for, in the owner's terms. */
+  watchingFor: string;
+  mode: 'page' | 'phrase' | 'number' | 'feed';
+  lastCheckedAt: string | null;
+  consecutiveFailures: number;
+  lastError: string | null;
+  createdAt: string;
+  checks: number;
+  fired: number;
+  failed: number;
+  health: 'ok' | 'new' | 'broken';
+}
+
+export interface WatchCheck {
+  at: string;
+  outcome: string;
+  detail: string | null;
+}
+
+export interface Endpoint {
+  name: string;
+  url: string;
+  method: string;
+  description: string;
+  createdAt: string;
+}
+
+export type SearchKind =
+  | 'link' | 'memory' | 'conversation' | 'activity'
+  | 'tool' | 'automation' | 'watch' | 'audit' | 'task';
+
+export interface SearchResult {
+  kind: SearchKind;
+  title: string;
+  snippet: string;
+  href: string | null;
+  at: string;
+}
+
+/**
+ * One query across everything the owner keeps (D-49).
+ *
+ * Its own group rather than a method on `api`, because it is a different kind
+ * of thing: not a screen's data, but the way you get to any screen's data.
+ */
+export const find = {
+  search: (query: string, kinds?: SearchKind[]) => {
+    const params = new URLSearchParams({ q: query });
+    if (kinds?.length) params.set('kinds', kinds.join(','));
+    return json<{ results: SearchResult[]; query: string }>(`/api/search?${params}`);
+  },
+};
+
+export const watches = {
+  list: () => json<{ watches: Watch[] }>('/api/watches'),
+  history: (id: string) => json<{ history: WatchCheck[] }>(`/api/watches/${id}/history`),
+};
+
+export const endpoints = {
+  list: () => json<{ endpoints: Endpoint[] }>('/api/endpoints'),
+  add: (e: { name: string; url: string; method: string; description: string }) =>
+    json<{ endpoint: Endpoint }>('/api/endpoints', { method: 'POST', body: JSON.stringify(e) }),
+  remove: (name: string) => json<{ ok: true }>(`/api/endpoints/${name}`, { method: 'DELETE' }),
+};
+
 export const agenda = {
   jobs: () => json<{
     jobs: ScheduledJob[]; paused: boolean; trackers: Tracker[]; automations?: Automation[];
@@ -188,8 +263,21 @@ export const agenda = {
   runJob: (name: string) =>
     json<{ activity: Activity }>(`/api/jobs/${name}/run`, { method: 'POST' }),
   dropTracker: (id: string) => json<{ ok: true }>(`/api/trackers/${id}`, { method: 'DELETE' }),
-  /** Set a reminder, follow-up or watch by hand (D-49). */
-  addTracker: (t: { kind: string; what: string; dueAt?: string }) =>
+  /**
+   * Set a reminder, follow-up or watch by hand (D-49).
+   *
+   * `watchFor` says what a watch is waiting for. Omitted, it is the original
+   * whole-page hash — which fires on adverts and datestamps, so the form offers
+   * something better and this stays for the cases where "anything" is right.
+   */
+  addTracker: (t: {
+    kind: string; what: string; dueAt?: string;
+    watchFor?:
+      | { mode: 'page' }
+      | { mode: 'phrase'; op: 'appears' | 'disappears'; phrase: string }
+      | { mode: 'number'; op: 'above' | 'below'; label?: string; threshold: number }
+      | { mode: 'feed' };
+  }) =>
     json<{ tracker: Tracker }>('/api/trackers', { method: 'POST', body: JSON.stringify(t) }),
   memory: () => json<{ namespaces: MemoryNamespace[]; quarantined: number }>('/api/memory'),
   writeProfile: (name: string, content: string) =>

@@ -187,8 +187,8 @@ const INTERACTIONS: Record<string, { view: string; click: string; expect: string
 };
 
 const VIEWS = [
-  'home', 'chat', 'approvals', 'projects', 'repos', 'tools',
-  'tasks', 'jobs', 'memory', 'links', 'logs', 'settings',
+  'home', 'chat', 'approvals', 'search', 'projects', 'repos', 'tools',
+  'tasks', 'jobs', 'watches', 'memory', 'links', 'logs', 'settings',
   ...Object.keys(INTERACTIONS),
 ];
 

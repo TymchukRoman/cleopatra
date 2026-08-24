@@ -73,6 +73,8 @@ import { SkillLibrary } from './quality/skills.js';
 import { TrackerBook } from './jobs/followups.js';
 import { resolveSync, type StorageSync } from './sync/storage-sync.js';
 import { readPreferences, writePreferences, digestExpression } from './store/preferences.js';
+import { search, searchMemory, type ResultKind } from './store/search.js';
+import { NAMESPACES, type NamespaceName } from './memory/memory-store.js';
 import { Agent } from './agent/agent.js';
 import { ApprovalFlow } from './agent/approval-flow.js';
 import { Scheduler } from './agent/scheduler.js';
@@ -1354,6 +1356,58 @@ export class Gateway {
      * that the callable set is one a person chose — and a file is a thing you
      * edit once and forget you edited.
      */
+    /**
+     * One query across everything the owner keeps (D-49).
+     *
+     * There was no search anywhere: memory, links, activities, conversations,
+     * tools, automations, watches and the ledger were all
+     * reverse-chronological-or-nothing. A workspace whose answer to "where did I
+     * put that" is "scroll" quietly stops being used for anything you might need
+     * back.
+     */
+    app.get('/api/search', async (req) => {
+      const q = req.query as { q?: string; kinds?: string; limit?: string };
+      const query = (q.q ?? '').trim();
+      if (query.length < 2) return { results: [], query };
+
+      const kinds = q.kinds
+        ? q.kinds.split(',').map((k) => k.trim()).filter(Boolean) as ResultKind[]
+        : undefined;
+      const limit = Math.min(Number(q.limit) || 40, 100);
+
+      const results = search(store, query, { ...(kinds ? { kinds } : {}), limit });
+
+      /**
+       * Memory is merged in rather than searched inside `search`.
+       *
+       * It lives on the filesystem, not in the database, so keeping it out
+       * leaves that function a pure fan-out over SQLite and testable without a
+       * memory directory. Quarantine is excluded by `searchMemory` itself —
+       * that namespace is untrusted-derived, `/api/memory` already refuses to
+       * list it, and a search box that surfaced it would be a hole in exactly
+       * the control the namespace is.
+       */
+      if (!kinds || kinds.includes('memory')) {
+        const documents: {
+          namespace: string; name: string; content: string; updatedAt: string;
+        }[] = [];
+
+        for (const namespace of Object.keys(NAMESPACES) as NamespaceName[]) {
+          for (const name of memory.list(namespace)) {
+            const read = memory.readSafe(namespace, name);
+            if (!read.ok || !read.content) continue;
+            documents.push({
+              namespace, name, content: read.content, updatedAt: new Date().toISOString(),
+            });
+          }
+        }
+        results.push(...searchMemory(documents, query));
+        results.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+      }
+
+      return { results: results.slice(0, limit), query };
+    });
+
     app.get('/api/endpoints', async () => ({ endpoints: deps.endpointBook.list() }));
 
     app.post('/api/endpoints', async (req, reply) => {

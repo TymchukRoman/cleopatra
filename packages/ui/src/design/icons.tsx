@@ -43,6 +43,19 @@ export const Icon = {
   home: ({ size }: IconProps = {}) => (
     <Glyph size={size}><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1Z" /></Glyph>
   ),
+  search: ({ size }: IconProps = {}) => (
+    <Glyph size={size}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.6-3.6" />
+    </Glyph>
+  ),
+  /** The eye of Horus, plainly: watching is half of what she does. */
+  eye: ({ size }: IconProps = {}) => (
+    <Glyph size={size}>
+      <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </Glyph>
+  ),
   chat: ({ size }: IconProps = {}) => (
     <Glyph size={size}><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-5.5A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8Z" /></Glyph>
   ),
