@@ -1187,3 +1187,56 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .watch__event-detail { color: var(--text-2); }
 .watch__event--quiet { color: var(--text-3); font-style: italic; }
 .watch__history-empty { margin: 0; color: var(--text-3); font-size: .86rem; }
+
+/* ── The digest archive ─────────────────────────────────────────────────────
+   A quiet morning is most mornings, and it is evidence rather than absence —
+   so it is drawn as a real row, dimmed, not hidden.                         */
+
+.digest-list { gap: var(--sp-3); }
+.digest { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
+.digest--quiet { opacity: .72; }
+
+.digest__head { display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap; }
+.digest__day { font-family: var(--font-display); font-size: 1.02rem; color: var(--text-1); }
+.digest__when { color: var(--text-3); font-size: .8rem; }
+.digest__head > .clp-badge { margin-inline-start: auto; }
+
+.digest__items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.digest__item {
+  position: relative; padding-inline-start: var(--sp-4);
+  color: var(--text-1); font-size: .92rem; line-height: 1.5;
+}
+.digest__item::before {
+  content: '•'; position: absolute; inset-inline-start: 0; color: var(--accent);
+}
+.digest__nothing { margin: 0; color: var(--text-3); font-size: .9rem; font-style: italic; }
+.digest__footer { margin: 0; color: var(--text-3); font-size: .78rem; }
+
+/* ── Filtering and acting on a list in bulk ─────────────────────────────────
+   A grouped list is scannable at thirty and a wall at three hundred.        */
+
+.link-filters {
+  display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center;
+  margin-block-end: var(--sp-4);
+}
+.link-filters__text { flex: 1 1 16rem; min-width: 12rem; }
+.link-filters__tags { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.link-filters__count { color: var(--text-3); font-size: .8rem; margin-inline-start: auto; }
+
+/* Appears only with a selection: a permanent toolbar of actions that need one
+   is a row of disabled buttons, which reads as broken rather than unavailable. */
+.link-bulk {
+  display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center;
+  padding: var(--sp-3);
+  margin-block-end: var(--sp-4);
+  background: var(--gold-wash);
+  border: 1px solid var(--border-gold);
+  border-radius: var(--r-md);
+  animation: clp-rise var(--dur-1) var(--ease-out);
+}
+.link-bulk__count { color: var(--accent-text); font-size: .86rem; font-weight: 500; }
+.link-bulk__tag { display: flex; gap: var(--sp-2); align-items: center; flex: 1 1 18rem; }
+.link-bulk__tag .clp-input { flex: 1; }
+
+.link-select { accent-color: var(--accent); flex: none; cursor: pointer; }
+.link-list > li.is-selected { background: var(--gold-wash); border-radius: var(--r-sm); }

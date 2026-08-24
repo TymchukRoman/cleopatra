@@ -1408,6 +1408,16 @@ export class Gateway {
       return { results: results.slice(0, limit), query };
     });
 
+    /**
+     * The digest archive (D-49).
+     *
+     * It was composed daily and thrown at a chat channel, which is not a record:
+     * "what did she tell me on Tuesday" had no answer. The quiet mornings are
+     * included and marked as such — they are most of them, and they are the
+     * evidence the monitoring is working.
+     */
+    app.get('/api/digests', async () => ({ digests: store.listDigests(30) }));
+
     app.get('/api/endpoints', async () => ({ endpoints: deps.endpointBook.list() }));
 
     app.post('/api/endpoints', async (req, reply) => {

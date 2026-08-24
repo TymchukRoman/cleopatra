@@ -4,7 +4,7 @@ import { Icon } from './design/icons.js';
 /**
  * Navigation (Design §4, D-20 as amended).
  *
- * Fourteen destinations in four groups. "Exactly six" left two specified surfaces
+ * Fifteen destinations in four groups. "Exactly six" left two specified surfaces
  * homeless — job *definitions* (Tasks shows runs) and the Digest, which Home
  * absorbs — and Tools, Repos and Links each earned one by being a feature
  * rather than a panel. Grouping is what keeps twelve scannable; a feature with
@@ -17,7 +17,7 @@ import { Icon } from './design/icons.js';
  *
  * Routing is a hash, not a router library, with one optional segment used by
  * the project page (`#/projects/<id>`) and by search (`#/search/<query>`, so a
- * search survives a reload and can be linked to). One user, fourteen screens,
+ * search survives a reload and can be linked to). One user, fifteen screens,
  * one level of nesting — a router dependency here would be more machinery than
  * navigation.
  */
@@ -25,7 +25,7 @@ import { Icon } from './design/icons.js';
 export type ViewId =
   | 'home' | 'chat' | 'approvals' | 'search' | 'tools'
   | 'projects' | 'repos'
-  | 'tasks' | 'jobs' | 'watches' | 'memory' | 'links' | 'logs'
+  | 'tasks' | 'jobs' | 'watches' | 'digest' | 'memory' | 'links' | 'logs'
   | 'settings';
 
 export type NavGroup = 'Overview' | 'Build' | 'Ledger' | null;
@@ -70,6 +70,16 @@ export const DESTINATIONS: Destination[] = [
    * place to look.
    */
   { id: 'watches', label: 'Watches', group: 'Ledger', icon: Icon.eye },
+  /**
+   * The digest archive, under Ledger because that is what it is.
+   *
+   * Home absorbs *today's* digest, which is why this destination did not exist:
+   * the header above used to say the Digest was homeless and Home took it in.
+   * That is still true for today's. What was missing is every other day — a
+   * message scrolled past at 07:30 is not a record, and the quiet mornings,
+   * which are most of them, left no trace at all.
+   */
+  { id: 'digest', label: 'Mornings', group: 'Ledger', icon: Icon.sun },
   { id: 'memory', label: 'Memory', group: 'Ledger', icon: Icon.memory },
   { id: 'links', label: 'Links', group: 'Ledger', icon: Icon.link },
   { id: 'logs', label: 'Logs', group: 'Ledger', icon: Icon.logs },

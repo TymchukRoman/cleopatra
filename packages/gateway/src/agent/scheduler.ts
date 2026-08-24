@@ -267,6 +267,23 @@ ${text}` }, 'automation');
       if (deps.store.getSetting('digest.paused') === 'true') return;
 
       const digest = composeDigest(this.digestInput());
+
+      /**
+       * Recorded before the decision to send, including the quiet ones (D-49).
+       *
+       * A quiet digest is still not *sent* — a daily message that is usually
+       * empty trains the owner to stop reading it, and then the one that matters
+       * is missed too. But it is kept, because "nothing happened on eleven of
+       * the last fourteen mornings" is the evidence that the silence is the
+       * monitoring working rather than the monitoring broken.
+       */
+      deps.store.putDigest({
+        items: digest.items,
+        footer: digest.footer,
+        quiet: digest.quiet,
+        delivered: !digest.quiet,
+      });
+
       if (digest.quiet) {
         deps.log.info('digest had nothing worth saying; not sending');
         return;

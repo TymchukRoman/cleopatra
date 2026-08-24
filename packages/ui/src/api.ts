@@ -232,6 +232,20 @@ export const find = {
   },
 };
 
+export interface DigestRow {
+  id: string;
+  at: string;
+  items: { priority: number; text: string }[];
+  footer: string;
+  /** True when there was genuinely nothing worth saying. Most mornings. */
+  quiet: boolean;
+  delivered: boolean;
+}
+
+export const digests = {
+  list: () => json<{ digests: DigestRow[] }>('/api/digests'),
+};
+
 export const watches = {
   list: () => json<{ watches: Watch[] }>('/api/watches'),
   history: (id: string) => json<{ history: WatchCheck[] }>(`/api/watches/${id}/history`),

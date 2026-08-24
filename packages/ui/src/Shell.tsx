@@ -25,6 +25,7 @@ import { JobsView } from './views/JobsView.js';
 import { MemoryView } from './views/MemoryView.js';
 import { WatchesView } from './views/WatchesView.js';
 import { SearchView } from './views/SearchView.js';
+import { DigestView } from './views/DigestView.js';
 import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
 import { Orb, orbState } from './design/Orb.js';
@@ -423,6 +424,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'tasks' && <TasksView />}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'watches' && <WatchesView />}
+          {!booting && view === 'digest' && <DigestView />}
           {!booting && view === 'search' && <SearchView />}
           {!booting && view === 'memory' && <MemoryView caps={caps} />}
           {!booting && view === 'links' && <LinksView />}

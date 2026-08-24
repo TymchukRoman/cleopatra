@@ -550,6 +550,28 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_activities_task ON activities(task_id);
     `,
   },
+  {
+    version: 16,
+    sql: `
+      -- The digest, kept (D-49).
+      --
+      -- It was composed each morning, thrown at Telegram, and forgotten. A
+      -- message you scrolled past at 07:30 is not a record: "what did she tell
+      -- me on Tuesday" had no answer, and the quiet mornings — the ones that
+      -- prove the monitoring is working rather than merely silent — left no
+      -- trace at all.
+      CREATE TABLE digests (
+        id        TEXT PRIMARY KEY,
+        at        TEXT NOT NULL,
+        -- JSON DigestItem[]. Empty on a quiet morning, which is a real outcome.
+        items     TEXT NOT NULL,
+        footer    TEXT NOT NULL,
+        quiet     INTEGER NOT NULL DEFAULT 0,
+        delivered INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX idx_digests_at ON digests(at DESC);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -1410,6 +1432,49 @@ export class Store {
       consecutiveFailures: Number(r['consecutive_failures'] ?? 0),
       lastError: (r['last_error'] as string | null) ?? null,
     }));
+  }
+
+  // ---- the digest archive ---------------------------------------------------
+
+  /**
+   * Every morning, including the quiet ones.
+   *
+   * A quiet digest is deliberately not *sent* — a daily message that is usually
+   * empty trains the owner to stop reading it. It is still recorded, because
+   * "nothing happened on eleven of the last fourteen mornings" is the evidence
+   * that the silence is working rather than broken.
+   */
+  putDigest(d: {
+    items: { priority: number; text: string }[];
+    footer: string; quiet: boolean; delivered: boolean;
+  }): string {
+    const id = randomUUID();
+    this.db.prepare(`
+      INSERT INTO digests (id, at, items, footer, quiet, delivered)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, now(), JSON.stringify(d.items), d.footer, d.quiet ? 1 : 0, d.delivered ? 1 : 0);
+    return id;
+  }
+
+  listDigests(limit = 30): {
+    id: string; at: string; items: { priority: number; text: string }[];
+    footer: string; quiet: boolean; delivered: boolean;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT * FROM digests ORDER BY at DESC LIMIT ?')
+      .all(limit) as Record<string, unknown>[];
+
+    return rows.map((r) => {
+      const items = safeParse(String(r['items'] ?? '[]'));
+      return {
+        id: String(r['id']),
+        at: String(r['at']),
+        items: Array.isArray(items) ? items as { priority: number; text: string }[] : [],
+        footer: String(r['footer'] ?? ''),
+        quiet: Number(r['quiet']) === 1,
+        delivered: Number(r['delivered']) === 1,
+      };
+    });
   }
 
   // ---- held notifications ---------------------------------------------------

@@ -36,7 +36,7 @@ const AXE_SOURCE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 /** Every destination, since the one nobody opens is the one that rots. */
 const VIEWS = [
   'home', 'chat', 'approvals', 'search', 'projects', 'repos', 'tools',
-  'tasks', 'jobs', 'watches', 'memory', 'links', 'logs', 'settings',
+  'tasks', 'jobs', 'watches', 'digest', 'memory', 'links', 'logs', 'settings',
 ];
 
 const PORT = 8811;
