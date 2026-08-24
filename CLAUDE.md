@@ -1,7 +1,16 @@
 # Cleopatra
 
-Single-user, self-hosted personal AI agent. Native Windows service, Claude Code CLI
-as the engine, Telegram + Discord as the interface, neon Control UI.
+Single-user, self-hosted **personal AI workspace**. Native Windows service, Claude
+Code CLI as the engine, Telegram + Discord as the interface, a dark Control UI.
+
+**What it is for (D-49).** Automations that run without being asked, monitoring
+that notices things first, and quick access to everything the owner keeps. The
+three nouns are **automate, monitor, reach** — a feature that is none of them
+needs a reason.
+
+Working in repositories is one capability among several. It is built, it works,
+and it is *not* the point of the product: effort goes to daily work unless
+something in the crew is broken.
 
 ## Documents — read before changing behaviour
 

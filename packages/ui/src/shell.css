@@ -633,3 +633,169 @@
 .engine-switch__option:disabled { color: var(--text-3); cursor: not-allowed; }
 /* What it costs, on the control that spends it. */
 .engine-switch__cost { flex: none; font-size: 11px; color: var(--text-3); }
+
+/* ── the brain (D-45, D-49) ────────────────────────────────────── */
+
+/* Asked for three times. The first two attempts produced a 148px disc because
+   "glowing neural tangle" read as the neon vocabulary D-45 retired — but what
+   D-45 retired was lapis-on-void, not luminosity. Royal gold on obsidian IS warm
+   light on a dark ground, which is what the references are made of. */
+.brain { position: relative; display: inline-flex; align-items: center; justify-content: center; --brain-hue: var(--accent); }
+
+/* Two washes: a wide bloom for atmosphere and a tight core so the centre has
+   somewhere to be brightest. One gradient cannot do both without going muddy. */
+.brain__wash {
+  position: absolute; inset: -18%; border-radius: var(--r-full); pointer-events: none;
+  background:
+    radial-gradient(closest-side,
+      color-mix(in oklab, var(--brain-hue) 26%, transparent) 0%,
+      color-mix(in oklab, var(--brain-hue) 8%, transparent) 48%,
+      transparent 72%),
+    radial-gradient(closest-side at 50% 55%,
+      color-mix(in oklab, var(--brain-hue) 34%, transparent) 0%,
+      transparent 40%);
+  animation: brain-breath 7s var(--ease-in-out) infinite;
+}
+
+.brain__svg { position: relative; width: 100%; height: 100%; overflow: visible; }
+
+.brain__synapse {
+  fill: none;
+  stroke: color-mix(in oklab, var(--brain-hue) 45%, transparent);
+  stroke-width: .7;
+  stroke-linecap: round;
+}
+
+/* A signal travelling the path, drawn as a short lit dash chasing along it.
+   `stroke-dashoffset` is the only way to do this that stays one element. */
+.brain__synapse[data-live='true'] {
+  stroke: var(--brain-hue);
+  stroke-width: 1.1;
+  stroke-dasharray: 8 46;
+  animation: brain-signal 2.8s linear infinite;
+  filter: drop-shadow(0 0 2px color-mix(in oklab, var(--brain-hue) 70%, transparent));
+}
+
+.brain__node {
+  fill: color-mix(in oklab, var(--brain-hue) 55%, var(--surface));
+  stroke: var(--brain-hue);
+  stroke-width: .5;
+  animation: brain-twinkle 4.2s var(--ease-in-out) infinite;
+}
+/* Hubs read brighter, which is what gives the shape a hierarchy instead of a
+   uniform speckle. */
+.brain__node[data-hub='true'] {
+  fill: var(--brain-hue);
+  filter: drop-shadow(0 0 3px color-mix(in oklab, var(--brain-hue) 65%, transparent));
+}
+
+.brain__stem { stroke: color-mix(in oklab, var(--brain-hue) 50%, transparent); stroke-width: 1.4; stroke-linecap: round; }
+
+/* States: the same five the orb encodes, and each differs in more than tempo so
+   they survive `prefers-reduced-motion` (D-19 §2). */
+.brain[data-state='idle']     { --brain-hue: var(--accent); }
+.brain[data-state='thinking'] { --brain-hue: var(--accent-hover); }
+.brain[data-state='awaiting'] { --brain-hue: var(--accent); }
+.brain[data-state='failed']   { --brain-hue: var(--danger); }
+.brain[data-state='offline']  { --brain-hue: var(--text-disabled); }
+
+.brain[data-state='thinking'] .brain__wash { animation-duration: 3s; }
+.brain[data-state='thinking'] .brain__synapse[data-live='true'] { animation-duration: 1.5s; }
+
+/* Waiting on a person: the whole shape pulses together rather than faster.
+   Urgency is a different motion, not a quicker one. */
+.brain[data-state='awaiting'] .brain__wash { animation-duration: 2.2s; }
+.brain[data-state='awaiting'] .brain__node[data-hub='true'] { animation: brain-insist 2.2s var(--ease-in-out) infinite; }
+
+/* Broken and stopped never animate. Something wrong that shimmers pleasantly is
+   the interface lying about its own state. */
+.brain[data-state='failed'] .brain__synapse { stroke-dasharray: 2 4; }
+.brain[data-state='failed'] .brain__wash,
+.brain[data-state='offline'] .brain__wash { animation: none; }
+.brain[data-state='offline'] .brain__wash { opacity: 0; }
+.brain[data-state='offline'] .brain__node { animation: none; fill: var(--surface-3); }
+.brain[data-state='offline'] .brain__synapse { stroke: var(--border-2); }
+
+@keyframes brain-breath {
+  0%, 100% { opacity: .55; transform: scale(.97); }
+  50%      { opacity: 1;   transform: scale(1.03); }
+}
+@keyframes brain-signal { from { stroke-dashoffset: 54; } to { stroke-dashoffset: 0; } }
+@keyframes brain-twinkle { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@keyframes brain-insist {
+  0%, 100% { opacity: .5; r: 2.4; }
+  50%      { opacity: 1;  r: 3.4; }
+}
+
+/* Papyrus. A bloom tuned for a dark ground reads as a smudge on a bright one, so
+   the wash collapses to a faint tint and the lines carry the weight instead —
+   the same reasoning the orb uses, applied to a bigger object. */
+:root[data-theme='light'] .brain__wash {
+  background: radial-gradient(closest-side,
+    color-mix(in oklab, var(--brain-hue) 16%, transparent) 0%, transparent 68%);
+}
+:root[data-theme='light'] .brain__synapse { stroke-width: .9; stroke: color-mix(in oklab, var(--brain-hue) 60%, transparent); }
+:root[data-theme='light'] .brain__node { stroke-width: .7; }
+:root[data-theme='light'] .brain__synapse[data-live='true'] { filter: none; stroke-width: 1.3; }
+:root[data-theme='light'] .brain__node[data-hub='true'] { filter: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .brain__wash,
+  .brain__node,
+  .brain__synapse[data-live='true'] { animation: none !important; }
+  /* Lit paths stay lit — the density still says how busy it is, it just is not
+     moving. Reduced motion must not also mean reduced information. */
+  .brain__synapse[data-live='true'] { stroke-dasharray: none; }
+}
+
+/* ── Home's stage: controls, brain, controls (D-49) ────────────── */
+
+/* Three columns with the brain given the middle and the most room. The rails are
+   fixed-width so the centre column keeps its shape as the window changes —
+   a brain that resizes on every drag reads as a loading state. */
+.home__stage {
+  display: grid;
+  grid-template-columns: minmax(180px, 232px) 1fr minmax(180px, 260px);
+  gap: var(--sp-5);
+  align-items: center;
+  min-height: 400px;
+}
+/* Below the measure the rails stack under the brain, which stays first: it is
+   the thing being looked at, and pushing it below two lists to save a scroll
+   would be answering the wrong question. */
+@media (max-width: 1100px) {
+  .home__stage { grid-template-columns: 1fr; }
+  .home__hero { order: -1; }
+  .home__side { flex-direction: row; flex-wrap: wrap; }
+  .home__side .home__act, .home__side .home__now { flex: 1 1 240px; }
+}
+
+.home__side { display: flex; flex-direction: column; gap: var(--sp-2); align-self: center; }
+.home__side-title { color: var(--text-3); margin-bottom: var(--sp-2); }
+
+/* Verbs, not destinations. Left-aligned and quiet: the gold button in the header
+   is the one emphatic control per view, and four more would spend it. */
+.home__act {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  padding: var(--sp-3); text-align: left; cursor: pointer;
+  background: none; border: 1px solid var(--border-2); border-radius: var(--r-md);
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.home__act:hover { background: var(--hover-wash); border-color: var(--border-gold); }
+.home__act:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.home__act-label { font-size: 13px; color: var(--text-1); }
+.home__act-hint { font-size: 11px; color: var(--text-3); }
+
+.home__now {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  padding: var(--sp-3); text-align: left;
+  background: none; border: 0; border-left: 2px solid var(--border-2); border-radius: 0;
+}
+button.home__now { cursor: pointer; }
+button.home__now:hover { background: var(--hover-wash); }
+button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* The one thing here that blocks everything else gets the gold rule. */
+.home__now--urgent { border-left-color: var(--accent); }
+.home__now--quiet .home__now-what { color: var(--text-2); }
+.home__now-what { font-size: 13px; color: var(--text-1); }
+.home__now-detail { font-size: 11px; color: var(--text-3); max-width: 34ch; }

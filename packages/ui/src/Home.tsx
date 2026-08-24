@@ -2,8 +2,11 @@ import type { ReactElement } from 'react';
 import { go } from './nav.js';
 import { Capabilities } from './Capabilities.js';
 import { Sun } from './design/motifs.js';
-import { Orb, ORB_WORDS, orbState } from './design/Orb.js';
+import { ORB_WORDS, orbState } from './design/Orb.js';
+import { Brain } from './design/Brain.js';
 import { useActivities } from './activity.js';
+import { useResource } from './views.js';
+import { agenda } from './api.js';
 import type { CapabilityReport, Health, Summary, Activity } from './api.js';
 
 /**
@@ -133,6 +136,98 @@ function Rail({ activities }: { activities: Activity[] }): ReactElement | null {
   );
 }
 
+/**
+ * The left rail: the verbs (D-49).
+ *
+ * Automate, monitor, reach — written as things you do rather than places you
+ * go, because a dashboard whose controls are all nouns makes you translate
+ * "I want to be reminded" into "Jobs" before you can act.
+ *
+ * Four, not eight. A rail of every destination is the sidebar again, and the
+ * sidebar is already there.
+ */
+const DO_ACTIONS: { label: string; hint: string; onSelect: () => void }[] = [
+  { label: 'Ask her something', hint: 'chat, with tools', onSelect: () => go('chat') },
+  { label: 'Automate something', hint: 'runs on a schedule', onSelect: () => go('jobs') },
+  { label: 'Watch something', hint: 'tell me when it changes', onSelect: () => go('jobs') },
+  { label: 'Keep a link', hint: 'filed for you', onSelect: () => go('links') },
+];
+
+/** When a scheduled job is next due, in words. */
+function until(iso: string | null): string {
+  if (!iso) return 'not scheduled';
+  const minutes = Math.round((Date.parse(iso) - Date.now()) / 60_000);
+  if (Number.isNaN(minutes)) return 'not scheduled';
+  if (minutes <= 0) return 'due now';
+  if (minutes < 60) return `in ${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `in ${hours}h` : `in ${Math.round(hours / 24)}d`;
+}
+
+/**
+ * The right rail: what is happening and what is next.
+ *
+ * Deliberately not the stat tiles again. Those count things; this says what is
+ * *moving* — the running work, the decision that is blocking, and the next
+ * unattended thing that will happen without anyone asking. That last line is the
+ * one that makes the product feel like a workspace rather than a tool: something
+ * is going to happen at 07:30 whether or not you open this.
+ */
+function Now({ running, pendingApprovals }: {
+  running: Activity[];
+  pendingApprovals: number;
+}): ReactElement {
+  const { data } = useResource(() => agenda.jobs());
+
+  const next = (data?.jobs ?? [])
+    .filter((j) => j.nextRun)
+    .sort((a, b) => Date.parse(a.nextRun!) - Date.parse(b.nextRun!))[0];
+  const watching = data?.trackers.length ?? 0;
+
+  return (
+    <>
+      {pendingApprovals > 0 && (
+        <button type="button" className="home__now home__now--urgent" onClick={() => go('approvals')}>
+          <span className="home__now-what">
+            {pendingApprovals} waiting on you
+          </span>
+          <span className="home__now-detail">nothing proceeds until you answer</span>
+        </button>
+      )}
+
+      {running.length > 0 ? (
+        running.slice(0, 3).map((activity) => (
+          <div className="home__now" key={activity.id}>
+            <span className="home__now-what">{activity.label}</span>
+            <span className="home__now-detail">{activity.steps.at(-1)?.text ?? 'starting'}</span>
+          </div>
+        ))
+      ) : (
+        <div className="home__now home__now--quiet">
+          <span className="home__now-what">Nothing running</span>
+          <span className="home__now-detail">she is watching</span>
+        </div>
+      )}
+
+      {/* The unattended half. Without this the workspace looks like it only
+          does things when asked, which is the opposite of the point. */}
+      {next && (
+        <button type="button" className="home__now" onClick={() => go('jobs')}>
+          <span className="home__now-what">Next: {next.name}</span>
+          <span className="home__now-detail">{until(next.nextRun)} · {next.description}</span>
+        </button>
+      )}
+
+      {watching > 0 && (
+        <button type="button" className="home__now" onClick={() => go('jobs')}>
+          <span className="home__now-what">Watching {watching}</span>
+          <span className="home__now-detail">reminders, follow-ups and pages</span>
+        </button>
+      )}
+    </>
+  );
+}
+
 export interface HomeProps {
   health: Health | null;
   summary: Summary | null;
@@ -185,13 +280,27 @@ export function Home(props: HomeProps): ReactElement {
       </header>
 
       <div className="clp-frame home__frame">
-        <div className="clp-frame__inner">
-          {/* The orb at hero scale with its state written beneath it, as
-              Design §8 lays out. A column rather than a row: the orb reading as
-              the hero is the whole point, and beside a paragraph it reads as an
-              illustration next to the real content. */}
+        <div className="clp-frame__inner home__stage">
+          {/* Three columns: what you can start, the brain, what is happening.
+              The verbs on the left and the state on the right are D-49's two
+              halves — reach and monitor — with the thing doing both between
+              them. Below 1100px they stack and the brain stays first. */}
+          <nav className="home__side home__side--do" aria-label="Start something">
+            <span className="clp-caps home__side-title">Start</span>
+            {DO_ACTIONS.map((item) => (
+              <button
+                type="button" key={item.label}
+                className="home__act"
+                onClick={item.onSelect}
+              >
+                <span className="home__act-label">{item.label}</span>
+                <span className="home__act-hint">{item.hint}</span>
+              </button>
+            ))}
+          </nav>
+
           <div className="home__hero">
-            <Orb state={state} size={148} />
+            <Brain state={state} running={running.length} size={340} />
             {/* Colour and motion are never the only channel (D-19 §4). */}
             <div className="orb-state">
               <span className="orb-state__label">{words.label}</span>
@@ -201,11 +310,9 @@ export function Home(props: HomeProps): ReactElement {
                   : words.detail}
               </span>
 
-              {/* Where she is reachable from. System state, so it sits with the
-                  rest of it rather than as a footnote to the activity list. */}
-              {/* Short, because the hero is not the place for a paragraph. The
-                  whole sentence, with what to do about it, is in Settings under
-                  Remote access — which is where you would go to change it. */}
+              {/* Where she is reachable from. Short, because the hero is not the
+                  place for a paragraph — the whole sentence is in Settings under
+                  Remote access, which is where you would go to change it. */}
               {health && (
                 <span className="orb-state__bind clp-num">
                   {health.bind.tailscaleRefused || health.bind.restartPending
@@ -215,6 +322,11 @@ export function Home(props: HomeProps): ReactElement {
               )}
             </div>
           </div>
+
+          <aside className="home__side home__side--now" aria-label="What is happening">
+            <span className="clp-caps home__side-title">Now</span>
+            <Now running={running} pendingApprovals={pendingApprovals} />
+          </aside>
         </div>
       </div>
 

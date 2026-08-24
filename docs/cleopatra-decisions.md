@@ -1396,3 +1396,43 @@ plaintext database holds everything ever said, and D-06's reasoning about what
 goes to a remote in the clear applies to it exactly.
 
 ---
+
+## What Cleopatra is
+
+### D-49 — Cleopatra is an AI workspace, not a coding assistant **[settled]**
+
+**Decision.** The product is a **personal AI workspace**: automations that run
+without being asked, monitoring that notices things first, and quick access to
+everything the owner keeps. Working in repositories is one capability among
+several, not the point of the product.
+
+Concretely, this orders the work:
+
+- **Automations, monitoring, quick access are the primary surface.** Scheduled
+  jobs, watchers, reminders, follow-ups, the digest, links, memory, capture.
+- **Chat is the way in**, not a feature beside the others.
+- **The repo crew stays and stops growing.** It is good, and it is done. Effort
+  goes elsewhere unless something is broken.
+
+**Because.** The build drifted. The last several rounds of work went almost
+entirely into the coding crew — roles, handoffs, plans, sessions, transcripts —
+because that is the part with the most obvious machinery and the most satisfying
+tests. Meanwhile the things the owner actually opens the dashboard for every day
+got a list view and a table.
+
+That drift is easy to keep making, because "improve the agent crew" always has an
+obvious next task and "make daily work easier" does not. Writing it down is the
+only thing that stops it: a decision that says *where effort goes* is worth more
+here than one that says what exists.
+
+The name is a hint the product had stopped taking. A workspace is somewhere you
+keep things and get things done — not a tool you point at a repository.
+
+**Costs.**
+- Some coding-crew work now reads as out of scope that would previously have read
+  as obvious. That is the decision working, not a gap.
+- "Workspace" is a wide brief and invites sprawl. The three nouns —
+  **automate, monitor, reach** — are the test: a feature that is none of them
+  needs a reason.
+
+---
