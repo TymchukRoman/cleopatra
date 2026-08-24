@@ -835,3 +835,13 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 /* A paused automation still reads as present — greyed, not hidden, because the
    reason to look at this table is usually to turn one back on. */
 .clp-table tr[data-off='true'] td { opacity: .5; }
+
+/* ── the palette does things now (D-49) ────────────────────────── */
+
+/* The verb, so a list mixing "keep this link" with "go to Jobs" reads as two
+   kinds of thing rather than one confusing one. */
+.palette__verb { flex: none; width: 44px; color: var(--text-3); font-size: 10px; }
+.clp-menu__item { display: flex; align-items: baseline; gap: var(--sp-3); }
+.palette__rule { height: 1px; background: var(--border-2); margin: var(--sp-2) 0; }
+.palette__none { margin: 0; padding: var(--sp-3); font-size: 13px; color: var(--text-3); }
+.palette__error { margin: 0; padding: 0 var(--sp-3) var(--sp-3); }

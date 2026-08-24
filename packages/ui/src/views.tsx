@@ -4,6 +4,7 @@ import {
   type CapabilityReport, type TaskRow, type AuditEntry, type MemoryDocument,
 } from './api.js';
 import { Icon } from './design/icons.js';
+import { takeHandoff } from './palette-actions.js';
 import { Sun } from './design/motifs.js';
 
 /**
@@ -338,7 +339,9 @@ function AutomationAdd({ onAdded }: { onAdded: () => void }): ReactElement {
  */
 function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
   const [kind, setKind] = useState<'reminder' | 'follow-up' | 'watch'>('reminder');
-  const [what, setWhat] = useState('');
+  // Prefilled when ⌘K sent something here. Read once, at mount, so typing over
+  // it is not undone on the next render.
+  const [what, setWhat] = useState(() => takeHandoff('remind') ?? '');
   const [dueAt, setDueAt] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

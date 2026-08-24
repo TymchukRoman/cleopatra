@@ -3,6 +3,7 @@ import { speak, speechSupported, stopSpeaking } from './speech.js';
 import { conversations as api, type Conversation } from './api.js';
 import { Transcript, type TranscriptEvent } from './Transcript.js';
 import { ChatOptions } from './ChatOptions.js';
+import { takeHandoff } from './palette-actions.js';
 import type { RunOptionsChoice } from './api.js';
 import { go } from './nav.js';
 
@@ -227,6 +228,29 @@ export function Chat({ engineReady, conversationId }: {
   }, []);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, doing]);
+
+  /**
+   * A question typed into ⌘K arrives here (D-49).
+   *
+   * Waits for the socket rather than firing on mount: the palette navigates and
+   * the connection opens a moment later, and a send into a socket that is still
+   * connecting is silently dropped. Consumed once — `takeHandoff` clears it — so
+   * it does not re-send on every reconnect.
+   */
+  useEffect(() => {
+    if (link !== 'open' || busy) return;
+    const handed = takeHandoff('chat');
+    if (!handed) return;
+
+    setMessages((prev) => [...prev, { role: 'you', text: handed }, { role: 'cleopatra', text: '' }]);
+    socketRef.current?.send(JSON.stringify({
+      prompt: handed,
+      ...(activeRef.current ? { conversationId: activeRef.current } : {}),
+    }));
+    setBusy(true);
+    setDoing('Starting');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link]);
 
   function send(e: React.FormEvent): void {
     e.preventDefault();

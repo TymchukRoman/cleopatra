@@ -12,6 +12,8 @@ import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { EngineSwitch } from './EngineSwitch.js';
+import { paletteActions, putHandoff, type PaletteAction } from './palette-actions.js';
+import { links as linksApi, agenda } from './api.js';
 import { ProjectsView } from './views/ProjectsView.js';
 import { ReposView } from './views/ReposView.js';
 import { RepoPage } from './views/RepoPage.js';
@@ -63,15 +65,76 @@ function useClosedOnNavigation(close: () => void): void {
 function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
-  const matches = DESTINATIONS.filter((d) =>
+  /**
+   * Doing comes before going.
+   *
+   * The palette used to filter the same twelve destinations already listed down
+   * the left-hand side — a keyboard shortcut for looking at a menu. What a
+   * workspace needs is capture: a link, a thought, a page worth watching, kept
+   * without leaving whatever you were doing (D-49).
+   *
+   * Destinations still match, and come last, because navigating is the thing you
+   * could already do.
+   */
+  const actions = paletteActions(query);
+  const destinations = DESTINATIONS.filter((d) =>
     d.label.toLowerCase().includes(query.toLowerCase()));
+  const total = actions.length + destinations.length;
+
+  async function run(action: PaletteAction): Promise<void> {
+    setBusy(true);
+    setProblem(null);
+    try {
+      switch (action.kind) {
+        case 'link':
+          await linksApi.add(action.payload);
+          onClose();
+          break;
+        case 'watch':
+          await agenda.addTracker({ kind: 'watch', what: action.payload });
+          onClose();
+          go('jobs');
+          break;
+        case 'ask':
+          // Handed over rather than sent from here: the socket lives in Chat,
+          // and a second one opened by the palette would be a second session.
+          putHandoff({ to: 'chat', text: action.payload });
+          onClose();
+          go('chat');
+          break;
+        case 'remind':
+          // No time is guessed. The text is carried to the form and the time is
+          // picked there — one click slower, and never the wrong Thursday.
+          putHandoff({ to: 'remind', text: action.payload });
+          onClose();
+          go('jobs');
+          break;
+      }
+    } catch (err) {
+      // Said here rather than swallowed: the palette closes on success, so if it
+      // is still open something went wrong and it has to say what.
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function choose(index: number): void {
+    const action = actions[index];
+    if (action) { void run(action); return; }
+
+    const destination = destinations[index - actions.length];
+    if (destination) { go(destination.id); onClose(); }
+  }
 
   function onKeyDown(e: React.KeyboardEvent): void {
     if (e.key === 'Escape') { onClose(); return; }
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, matches.length - 1)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, total - 1)); }
     if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
-    if (e.key === 'Enter' && matches[active]) { go(matches[active]!.id); onClose(); }
+    if (e.key === 'Enter') { e.preventDefault(); choose(active); }
   }
 
   return (
@@ -81,35 +144,50 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="Go to"
+        aria-label="Capture or go to"
       >
         <div className="palette__field">
           <input
             className="clp-input"
             autoFocus
             value={query}
-            placeholder="Go to…"
-            aria-label="Search destinations"
+            placeholder="Keep a link, ask something, or go somewhere…"
+            aria-label="Capture or go to"
             onChange={(e) => { setQuery(e.target.value); setActive(0); }}
             onKeyDown={onKeyDown}
           />
         </div>
         <div className="palette__list">
-          {matches.map((d, i) => (
+          {actions.map((action, i) => (
+            <button
+              key={`${action.kind}-${i}`}
+              type="button"
+              className={`clp-menu__item${i === active ? ' is-active' : ''}`}
+              disabled={busy}
+              onClick={() => choose(i)}
+            >
+              <span className="palette__verb clp-caps">{action.kind}</span>
+              {action.label}
+            </button>
+          ))}
+
+          {actions.length > 0 && destinations.length > 0 && <div className="palette__rule" />}
+
+          {destinations.map((d, i) => (
             <button
               key={d.id}
               type="button"
-              className={`clp-menu__item${i === active ? ' is-active' : ''}`}
-              onClick={() => { go(d.id); onClose(); }}
+              className={`clp-menu__item${actions.length + i === active ? ' is-active' : ''}`}
+              onClick={() => choose(actions.length + i)}
             >
-              {d.icon()}
-              <span>{d.label}</span>
+              <span className="palette__verb clp-caps">go</span>
+              {d.label}
             </button>
           ))}
-          {matches.length === 0 && (
-            <div className="palette__none">Nothing matches “{query}”.</div>
-          )}
+
+          {total === 0 && <p className="palette__none">Nothing matches, and nothing to keep.</p>}
         </div>
+        {problem && <p className="clp-field__error palette__error">{problem}</p>}
       </div>
     </div>
   );
