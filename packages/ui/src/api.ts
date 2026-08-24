@@ -54,6 +54,8 @@ export const api = {
   decideApproval: (id: string, decision: 'approve' | 'deny') =>
     json<{ ok: true }>(`/api/approvals/${id}/${decision}`, { method: 'POST', body: JSON.stringify({}) }),
   tasks: () => json<{ tasks: TaskRow[] }>('/api/tasks'),
+  stopTask: (id: string) =>
+    json<{ ok: true }>(`/api/tasks/${id}/stop`, { method: 'POST', body: JSON.stringify({}) }),
   audit: () => json<{ entries: AuditEntry[] }>('/api/audit'),
   secrets: () => json<{ secrets: SecretInfo[] }>('/api/secrets'),
   health: () => json<Health>('/api/health'),
@@ -65,6 +67,22 @@ export const api = {
   signOut: () => json<{ ok: true }>('/api/session', { method: 'DELETE' }),
   setSecret: (name: string, value: string) =>
     json<{ ok: true }>('/api/secrets', { method: 'POST', body: JSON.stringify({ name, value }) }),
+};
+
+export interface Preferences {
+  timezone: string;
+  quietStart: string;
+  quietEnd: string;
+  digestHour: number;
+  digestMinute: number;
+}
+
+export const preferences = {
+  get: () => json<{ preferences: Preferences }>('/api/preferences'),
+  set: (p: Preferences) =>
+    json<{ preferences: Preferences; note: string }>('/api/preferences', {
+      method: 'PUT', body: JSON.stringify(p),
+    }),
 };
 
 export interface ScheduledJob {
@@ -94,7 +112,18 @@ export interface RevertHandle {
 
 export const agenda = {
   jobs: () => json<{ jobs: ScheduledJob[]; paused: boolean; trackers: Tracker[] }>('/api/jobs'),
+  setPaused: (paused: boolean) =>
+    json<{ paused: boolean }>('/api/jobs/pause', {
+      method: 'POST', body: JSON.stringify({ paused }),
+    }),
+  runJob: (name: string) =>
+    json<{ activity: Activity }>(`/api/jobs/${name}/run`, { method: 'POST' }),
+  dropTracker: (id: string) => json<{ ok: true }>(`/api/trackers/${id}`, { method: 'DELETE' }),
   memory: () => json<{ namespaces: MemoryNamespace[]; quarantined: number }>('/api/memory'),
+  writeProfile: (name: string, content: string) =>
+    json<{ ok: true }>(`/api/memory/profile/${name}`, {
+      method: 'PUT', body: JSON.stringify({ content }),
+    }),
   proposals: () => json<{ proposals: Proposal[] }>('/api/proposals'),
   decideProposal: (id: string, decision: 'approve' | 'reject') =>
     json<{ ok: true }>(`/api/proposals/${id}/${decision}`, { method: 'POST', body: JSON.stringify({}) }),

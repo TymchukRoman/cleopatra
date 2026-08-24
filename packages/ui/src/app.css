@@ -71,9 +71,22 @@
   .home__head { flex-direction: column; align-items: stretch; }
 }
 
-/* Ambient motion is a courtesy, not information (Design §12). */
+/* Ambient motion is a courtesy, not information (Design §12).
+ *
+ * Three states, like the theme. The media query decides on its own unless the
+ * owner has said otherwise, and `data-motion="full"` is a real choice rather
+ * than the absence of one — someone on a machine set to reduce must be able to
+ * ask for the orb to breathe here without changing the machine. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  :root:not([data-motion='full']) *,
+  :root:not([data-motion='full']) *::before,
+  :root:not([data-motion='full']) *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
+  }
+}
+:root[data-motion='reduce'] *, :root[data-motion='reduce'] *::before, :root[data-motion='reduce'] *::after,
+:root[data-motion='reduced'] *, :root[data-motion='reduced'] *::before, :root[data-motion='reduced'] *::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
 }
 
 /* ── first run and sign in ─────────────────────────────────────── */

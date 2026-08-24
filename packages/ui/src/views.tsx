@@ -1,5 +1,8 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { api, agenda, Unauthorized, type CapabilityReport, type TaskRow, type AuditEntry } from './api.js';
+import {
+  api, agenda, Unauthorized,
+  type CapabilityReport, type TaskRow, type AuditEntry, type MemoryDocument,
+} from './api.js';
 import { Icon } from './design/icons.js';
 import { Sun } from './design/motifs.js';
 
@@ -101,8 +104,26 @@ function relative(iso: string): string {
   return `${Math.round(h / 24)}d ago`;
 }
 
+/**
+ * Tasks — the record, and the one thing you can do to it (issue 5).
+ *
+ * The page listed five columns and offered no action at all, which made it a
+ * log rather than a screen. The only *honest* action on a task is stopping a
+ * running one: the rest have already happened, and a "retry" that re-ran a
+ * finished side-effect would be a second message sent, not a second attempt.
+ */
 export function TasksView(): ReactElement {
-  const { data, error, loading } = useResource(() => api.tasks());
+  const { data, error, loading, reload } = useResource(() => api.tasks());
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function stop(id: string): Promise<void> {
+    setBusy(id);
+    try {
+      await api.stopTask(id);
+      reload();
+    } catch { /* it finished between the render and the click */ }
+    finally { setBusy(null); }
+  }
 
   if (loading) return <Loading />;
   if (error) return <Failed reason={error} />;
@@ -118,7 +139,7 @@ export function TasksView(): ReactElement {
   return (
     <table className="clp-table">
       <thead>
-        <tr><th>State</th><th>Source</th><th>Started</th><th>Attempts</th><th>Id</th></tr>
+        <tr><th>State</th><th>Source</th><th>Started</th><th>Attempts</th><th>Id</th><th /></tr>
       </thead>
       <tbody>
         {data.tasks.map((t: TaskRow) => (
@@ -128,6 +149,16 @@ export function TasksView(): ReactElement {
             <td className="clp-num">{relative(t.createdAt)}</td>
             <td className="clp-num">{t.attempts}</td>
             <td className="clp-num">{t.id.slice(0, 8)}</td>
+            <td>
+              {['running', 'routing', 'steering'].includes(t.state) && (
+                <button
+                  className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
+                  disabled={busy === t.id} onClick={() => void stop(t.id)}
+                >
+                  Stop
+                </button>
+              )}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -182,22 +213,51 @@ function when(iso: string | null): string {
  * she holding for me". Merging them would bury a reminder among five crons.
  */
 export function JobsView(): ReactElement {
-  const { data, error, loading } = useResource(() => agenda.jobs());
+  const { data, error, loading, reload } = useResource(() => agenda.jobs());
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function act(key: string, run: () => Promise<unknown>): Promise<void> {
+    setBusy(key);
+    try {
+      await run();
+      reload();
+    } finally { setBusy(null); }
+  }
 
   if (loading) return <Loading />;
   if (error) return <Failed reason={error} />;
   if (!data) return <Failed reason="No answer from the gateway." />;
 
+  /**
+   * One wrapper, not a fragment.
+   *
+   * `.app-content > *` centres each direct child inside the measure, and
+   * `.section-title` sets `margin: X 0 Y` — same specificity, later in the
+   * cascade — which zeroes the auto margins on any heading that is a direct
+   * child. The "Waiting on" heading sat two hundred pixels left of the table
+   * above it for exactly that reason.
+   */
   return (
-    <>
+    <div className="stack">
       {data.paused && (
         <div className="clp-alert clp-alert--warn" style={{ marginBottom: 'var(--sp-4)' }}>
           <div className="clp-alert__title">Background work is paused</div>
-          <div>Nothing scheduled will run until you say resume.</div>
+          <div>Nothing scheduled will run until you resume it.</div>
         </div>
       )}
 
-      <h3 className="clp-caps section-title">Schedule</h3>
+      <div className="jobs-head">
+        <h3 className="clp-caps section-title">Schedule</h3>
+        {/* Pausing existed as a chat command and nowhere else, so the one screen
+            listing what runs unattended offered no way to stop it. */}
+        <button
+          className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
+          disabled={busy === 'pause'}
+          onClick={() => void act('pause', () => agenda.setPaused(!data.paused))}
+        >
+          {data.paused ? 'Resume background work' : 'Pause background work'}
+        </button>
+      </div>
       {data.jobs.length === 0 ? (
         <Empty title="Nothing is scheduled">
           The clock is not running. That is a bug rather than a setting — Cleopatra
@@ -206,7 +266,7 @@ export function JobsView(): ReactElement {
       ) : (
         <table className="clp-table">
           <thead>
-            <tr><th>Job</th><th>What it does</th><th>Next</th></tr>
+            <tr><th>Job</th><th>What it does</th><th>Next</th><th /></tr>
           </thead>
           <tbody>
             {data.jobs.map((j) => (
@@ -214,6 +274,17 @@ export function JobsView(): ReactElement {
                 <td className="clp-num">{j.name}</td>
                 <td>{j.description}</td>
                 <td className="clp-num">{when(j.nextRun)}</td>
+                <td>
+                  {/* The moment you want this is right after configuring
+                      something, rather than at seven tomorrow morning. */}
+                  <button
+                    className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
+                    disabled={busy === j.name}
+                    onClick={() => void act(j.name, () => agenda.runJob(j.name))}
+                  >
+                    Run now
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -229,7 +300,7 @@ export function JobsView(): ReactElement {
       ) : (
         <table className="clp-table">
           <thead>
-            <tr><th>Kind</th><th>What</th><th>Due</th></tr>
+            <tr><th>Kind</th><th>What</th><th>Due</th><th /></tr>
           </thead>
           <tbody>
             {data.trackers.map((t) => (
@@ -237,12 +308,92 @@ export function JobsView(): ReactElement {
                 <td><span className={`clp-badge clp-badge--soft ${badgeTone(t.kind)}`} data-state={t.kind}>{t.kind}</span></td>
                 <td>{t.what}</td>
                 <td className="clp-num">{when(t.dueAt)}</td>
+                <td>
+                  <button
+                    className="link-remove" type="button" aria-label={`Drop ${t.what}`}
+                    disabled={busy === t.id}
+                    onClick={() => void act(t.id, () => agenda.dropTracker(t.id))}
+                  >
+                    ×
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-    </>
+    </div>
+  );
+}
+
+/**
+ * The standing profile, editable (issue 5).
+ *
+ * The page said "yours to write" and offered nothing to write with. This is the
+ * one namespace Cleopatra reads and cannot edit, so the owner is the only one
+ * who can put anything in it — and until now the only way was a text editor and
+ * knowing where the state directory lives.
+ */
+function ProfileEditor({ document: doc, onSaved }: {
+  document: MemoryDocument; onSaved: () => void;
+}): ReactElement {
+  const [draft, setDraft] = useState(doc.content ?? '');
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function save(): Promise<void> {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await agenda.writeProfile(doc.name.replace(/\.md$/, ''), draft);
+      setEditing(false);
+      onSaved();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <details>
+        <summary className="clp-num">{doc.name}</summary>
+        {doc.ok
+          ? <pre className="clp-code">{doc.content}</pre>
+          : <p className="clp-field__error">{doc.reason}</p>}
+        <button
+          className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
+          onClick={() => { setDraft(doc.content ?? ''); setEditing(true); }}
+        >
+          Edit
+        </button>
+      </details>
+    );
+  }
+
+  return (
+    <div className="profile-edit">
+      <label className="clp-field">
+        <span className="clp-field__label">{doc.name}</span>
+        <textarea
+          className="clp-input" rows={14} value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      </label>
+      {problem && <p className="clp-field__error">{problem}</p>}
+      <div className="profile-edit__actions">
+        <button className="clp-btn clp-btn--secondary clp-btn--sm" type="button"
+          disabled={busy} onClick={() => void save()}>
+          {busy ? 'Saving…' : 'Save'}
+        </button>
+        <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
+          disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -315,26 +466,41 @@ export function MemoryView({ caps }: { caps: CapabilityReport[] }): ReactElement
         </>
       )}
 
-      {documents.length === 0 && pending.length === 0 ? (
-        <Empty title="Nothing remembered yet">
-          Your standing profile is yours to write; anything she learns about you she
-          proposes first and only keeps once you have approved the diff.
-        </Empty>
-      ) : (
+      {documents.length === 0 && pending.length === 0 && (
+        <p className="muted">
+          Nothing remembered yet. Your standing profile is yours to write — anything
+          she works out about you she proposes first, and keeps only once you have
+          approved the diff.
+        </p>
+      )}
+
+      {(
         memory.data.namespaces.map((ns) => (
           <section key={ns.name} style={{ marginBottom: 'var(--sp-6)' }}>
             <h3 className="clp-caps section-title">{ns.name}</h3>
             <p className="muted">{NAMESPACE_NOTE[ns.name]}</p>
-            {ns.documents.length === 0
-              ? <p className="muted">Empty.</p>
-              : ns.documents.map((doc) => (
-                <details key={doc.name}>
-                  <summary className="clp-num">{doc.name}</summary>
-                  {doc.ok
-                    ? <pre className="clp-code">{doc.content}</pre>
-                    : <p className="clp-field__error">{doc.reason}</p>}
-                </details>
-              ))}
+            {ns.documents.length === 0 && ns.name !== 'profile' && <p className="muted">Empty.</p>}
+
+            {ns.documents.map((doc) => (
+              ns.name === 'profile'
+                ? <ProfileEditor key={doc.name} document={doc} onSaved={memory.reload} />
+                : (
+                  <details key={doc.name}>
+                    <summary className="clp-num">{doc.name}</summary>
+                    {doc.ok
+                      ? <pre className="clp-code">{doc.content}</pre>
+                      : <p className="clp-field__error">{doc.reason}</p>}
+                  </details>
+                )
+            ))}
+
+            {/* An empty profile namespace still needs somewhere to start. */}
+            {ns.name === 'profile' && ns.documents.length === 0 && (
+              <ProfileEditor
+                document={{ name: 'about-you.md', ok: true, content: '', reason: null }}
+                onSaved={memory.reload}
+              />
+            )}
           </section>
         ))
       )}

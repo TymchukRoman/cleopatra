@@ -44,6 +44,8 @@ export interface SchedulerDeps {
   sync: StorageSync;
   log: Logger;
   timezone: string;
+  /** Cron for the digest, built from the owner's preferences. */
+  digestExpression?: string;
 }
 
 export interface ScheduledJob {
@@ -51,6 +53,8 @@ export interface ScheduledJob {
   expression: string;
   description: string;
   cron: Cron;
+  /** Kept so the owner can run it now, out of schedule. */
+  run: () => Promise<void>;
 }
 
 export class Scheduler {
@@ -75,7 +79,28 @@ export class Scheduler {
         }
       })();
     });
-    this.jobs.push({ name, expression, description, cron });
+    this.jobs.push({ name, expression, description, cron, run });
+  }
+
+  /**
+   * Runs a job now, out of schedule (issue 5).
+   *
+   * The Jobs page listed five things that run unattended and offered no way to
+   * make any of them happen — which is exactly the moment you want one, when you
+   * have just configured something and want to know whether it works before
+   * seven tomorrow morning.
+   *
+   * Calls the job's own function rather than `cron.trigger()`: the wrapper in
+   * `add` swallows the error into the log, and a manual run needs to be able to
+   * fail visibly at the caller.
+   */
+  async runNow(name: string): Promise<boolean> {
+    const job = this.jobs.find((j) => j.name === name);
+    if (!job) return false;
+
+    this.deps.store.appendAudit({ taskId: null, action: 'job.ran', detail: { job: name, by: 'owner' } });
+    await job.run();
+    return true;
   }
 
   start(): ScheduledJob[] {
@@ -107,8 +132,8 @@ export class Scheduler {
       }
     });
 
-    /** The morning digest, 07:30 local. Skipped entirely when it is empty. */
-    this.add('digest', '30 7 * * *', 'Morning digest', async () => {
+    /** The morning digest, at the owner's chosen time. Skipped when it is empty. */
+    this.add('digest', this.deps.digestExpression ?? '30 7 * * *', 'Morning digest', async () => {
       if (this.paused()) return;
 
       const health = this.digestHealth();

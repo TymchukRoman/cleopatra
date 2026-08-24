@@ -322,3 +322,21 @@
   .chat-layout { grid-template-columns: 1fr; }
   .chat-list { display: none; }
 }
+
+/* ── jobs, tasks, memory: the actions those pages had none of ─── */
+
+.jobs-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); }
+.jobs-head .section-title { margin-bottom: var(--sp-3); }
+
+.profile-edit { display: flex; flex-direction: column; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+.profile-edit .clp-input { width: 100%; font-family: var(--font-data); font-size: 12px; line-height: 1.6; }
+.profile-edit__actions { display: flex; gap: var(--sp-2); }
+
+/* ── settings ──────────────────────────────────────────────────── */
+
+.settings-block { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5); }
+.settings-block__row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.settings-block__note { font-size: 13px; color: var(--text-2); line-height: 1.6; margin: 0; }
+.settings-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); }
+.settings-grid .clp-field { min-width: 0; }
+.settings-grid .clp-input { width: 100%; }

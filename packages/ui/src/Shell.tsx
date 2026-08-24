@@ -11,7 +11,7 @@ import { LinksView } from './views/LinksView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ProjectsView } from './views/ProjectsView.js';
 import { ReposView } from './views/ReposView.js';
-import { Capabilities } from './Capabilities.js';
+import { SettingsView } from './views/SettingsView.js';
 import { TasksView, LogsView, JobsView, MemoryView, Loading } from './views.js';
 import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
@@ -255,7 +255,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'links' && <LinksView />}
           {!booting && view === 'logs' && <LogsView />}
           {!booting && view === 'settings' && summary && (
-            <Capabilities caps={caps} summary={summary} onChanged={() => void load()} />
+            <SettingsView caps={caps} summary={summary} onChanged={() => void load()} />
           )}
         </main>
       </div>

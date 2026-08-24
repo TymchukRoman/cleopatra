@@ -56,6 +56,7 @@ import { ProposalBook } from './memory/proposals.js';
 import { SkillLibrary } from './quality/skills.js';
 import { TrackerBook } from './jobs/followups.js';
 import { resolveSync, type StorageSync } from './sync/storage-sync.js';
+import { readPreferences, writePreferences, digestExpression } from './store/preferences.js';
 import { Agent } from './agent/agent.js';
 import { ApprovalFlow } from './agent/approval-flow.js';
 import { Scheduler } from './agent/scheduler.js';
@@ -96,8 +97,13 @@ const RUNNER_SETTINGS = resolve(CONFIG_DIR, 'runner-settings.json');
 /** The stdio MCP server `claude` spawns. Lives beside the compiled gateway. */
 const MCP_SERVER_ENTRYPOINT = resolve(CONFIG_DIR, 'dist', 'mcp', 'server.js');
 
-/** Quiet hours and job times are local to the owner, not to UTC (D-19). */
-const DEFAULT_TIMEZONE = 'Europe/Kyiv';
+/**
+ * Quiet hours and job times are local to the owner, not to UTC (D-19).
+ *
+ * The values themselves now live in `store/preferences.ts` and are settable —
+ * they were hardcoded here and in the scheduler, which is what
+ * `cleopatra-decisions.md` had recorded as open since the roadmap.
+ */
 
 export interface GatewayOptions {
   stateDir: string;
@@ -164,7 +170,8 @@ export class Gateway {
     const bus = new EventBus();
     const queue = new TaskQueue(store, bus);
     const capabilities = new CapabilityRegistry();
-    const timezone = store.getSetting('timezone') ?? DEFAULT_TIMEZONE;
+    const prefs = readPreferences(store);
+    const timezone = prefs.timezone;
 
     const telegram = new TelegramAdapter(secrets);
     const discord = new DiscordAdapter(secrets);
@@ -213,7 +220,7 @@ export class Gateway {
 
     const approvals = new ApprovalBook(store, {
       ttlWakingMs: DEFAULT_APPROVAL_TTL_MS,
-      quietHours: { start: '22:00', end: '08:00', timezone },
+      quietHours: { start: prefs.quietStart, end: prefs.quietEnd, timezone },
     });
 
     Gateway.registerCapabilities(capabilities, secrets, telegram, discord, store, sandbox, sync);
@@ -299,6 +306,7 @@ export class Gateway {
 
     const scheduler = new Scheduler({
       store, approvals, approvalFlow, trackers, memory, proposals, notifier, sync, log, timezone,
+      digestExpression: digestExpression(prefs),
     });
 
     const plan = resolveBindAddresses({
@@ -896,6 +904,43 @@ export class Gateway {
     }));
 
     /**
+     * The actions the Jobs page had none of (issue 5).
+     *
+     * Pausing background work existed as a chat command and nowhere else, which
+     * meant the one screen listing what runs unattended offered no way to stop
+     * it. A page that only reports is a page people stop opening.
+     */
+    app.post('/api/jobs/pause', async (req) => {
+      const body = req.body as { paused?: unknown } | undefined;
+      const paused = body?.paused !== false;
+      store.setSetting('paused', paused ? 'true' : 'false');
+      // Resuming clears the digest's own auto-pause too, matching `/resume`:
+      // two different pauses that need two different gestures to lift is a trap.
+      if (!paused) store.setSetting('digest.paused', 'false');
+      store.appendAudit({ taskId: null, action: 'jobs.pause', detail: { paused, by: 'owner' } });
+      return { paused };
+    });
+
+    app.post('/api/jobs/:name/run', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      const activity = activities.run({ kind: 'job', label: `Running ${name}` }, async () => {
+        const ran = await scheduler.runNow(name);
+        if (!ran) throw new Error(`No job called ${name}.`);
+        return { detail: `${name} finished.`, ref: name };
+      });
+      return reply.send({ activity });
+    });
+
+    app.delete('/api/trackers/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!trackers.all().some((t) => t.id === id)) {
+        return reply.code(404).send({ error: 'Nothing outstanding with that id.' });
+      }
+      trackers.satisfy(id);
+      return { ok: true };
+    });
+
+    /**
      * Memory (Blueprint §4).
      *
      * Read-only over HTTP, and quarantine is not listed at all. Rendering
@@ -918,6 +963,42 @@ export class Gateway {
       })),
       quarantined: memory.list('quarantine').length,
     }));
+
+    /**
+     * Writing the standing profile (issue 5).
+     *
+     * The Memory page said "yours to write" and offered no way to write it. This
+     * is the owner's own namespace — the one Cleopatra reads and cannot edit —
+     * so `writer: 'owner'` is the whole point of the call rather than a detail:
+     * the store refuses an agent write to it outright.
+     *
+     * `profile` only. Preferences go through the proposal flow and episodic is
+     * a record of what happened; letting either be overwritten from here would
+     * route around the review that makes them trustworthy.
+     */
+    app.put('/api/memory/profile/:name', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      const body = req.body as { content?: unknown } | undefined;
+      const content = typeof body?.content === 'string' ? body.content : '';
+
+      if (!/^[a-z0-9-]{1,60}$/.test(name)) {
+        return reply.code(400).send({ error: 'A document name is lowercase letters, digits and dashes.' });
+      }
+      if (content.length > 40_000) {
+        return reply.code(400).send({ error: 'That is longer than a standing profile should be.' });
+      }
+
+      try {
+        memory.write('profile', name, content, 'owner');
+        store.appendAudit({
+          taskId: null, action: 'memory.write',
+          detail: { namespace: 'profile', name, bytes: content.length, by: 'owner' },
+        });
+        return { ok: true };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
 
     app.get('/api/proposals', async () => ({
       proposals: proposals.pending().map((p) => ({
@@ -1485,6 +1566,35 @@ export class Gateway {
         return { detail: result.reason };
       });
       return { activity };
+    });
+
+    /**
+     * Preferences (the last of `cleopatra-decisions.md`'s open config items).
+     *
+     * A restart is required for the schedule to move, and the reply says so
+     * rather than letting the owner discover it by the digest arriving at the
+     * old time. Croner holds the expression from construction; rebuilding the
+     * scheduler live to save a restart would be a lot of moving parts for a
+     * setting changed roughly once.
+     */
+    app.get('/api/preferences', async () => ({ preferences: readPreferences(store) }));
+
+    app.put('/api/preferences', async (req, reply) => {
+      try {
+        const preferences = writePreferences(store, req.body);
+        store.appendAudit({ taskId: null, action: 'preferences.set', detail: preferences });
+        return {
+          preferences,
+          restartRequired: true,
+          note: 'Saved. Quiet hours apply now; the digest moves after a restart.',
+        };
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error
+            ? 'That is not a time or a timezone I can use.'
+            : String(err),
+        });
+      }
     });
 
     app.get('/api/secrets', async () => ({

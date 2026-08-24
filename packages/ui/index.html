@@ -17,6 +17,8 @@
         var light = c === 'light'
           || (c !== 'dark' && window.matchMedia('(prefers-color-scheme: light)').matches);
         if (light) document.documentElement.setAttribute('data-theme', 'light');
+        var m = localStorage.getItem('cleo-motion');
+        if (m === 'full' || m === 'reduced') document.documentElement.setAttribute('data-motion', m);
       } catch (e) { /* obsidian is the default; a blocked localStorage is not an error */ }
     </script>
   </head>
