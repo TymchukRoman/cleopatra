@@ -393,3 +393,27 @@
   padding: 0 var(--space-2); cursor: pointer;
 }
 .link-remove:hover { color: var(--text-primary); }
+
+/* ── tools ─────────────────────────────────────────────────────── */
+
+.tool-add { display: flex; gap: var(--space-3); margin-bottom: var(--space-5); }
+.tool-add textarea { flex: 1; resize: vertical; font-family: var(--font-body); }
+
+.tool {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  margin-bottom: var(--space-4);
+  background: var(--bg-surface);
+}
+.tool-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); }
+.tool-name {
+  background: none; border: none; box-shadow: none; padding: 0; cursor: pointer;
+  font-family: var(--font-mono); color: var(--gold-400); font-size: 13px;
+}
+.tool-name:hover { text-decoration: underline; }
+.tool-desc { flex: 1; color: var(--text-secondary); font-size: 13px; }
+
+.tool-run { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); }
+.tool-field { display: flex; flex-direction: column; gap: var(--space-2); }
+.tool-field > span { font-size: 12px; color: var(--text-secondary); }
+.tool-result { display: flex; flex-direction: column; gap: var(--space-2); font-size: 13px; }

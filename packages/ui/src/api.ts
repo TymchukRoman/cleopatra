@@ -116,3 +116,37 @@ export const links = {
     }),
   remove: (id: string) => json<{ ok: true }>(`/api/links/${id}`, { method: 'DELETE' }),
 };
+
+export interface ToolInputSpec {
+  kind: 'file' | 'text' | 'number' | 'select';
+  name: string;
+  label: string;
+  accept?: string;
+  options?: string[];
+}
+
+export interface GeneratedTool {
+  id: string; name: string; description: string;
+  language: 'python' | 'node';
+  inputs: ToolInputSpec[];
+  code: string;
+  produces: 'file' | 'text';
+  createdAt: string;
+}
+
+export interface ToolRunResult {
+  ok: boolean; runId: string; durationMs: number;
+  text?: string; outputPath?: string; error?: string;
+}
+
+export const tools = {
+  list: () => json<{ tools: GeneratedTool[] }>('/api/tools'),
+  create: (request: string) =>
+    json<{ tool: GeneratedTool }>('/api/tools', { method: 'POST', body: JSON.stringify({ request }) }),
+  run: (name: string, values: Record<string, unknown>) =>
+    json<{ result: ToolRunResult }>(`/api/tools/${name}/run`, {
+      method: 'POST', body: JSON.stringify({ values }),
+    }),
+  remove: (name: string) => json<{ ok: true }>(`/api/tools/${name}`, { method: 'DELETE' }),
+  resultUrl: (name: string, runId: string) => `/api/tools/${name}/result/${runId}`,
+};

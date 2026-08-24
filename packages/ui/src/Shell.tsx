@@ -3,6 +3,7 @@ import { DESTINATIONS, currentView, go, grouped, type ViewId } from './nav.js';
 import { api, Unauthorized, type CapabilityReport, type Health, type Summary } from './api.js';
 import { Orb } from './Orb.js';
 import { LinksView } from './views/LinksView.js';
+import { ToolsView } from './views/ToolsView.js';
 import { Capabilities } from './Capabilities.js';
 import { StatTiles, QuotaMeter, Sparkline } from './Metrics.js';
 import { TasksView, LogsView, JobsView, MemoryView, Loading } from './views.js';
@@ -185,6 +186,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
         {!booting && view === 'tasks' && <TasksView />}
         {!booting && view === 'jobs' && <JobsView />}
         {!booting && view === 'memory' && <MemoryView caps={caps} />}
+        {!booting && view === 'tools' && <ToolsView />}
         {!booting && view === 'links' && <LinksView />}
         {!booting && view === 'logs' && <LogsView />}
         {!booting && view === 'settings' && summary && (

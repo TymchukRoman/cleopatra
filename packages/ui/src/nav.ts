@@ -13,7 +13,7 @@
  */
 
 export type ViewId =
-  | 'home' | 'chat' | 'approvals'
+  | 'home' | 'chat' | 'approvals' | 'tools'
   | 'tasks' | 'jobs' | 'memory' | 'links' | 'logs'
   | 'settings';
 
@@ -27,6 +27,7 @@ export const DESTINATIONS: Destination[] = [
   { id: 'home', label: 'Home', group: 'Operate' },
   { id: 'chat', label: 'Chat', group: 'Operate' },
   { id: 'approvals', label: 'Approvals', group: 'Operate' },
+  { id: 'tools', label: 'Tools', group: 'Operate' },
   { id: 'tasks', label: 'Tasks', group: 'Inspect' },
   { id: 'jobs', label: 'Jobs', group: 'Inspect' },
   { id: 'memory', label: 'Memory', group: 'Inspect' },
