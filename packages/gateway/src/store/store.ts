@@ -114,6 +114,29 @@ interface Migration {
   sql: string;
 }
 
+/**
+ * A tracker as it sits on disk.
+ *
+ * Named rather than inlined once it grew past the fields a signature can carry
+ * legibly — and because `TrackerBook` now has to spell out the same shape when
+ * it saves one.
+ */
+export interface TrackerRow {
+  id: string;
+  kind: string;
+  what: string;
+  dueAt: string | null;
+  satisfied: boolean;
+  lastValue: string | null;
+  createdAt: string;
+  firedAt: string | null;
+  /** JSON `WatchSpec`. NULL is the original whole-page hash. */
+  spec: string | null;
+  lastCheckedAt: string | null;
+  consecutiveFailures: number;
+  lastError: string | null;
+}
+
 const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -432,6 +455,38 @@ const MIGRATIONS: Migration[] = [
         last_run_at TEXT,
         last_result TEXT
       );
+    `,
+  },
+  {
+    version: 12,
+    sql: `
+      -- What a watch is watching, and how it has been getting on (D-49).
+      --
+      -- A watch was a URL and a hash: it fired on a rotating advert and on a
+      -- footer year, while "tell me when it drops below 40" could not be
+      -- expressed at all. The spec column carries the condition; NULL means the
+      -- original whole-page hash, which is what every existing row is.
+      ALTER TABLE trackers ADD COLUMN spec TEXT;
+
+      -- Health. A watch that has been 404ing for three weeks reads exactly like
+      -- one where nothing has happened, which is the worst failure a monitor can
+      -- have: it is silent either way.
+      ALTER TABLE trackers ADD COLUMN last_checked_at TEXT;
+      ALTER TABLE trackers ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE trackers ADD COLUMN last_error TEXT;
+
+      -- Every check, so a watch can be trusted rather than believed. "It
+      -- changed" with no record of when, or how often, is one bit.
+      CREATE TABLE watch_checks (
+        id         TEXT PRIMARY KEY,
+        tracker_id TEXT NOT NULL,
+        at         TEXT NOT NULL,
+        -- unchanged | fired | failed
+        outcome    TEXT NOT NULL,
+        detail     TEXT,
+        FOREIGN KEY (tracker_id) REFERENCES trackers(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_watch_checks ON watch_checks(tracker_id, at DESC);
     `,
   },
 ];
@@ -1230,24 +1285,27 @@ export class Store {
 
   // ---- trackers: reminders, follow-ups, watches (D-47) ----------------------
 
-  putTracker(t: {
-    id: string; kind: string; what: string; dueAt: string | null;
-    satisfied: boolean; lastValue: string | null; createdAt: string; firedAt: string | null;
-  }): void {
+  putTracker(t: TrackerRow): void {
     this.db.prepare(`
-      INSERT INTO trackers (id, kind, what, due_at, satisfied, last_value, created_at, fired_at)
-      VALUES (@id, @kind, @what, @dueAt, @satisfied, @lastValue, @createdAt, @firedAt)
+      INSERT INTO trackers (
+        id, kind, what, due_at, satisfied, last_value, created_at, fired_at,
+        spec, last_checked_at, consecutive_failures, last_error
+      )
+      VALUES (
+        @id, @kind, @what, @dueAt, @satisfied, @lastValue, @createdAt, @firedAt,
+        @spec, @lastCheckedAt, @consecutiveFailures, @lastError
+      )
       ON CONFLICT(id) DO UPDATE SET
         kind = excluded.kind, what = excluded.what, due_at = excluded.due_at,
         satisfied = excluded.satisfied, last_value = excluded.last_value,
-        fired_at = excluded.fired_at
+        fired_at = excluded.fired_at, spec = excluded.spec,
+        last_checked_at = excluded.last_checked_at,
+        consecutive_failures = excluded.consecutive_failures,
+        last_error = excluded.last_error
     `).run({ ...t, satisfied: t.satisfied ? 1 : 0 });
   }
 
-  listTrackers(): {
-    id: string; kind: string; what: string; dueAt: string | null;
-    satisfied: boolean; lastValue: string | null; createdAt: string; firedAt: string | null;
-  }[] {
+  listTrackers(): TrackerRow[] {
     const rows = this.db
       .prepare('SELECT * FROM trackers ORDER BY created_at')
       .all() as Record<string, unknown>[];
@@ -1261,11 +1319,82 @@ export class Store {
       lastValue: (r['last_value'] as string | null) ?? null,
       createdAt: String(r['created_at']),
       firedAt: (r['fired_at'] as string | null) ?? null,
+      spec: (r['spec'] as string | null) ?? null,
+      lastCheckedAt: (r['last_checked_at'] as string | null) ?? null,
+      consecutiveFailures: Number(r['consecutive_failures'] ?? 0),
+      lastError: (r['last_error'] as string | null) ?? null,
     }));
   }
 
   deleteTracker(id: string): boolean {
     return this.db.prepare('DELETE FROM trackers WHERE id = ?').run(id).changes > 0;
+  }
+
+  // ---- watch history --------------------------------------------------------
+
+  /**
+   * One line per check, including the boring ones.
+   *
+   * The unchanged checks are the point: they turn "it has said nothing" into
+   * "it looked forty times and nothing happened", which is the difference
+   * between a watch the owner trusts and one they wonder about.
+   */
+  recordWatchCheck(c: {
+    trackerId: string; outcome: 'unchanged' | 'fired' | 'failed'; detail?: string | null;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO watch_checks (id, tracker_id, at, outcome, detail)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(randomUUID(), c.trackerId, now(), c.outcome, c.detail ?? null);
+  }
+
+  listWatchChecks(trackerId: string, limit = 50): {
+    at: string; outcome: string; detail: string | null;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT at, outcome, detail FROM watch_checks WHERE tracker_id = ? ORDER BY at DESC LIMIT ?')
+      .all(trackerId, limit) as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      at: String(r['at']),
+      outcome: String(r['outcome']),
+      detail: (r['detail'] as string | null) ?? null,
+    }));
+  }
+
+  /** How a watch has been getting on, without listing every row. */
+  watchCheckSummary(trackerId: string): { checks: number; fired: number; failed: number } {
+    const row = this.db.prepare(`
+      SELECT
+        COUNT(*) AS checks,
+        SUM(CASE WHEN outcome = 'fired'  THEN 1 ELSE 0 END) AS fired,
+        SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END) AS failed
+      FROM watch_checks WHERE tracker_id = ?
+    `).get(trackerId) as Record<string, unknown>;
+
+    return {
+      checks: Number(row['checks'] ?? 0),
+      fired: Number(row['fired'] ?? 0),
+      failed: Number(row['failed'] ?? 0),
+    };
+  }
+
+  /**
+   * Keeps the most recent checks per watch and drops the rest.
+   *
+   * A watch polled every fifteen minutes writes ~35,000 rows a year, and the
+   * value of a check decays fast — the last couple of hundred answer every
+   * question the owner actually asks of the history.
+   */
+  pruneWatchChecks(keep = 200): number {
+    return this.db.prepare(`
+      DELETE FROM watch_checks WHERE id IN (
+        SELECT id FROM (
+          SELECT id, ROW_NUMBER() OVER (PARTITION BY tracker_id ORDER BY at DESC) AS position
+          FROM watch_checks
+        ) WHERE position > ?
+      )
+    `).run(keep).changes;
   }
 
   deleteLink(id: string): boolean {

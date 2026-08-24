@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Store } from '../store/store.js';
+import type { Store, TrackerRow } from '../store/store.js';
+import { parseWatchSpec, DEFAULT_SPEC, type WatchSpec } from './watch-spec.js';
 
 /**
  * Follow-ups, reminders and the watch-list (Blueprint §3, D-47, D-49).
@@ -48,6 +49,26 @@ export interface Tracker {
   lastValue: string | null;
   createdAt: Date;
   firedAt: Date | null;
+  /**
+   * For watches: what it is actually watching.
+   *
+   * Defaults to a whole-page hash, which is what every tracker written before
+   * this existed is — and what an unreadable spec degrades to, because a watch
+   * that stops working when its config will not parse is a watch that goes
+   * silent, and silence is indistinguishable from "nothing happened".
+   */
+  spec: WatchSpec;
+  /** When it was last polled at all, successfully or not. */
+  lastCheckedAt: Date | null;
+  /**
+   * How many polls in a row have failed.
+   *
+   * The number that makes a dead watch visible. A watch 404ing for three weeks
+   * reads exactly like one where nothing has happened; this is the only thing
+   * that tells them apart.
+   */
+  consecutiveFailures: number;
+  lastError: string | null;
 }
 
 export interface DueItem {
@@ -58,10 +79,7 @@ export interface DueItem {
 const KINDS: TrackerKind[] = ['reminder', 'follow-up', 'watch'];
 
 /** A stored row back into a tracker. An unknown kind degrades to a reminder. */
-function fromRow(r: {
-  id: string; kind: string; what: string; dueAt: string | null;
-  satisfied: boolean; lastValue: string | null; createdAt: string; firedAt: string | null;
-}): Tracker {
+function fromRow(r: TrackerRow): Tracker {
   return {
     id: r.id,
     kind: KINDS.includes(r.kind as TrackerKind) ? (r.kind as TrackerKind) : 'reminder',
@@ -71,6 +89,10 @@ function fromRow(r: {
     lastValue: r.lastValue,
     createdAt: new Date(r.createdAt),
     firedAt: r.firedAt ? new Date(r.firedAt) : null,
+    spec: parseWatchSpec(r.spec),
+    lastCheckedAt: r.lastCheckedAt ? new Date(r.lastCheckedAt) : null,
+    consecutiveFailures: r.consecutiveFailures,
+    lastError: r.lastError,
   };
 }
 
@@ -90,6 +112,10 @@ export class TrackerBook {
       lastValue: tracker.lastValue,
       createdAt: tracker.createdAt.toISOString(),
       firedAt: tracker.firedAt?.toISOString() ?? null,
+      spec: JSON.stringify(tracker.spec),
+      lastCheckedAt: tracker.lastCheckedAt?.toISOString() ?? null,
+      consecutiveFailures: tracker.consecutiveFailures,
+      lastError: tracker.lastError,
     });
   }
 
@@ -97,7 +123,7 @@ export class TrackerBook {
     return this.all().find((t) => t.id === id) ?? null;
   }
 
-  add(input: { kind: TrackerKind; what: string; dueAt?: Date }): Tracker {
+  add(input: { kind: TrackerKind; what: string; dueAt?: Date; spec?: WatchSpec }): Tracker {
     const tracker: Tracker = {
       id: randomUUID(),
       kind: input.kind,
@@ -107,6 +133,10 @@ export class TrackerBook {
       lastValue: null,
       createdAt: new Date(this.now()),
       firedAt: null,
+      spec: input.spec ?? DEFAULT_SPEC,
+      lastCheckedAt: null,
+      consecutiveFailures: 0,
+      lastError: null,
     };
     this.save(tracker);
     return tracker;
@@ -139,6 +169,53 @@ export class TrackerBook {
     tracker.lastValue = value;
     this.save(tracker);
     return { changed };
+  }
+
+  /**
+   * Writes down what a poll saw, whatever it was.
+   *
+   * Separate from `observe` because the two answer different questions.
+   * `observe` decides whether to tell the owner; this records that the watch is
+   * alive and doing its job — including, and especially, on the polls where
+   * nothing happened. Without it a healthy quiet watch and a broken one look
+   * identical from outside.
+   */
+  recordCheck(
+    id: string,
+    result: { outcome: 'unchanged' | 'fired' | 'failed'; detail?: string | null; state?: string },
+  ): void {
+    const tracker = this.get(id);
+    if (!tracker) return;
+
+    tracker.lastCheckedAt = new Date(this.now());
+    if (result.outcome === 'failed') {
+      tracker.consecutiveFailures += 1;
+      tracker.lastError = result.detail ?? 'the fetch failed';
+    } else {
+      // One good poll clears the record. A watch that recovered is healthy, and
+      // carrying an old error forward would keep it flagged forever.
+      tracker.consecutiveFailures = 0;
+      tracker.lastError = null;
+      if (result.state !== undefined) tracker.lastValue = result.state;
+    }
+
+    this.save(tracker);
+    this.store.recordWatchCheck({
+      trackerId: id,
+      outcome: result.outcome,
+      detail: result.detail ?? null,
+    });
+  }
+
+  /** Every watch, with its history summarised. What the Watches screen reads. */
+  watches(): (Tracker & { checks: number; fired: number; failed: number })[] {
+    return this.all()
+      .filter((t) => t.kind === 'watch')
+      .map((t) => ({ ...t, ...this.store.watchCheckSummary(t.id) }));
+  }
+
+  history(id: string, limit = 50): { at: string; outcome: string; detail: string | null }[] {
+    return this.store.listWatchChecks(id, limit);
   }
 
   /** What the heartbeat should raise right now. */

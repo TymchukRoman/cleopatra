@@ -193,6 +193,14 @@ ${text}` }, 'automation');
       this.add('watches', '*/15 * * * *', 'Checks watched pages for changes', async () => {
         if (this.paused()) return;
         await deps.watcher!.sweep();
+        /**
+         * Trimmed here rather than on its own timer.
+         *
+         * The history only grows when the sweep runs, so this is the one moment
+         * it can need trimming — and a watch polled every fifteen minutes writes
+         * about 35,000 rows a year, which is a database nobody asked for.
+         */
+        deps.store.pruneWatchChecks();
       });
     }
 

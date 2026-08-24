@@ -12,6 +12,8 @@ import type { RevertBook } from '../tiers/revert.js';
 import type { MemoryStore } from '../memory/memory-store.js';
 import type { ProposalBook } from '../memory/proposals.js';
 import type { TrackerBook } from '../jobs/followups.js';
+import { isWatchable } from '../jobs/watcher.js';
+import { describeWatch, type WatchSpec } from '../jobs/watch-spec.js';
 import type { Store } from '../store/store.js';
 
 /**
@@ -444,6 +446,81 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
         detail: { id: tracker.id, kind, dueAt: when?.toISOString() ?? null },
       });
       return { created: true, id: tracker.id, kind, dueAt: when?.toISOString() ?? null };
+    },
+  });
+
+  /**
+   * A watch with a condition on it (D-49).
+   *
+   * `remind_me` can already create a watch, and it can only create one shape:
+   * hash the whole page, fire when anything at all differs. That fires on a
+   * rotating advert and a footer year, so the watches people most want — "tell
+   * me when it drops below 40", "tell me when it says back in stock", "tell me
+   * when this blog posts" — were either impossible or drowned in noise.
+   *
+   * Tier 1, unlike `remind_me`'s tier 2. Creating a watch changes nothing on the
+   * owner's machine and nothing in the world: it schedules a read of a page
+   * anyone could read. What it eventually *says* is the part that needed care,
+   * and that care lives in `watch-spec.ts`, where every notification is built
+   * from typed fields and the owner's own words.
+   */
+  registry.define({
+    name: 'watch_for',
+    description:
+      'Watch a page and tell the owner when a specific thing happens: a number ' +
+      'crossing a threshold, a phrase appearing or disappearing, a new feed ' +
+      'entry, or any change at all. Prefer a specific condition — "anything ' +
+      'changed" fires on adverts and datestamps and gets muted.',
+    tier: 1,
+    input: z.object({
+      url: z.string().min(1).max(2048),
+      watchFor: z.discriminatedUnion('mode', [
+        z.object({ mode: z.literal('page') }).describe('Any change at all. The noisiest option.'),
+        z.object({
+          mode: z.literal('phrase'),
+          op: z.enum(['appears', 'disappears']),
+          phrase: z.string().min(1).max(200),
+        }),
+        z.object({
+          mode: z.literal('number'),
+          op: z.enum(['above', 'below']),
+          label: z.string().max(200).optional()
+            .describe('Text next to the number, so the right one is found. e.g. "Price:"'),
+          threshold: z.number(),
+        }),
+        z.object({ mode: z.literal('feed') }).describe('An RSS, Atom or JSON feed.'),
+      ]),
+    }),
+    run: async ({ url, watchFor }, ctx) => {
+      /**
+       * Refused rather than stored.
+       *
+       * A watch on something unfetchable sits in the list looking like it is
+       * doing something, forever. That is worse than no watch: the owner
+       * believes they are being told.
+       */
+      if (!isWatchable(url)) {
+        return { created: false, reason: `I can only watch an http(s) address, and "${url}" is not one.` };
+      }
+
+      const spec = watchFor as WatchSpec;
+      const tracker = trackers.add({ kind: 'watch', what: url.trim(), spec });
+
+      store.appendAudit({
+        taskId: ctx.taskId,
+        action: 'tracker.created',
+        detail: { id: tracker.id, kind: 'watch', mode: spec.mode },
+      });
+
+      return {
+        created: true,
+        id: tracker.id,
+        watching: url.trim(),
+        // Read back in the owner's terms, so a wrong condition is visible now
+        // rather than in three weeks when it has never fired.
+        describes: `I will tell you when ${describeWatch(spec)}.`,
+        note: 'Checked every fifteen minutes. It stays open — it fires every time, not once.',
+      };
     },
   });
 }

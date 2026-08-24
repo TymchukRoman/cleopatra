@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
-import type { TrackerBook } from './followups.js';
+import type { TrackerBook, Tracker } from './followups.js';
+import { evaluateWatch, describeWatch } from './watch-spec.js';
 import type { WebFetch } from '../mcp/fetch-tool.js';
 import type { OwnerNotifier } from '../channels/notifier.js';
 
@@ -16,29 +17,28 @@ import type { OwnerNotifier } from '../channels/notifier.js';
  *
  * A watched page is written by somebody else, fetched on a timer, and its result
  * put in front of the owner. That is the exact pipeline Concerns §2 is about, so
- * the rule here is blunt: **the notification says that it changed and where, and
- * never what it now says.** No excerpt, no diff, no summary. A model summarising
- * attacker-authored text into a message the owner reads is the smuggling channel
- * the extract schema exists to close, and "the pricing page changed, go and
- * look" is the whole useful signal anyway.
+ * everything the owner reads is assembled from typed fields and their own words.
+ * `watch-spec.ts` holds that reasoning in full and is where the guarantee lives;
+ * this file's job is to fetch, ask it, and deliver. **No model runs here.** A
+ * model summarising attacker-authored text into a message the owner trusts is
+ * the smuggling channel the extract schema exists to close, and no amount of
+ * prompt wording makes it safe.
  *
  * The fetch itself goes through `WebFetch`, which runs in the `cleo-fetch`
  * container — the page is never opened by this process (D-24).
- *
- * ## What is stored
- *
- * A hash, not the page. The comparison only needs equality, `lastValue` is a
- * text column, and keeping bodies would put a copy of every watched page into
- * the encrypted backup for no benefit.
  *
  * ## A failure is not a change
  *
  * The subtle one, and the reason this file has more error handling than logic. A
  * page that times out or 500s must not read as "it changed": that turns every
  * outage into a false alarm, and a watch that cries wolf is one that gets
- * deleted. So a failed fetch leaves `lastValue` untouched and says nothing —
- * which also means the next successful poll compares against the last *real*
- * value rather than against nothing.
+ * deleted. So a failed fetch leaves the last known value untouched — which also
+ * means the next successful poll compares against the last *real* value rather
+ * than against nothing.
+ *
+ * What is new is that a failure is no longer *silent*. It is counted, and the
+ * count is what makes a dead watch visible: a watch that has been 404ing for
+ * three weeks otherwise reads exactly like one where nothing has happened.
  */
 
 export interface WatcherDeps {
@@ -69,6 +69,15 @@ function fingerprint(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 32);
 }
 
+/**
+ * How many failures in a row before the owner is told the watch is broken.
+ *
+ * Three, at a fifteen-minute cadence, is about forty-five minutes — long enough
+ * that an ordinary blip stays quiet, short enough that a site which has moved
+ * does not go unnoticed for a week.
+ */
+export const FAILURES_BEFORE_ALARM = 3;
+
 export class Watcher {
   constructor(private readonly deps: WatcherDeps) {}
 
@@ -84,37 +93,75 @@ export class Watcher {
       .open()
       .filter((t) => t.kind === 'watch' && isWatchable(t.what));
 
-    for (const tracker of watches) {
-      let text: string;
-      try {
-        const page = await this.deps.web.page(tracker.what, `watch-${tracker.id}`);
-        /**
-         * `untrustedText` — the field name is the whole warning.
-         *
-         * It is hashed and compared and never read by a model or shown to the
-         * owner. The typed `extract` beside it is the part that is safe to
-         * surface, and even that is not surfaced here: what changed is not the
-         * signal, that it changed is.
-         */
-        text = page.untrustedText;
-      } catch {
-        // Down, slow, or refused. All ordinary, none of them news — and
-        // crucially `observe` is not called, so the last known value stands.
-        continue;
-      }
+    for (const tracker of watches) await this.check(tracker);
+  }
 
-      const { changed } = this.deps.trackers.observe(tracker.id, fingerprint(text));
-      if (!changed) continue;
-
+  private async check(tracker: Tracker): Promise<void> {
+    let text: string;
+    try {
+      const page = await this.deps.web.page(tracker.what, `watch-${tracker.id}`);
       /**
-       * Never marked fired.
+       * `untrustedText` — the field name is the whole warning.
        *
-       * A watch is standing, not one-shot: "tell me when the price changes"
-       * means every time it changes. `markFired` would end it after one.
+       * It reaches `evaluateWatch`, which is string handling and arithmetic and
+       * has no model in it. Nothing derived from this string reaches the owner
+       * except through the typed fields that function builds.
        */
-      await this.deps.notifier.notify({
-        text: `👁 Something changed on ${tracker.what}`,
-      }, 'watch');
+      text = page.untrustedText;
+    } catch (err) {
+      await this.recordFailure(tracker, err);
+      return;
     }
+
+    const verdict = evaluateWatch(
+      tracker.spec,
+      text,
+      tracker.lastValue,
+      fingerprint,
+    );
+
+    this.deps.trackers.recordCheck(tracker.id, {
+      outcome: verdict.fired ? 'fired' : 'unchanged',
+      state: verdict.state,
+      // The message is built from typed fields, so it is safe to keep.
+      detail: verdict.fired ? verdict.message : null,
+    });
+
+    if (!verdict.fired) return;
+
+    /**
+     * Never marked fired.
+     *
+     * A watch is standing, not one-shot: "tell me when the price changes" means
+     * every time it changes. `markFired` would end it after one.
+     */
+    await this.deps.notifier.notify({
+      text: verdict.message
+        ? `👁 ${tracker.what}\n${verdict.message}`
+        : `👁 Something changed on ${tracker.what}`,
+    }, 'watch');
+  }
+
+  /**
+   * A failed poll, counted rather than swallowed.
+   *
+   * The owner is told once, on the threshold, and not again while it stays
+   * broken — a watch that reports its own outage every fifteen minutes is worse
+   * than one that says nothing, because it trains the owner to mute the channel
+   * that also carries the real alerts.
+   */
+  private async recordFailure(tracker: Tracker, err: unknown): Promise<void> {
+    const reason = err instanceof Error ? err.message : String(err);
+    this.deps.trackers.recordCheck(tracker.id, { outcome: 'failed', detail: reason });
+
+    const failures = tracker.consecutiveFailures + 1;
+    if (failures !== FAILURES_BEFORE_ALARM) return;
+
+    await this.deps.notifier.notify({
+      text:
+        `⚠ A watch has stopped working.\n${tracker.what}\n` +
+        `Watching for: ${describeWatch(tracker.spec)}\n` +
+        `${failures} checks in a row have failed. It will keep trying.`,
+    }, 'watch');
   }
 }
