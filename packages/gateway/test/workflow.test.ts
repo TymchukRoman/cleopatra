@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import { Workflow } from '../src/agents/workflow.js';
-import { ROLES, roleProfiles, violatesReadActSplit, canHandTo } from '../src/agents/roles.js';
+import { ROLES, roleProfiles, violatesReadActSplit } from '../src/agents/roles.js';
 import { RepoBook } from '../src/repos/repos.js';
 import { OwnerNotifier } from '../src/channels/notifier.js';
 import { Store } from '../src/store/store.js';
@@ -44,19 +44,36 @@ let repos: RepoBook;
 let channel: FakeChannel;
 let repoId: string;
 
-/** An agent whose answers are scripted, so the loop's shape is what is tested. */
-function scriptedAgent(answers: string[]): Agent {
+/**
+ * An agent whose answers are scripted, so the loop's shape is what is tested.
+ *
+ * The evaluator now runs first and is answered separately, because it is not
+ * part of the sequence under test — every run begins by choosing a crew, and
+ * threading that through the positional list would put an off-by-one into every
+ * assertion in this file. The scripted answers are the *workers'*.
+ */
+function scriptedAgent(answers: string[], crew = ['planner', 'coder', 'reviewer', 'tester']): Agent {
   let i = 0;
   return {
     newTaskId: () => `task-${i}`,
-    turn: async () => ({
-      ok: true,
-      text: answers[Math.min(i++, answers.length - 1)] ?? 'WORKFLOW_COMPLETE',
-      notice: '', profile: 'host-work' as const,
-      turns: 1, tokens: 10, stoppedBy: 'end', awaitingApproval: false,
-    }),
+    turn: async (req: { sessionKey: string }) => {
+      const text = /:evaluator:/.test(req.sessionKey)
+        ? JSON.stringify({ crew, reason: 'scripted' })
+        : answers[Math.min(i++, answers.length - 1)] ?? 'WORKFLOW_COMPLETE';
+
+      return {
+        ok: true,
+        text,
+        notice: '', profile: 'host-work' as const,
+        turns: 1, tokens: 10, stoppedBy: 'end', awaitingApproval: false,
+      };
+    },
   } as unknown as Agent;
 }
+
+/** Steps that actually did work — the evaluator is bookkeeping, not a step. */
+const workerRoles = (steps: { role: string }[]): string[] =>
+  steps.filter((s) => s.role !== 'evaluator').map((s) => s.role);
 
 function failingAgent(): Agent {
   return {
@@ -118,6 +135,9 @@ describe('the handoff budget', () => {
 
 describe('a workflow that finishes', () => {
   it('runs plan, code, review, test and stops on the marker', async () => {
+    // The planner's answer is prose rather than a plan, which is the common
+    // case and which now becomes the first worker's instruction rather than
+    // ending the run.
     const result = await workflow(scriptedAgent([
       'here is the plan. NEXT_ROLE: coder',
       'done. NEXT_ROLE: reviewer',
@@ -126,7 +146,7 @@ describe('a workflow that finishes', () => {
     ])).run({ repoId, task: 'add CSV export' });
 
     expect(result.state).toBe('done');
-    expect(result.steps.map((s) => s.role)).toEqual(['planner', 'coder', 'reviewer', 'tester']);
+    expect(workerRoles(result.steps)).toEqual(['planner', 'coder', 'reviewer', 'tester']);
     expect(result.steps.every((s) => s.state === 'done')).toBe(true);
   });
 
@@ -137,44 +157,38 @@ describe('a workflow that finishes', () => {
 
     const saved = store.listWorkflows(repoId);
     expect(saved).toHaveLength(1);
-    expect((saved[0]!.steps as { role: string }[]).map((s) => s.role)).toEqual(['planner', 'coder']);
+    expect(workerRoles(saved[0]!.steps as { role: string }[])).toEqual(['planner', 'coder']);
     expect(result.id).toBe(saved[0]!.id);
   });
 
   it('ends rather than guessing when nobody names a successor', async () => {
-    // Inventing a next role would be inventing work.
+    /**
+     * Inventing a next role would be inventing work — but "nobody said" is no
+     * longer "finished". With a coder in the crew the planner's prose becomes
+     * the coder's instruction, the coder works, and the run ends `done` with
+     * `no-next-role` recorded: work happened, nobody signed it off.
+     *
+     * The case where nothing at all happened is `no-work-done`, in crew.test.ts.
+     */
     const result = await workflow(scriptedAgent(['I had a think and wandered off.']))
       .run({ repoId, task: 'x' });
 
-    expect(result.state).toBe('done');
     expect(result.stoppedBy).toBe('no-next-role');
+    expect(workerRoles(result.steps)).toContain('coder');
   });
 });
 
-describe('handoffs cannot wander', () => {
-  it('refuses a handoff the role graph does not allow', async () => {
-    // A reviewer restarting planning is how a loop becomes a spiral.
-    const result = await workflow(scriptedAgent([
-      'plan. NEXT_ROLE: coder',
-      'code. NEXT_ROLE: reviewer',
-      'hmm, replan this. NEXT_ROLE: planner',
-    ])).run({ repoId, task: 'x' });
-
-    expect(result.steps.map((s) => s.role)).toEqual(['planner', 'coder', 'reviewer']);
-    expect(result.stoppedBy).toBe('no-next-role');
-  });
-
-  it('refuses a role that does not exist', async () => {
-    const result = await workflow(scriptedAgent(['NEXT_ROLE: architect'])).run({ repoId, task: 'x' });
-    expect(result.steps).toHaveLength(1);
-  });
-
-  it('agrees with the role table about what is legal', () => {
-    expect(canHandTo('planner', 'coder')).toBe(true);
-    expect(canHandTo('reviewer', 'planner')).toBe(false);
-    expect(canHandTo('tester', 'coder')).toBe(true);
-  });
-});
+/**
+ * The handoff graph moved to `crew.test.ts`.
+ *
+ * It used to be a fixed pipeline — a reviewer could not ask for a replan, and a
+ * tester's objection could only travel one way. The owner asked for a crew where
+ * anyone can hand to anyone, so the tests that asserted the old refusals now
+ * assert the opposite, and they live beside the rest of the crew behaviour.
+ *
+ * What keeps an open graph safe is the handoff budget above, not the graph's
+ * shape — which is what was actually load-bearing all along.
+ */
 
 describe('failures', () => {
   it('stops and says which step failed', async () => {

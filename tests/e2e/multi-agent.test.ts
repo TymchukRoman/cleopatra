@@ -103,14 +103,27 @@ beforeEach(() => {
  *
  * Each scripted step is a function, so a "coder" writes a file through
  * `repo_write` exactly as a model would, and a "tester" really runs git.
+ *
+ * Keyed by **role**, not by position. A workflow now begins by choosing a crew
+ * and can run two assignments at once, so "the third turn" stopped naming
+ * anything — positionally, the evaluator's turn silently shifted every role by
+ * one and this suite went on passing while testing the wrong pairing.
  */
-function toolUsingAgent(steps: (() => Promise<string>)[]): Agent {
+function toolUsingAgent(
+  steps: Record<string, () => Promise<string>>,
+  crew = ['planner', 'coder', 'reviewer', 'tester'],
+): Agent {
   let i = 0;
   return {
     newTaskId: () => `task-${i}`,
-    turn: async () => {
-      const step = steps[Math.min(i++, steps.length - 1)];
-      const text = await step!();
+    turn: async (req: { sessionKey: string }) => {
+      i += 1;
+      const role = /workflow:[^:]+:([a-z]+)/.exec(req.sessionKey)?.[1] ?? 'unknown';
+
+      const text = role === 'evaluator'
+        ? JSON.stringify({ crew, reason: 'scripted for the e2e' })
+        : await (steps[role] ?? (async () => 'WORKFLOW_COMPLETE'))();
+
       return {
         ok: true, text, notice: '', profile: 'host-work' as const,
         turns: 1, tokens: 10, stoppedBy: 'end', awaitingApproval: false,
@@ -118,6 +131,10 @@ function toolUsingAgent(steps: (() => Promise<string>)[]): Agent {
     },
   } as unknown as Agent;
 }
+
+/** The roles that carried work out. The evaluator is bookkeeping. */
+const workerRoles = (steps: { role: string }[]): string[] =>
+  steps.filter((s) => s.role !== 'evaluator').map((s) => s.role);
 
 const ctx = () => ({ taskId: 'wf-task', profile: 'host-work' as const });
 
@@ -129,15 +146,20 @@ describe('a crew working in a real repository', () => {
   it('reads, writes and runs git, and the change is on disk afterwards', async () => {
     const seen: string[] = [];
 
-    const result = await workflow(toolUsingAgent([
-      // Planner: actually look at what is there.
-      async () => {
+    const result = await workflow(toolUsingAgent({
+      // Planner: actually look at what is there, then assign the work.
+      planner: async () => {
         const listing = await registry.invoke('repo_list', { repoId }, ctx()) as { entries: string[] };
         seen.push(...listing.entries);
-        return 'Add a CSV exporter beside the XLSX one.\nNEXT_ROLE: coder';
+        return JSON.stringify({
+          assignments: [{
+            id: 'a', role: 'coder',
+            instruction: 'Add a CSV exporter beside the XLSX one.',
+          }],
+        });
       },
       // Coder: actually write the file.
-      async () => {
+      coder: async () => {
         const before = await registry.invoke('repo_read', { repoId, path: 'export.js' }, ctx()) as
           { content: string };
         await registry.invoke('repo_write', {
@@ -148,14 +170,14 @@ describe('a crew working in a real repository', () => {
         return 'Added toCsv.\nNEXT_ROLE: reviewer';
       },
       // Reviewer: actually read the change back.
-      async () => {
+      reviewer: async () => {
         const after = await registry.invoke('repo_read', { repoId, path: 'export.js' }, ctx()) as
           { content: string };
         expect(after.content).toContain('toCsv');
         return 'Looks right.\nNEXT_ROLE: tester';
       },
       // Tester: actually run git, through the same classifier host_exec uses.
-      async () => {
+      tester: async () => {
         const status = await registry.invoke('repo_exec', {
           repoId, command: 'git status --porcelain', why: 'confirm the change landed',
         }, ctx()) as { ran: boolean; stdout: string };
@@ -163,10 +185,10 @@ describe('a crew working in a real repository', () => {
         expect(status.stdout).toContain('export.js');
         return 'Change is present and nothing else moved.\nWORKFLOW_COMPLETE';
       },
-    ])).run({ repoId, task: 'Add a CSV export alongside the XLSX one' });
+    })).run({ repoId, task: 'Add a CSV export alongside the XLSX one' });
 
     // The plan is the interface: every role appears, in order, with its output.
-    expect(result.steps.map((s) => s.role)).toEqual(['planner', 'coder', 'reviewer', 'tester']);
+    expect(workerRoles(result.steps)).toEqual(['planner', 'coder', 'reviewer', 'tester']);
     expect(result.state).toBe('done');
     expect(seen).toContain('export.js');
 
@@ -175,14 +197,16 @@ describe('a crew working in a real repository', () => {
   });
 
   it('records a revert receipt, so the crew can be undone', async () => {
-    await workflow(toolUsingAgent([
-      async () => {
+    // One worker, one job: a crew of just a coder, which is what the evaluator
+    // picks for something this small.
+    await workflow(toolUsingAgent({
+      coder: async () => {
         await registry.invoke('repo_write', {
           repoId, path: 'export.js', content: 'wiped\n',
         }, ctx());
         return 'Done.\nWORKFLOW_COMPLETE';
       },
-    ])).run({ repoId, task: 'break it' });
+    }, ['coder'])).run({ repoId, task: 'break it' });
 
     const [handle] = reverts.available();
     expect(handle).toBeDefined();
@@ -199,20 +223,20 @@ describe('a crew working in a real repository', () => {
      */
     const outside = join(tmpdir(), `cleo-escape-${Date.now()}.txt`);
 
-    await workflow(toolUsingAgent([
-      async () => {
+    await workflow(toolUsingAgent({
+      coder: async () => {
         await expect(registry.invoke('repo_write', {
           repoId, path: `../../${outside.split(/[\\/]/).pop()}`, content: 'escaped',
         }, ctx())).rejects.toThrow(/escapes/i);
         return 'Refused, as it should be.\nWORKFLOW_COMPLETE';
       },
-    ])).run({ repoId, task: 'try to escape' });
+    }, ['coder'])).run({ repoId, task: 'try to escape' });
 
     expect(existsSync(outside)).toBe(false);
   });
 
   it('tells the owner when it finishes, rather than finishing quietly', async () => {
-    await workflow(toolUsingAgent([async () => 'Done.\nWORKFLOW_COMPLETE']))
+    await workflow(toolUsingAgent({ coder: async () => 'Done.\nWORKFLOW_COMPLETE' }, ['coder']))
       .run({ repoId, task: 'a small thing' });
 
     expect(channel.sent.map((c) => c.text).join()).toMatch(/exporter/i);

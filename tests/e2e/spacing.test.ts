@@ -177,7 +177,8 @@ async function flushEdges(view: string): Promise<string[]> {
  * the card until someone opened one and looked.
  */
 const INTERACTIONS: Record<string, { view: string; click: string; expect: string }> = {
-  'repos (open)': { view: 'repos', click: '.tool-name', expect: '.project-body' },
+  // A repository is a page now, with its sessions and the transcript of one.
+  'a repo': { view: 'repos', click: '.repo-row__open', expect: '.repo-page' },
   // A tool is a page now, not a row that expands. The form, the inputs editor
   // and the program are all on it, so one interaction covers what took two.
   'a tool': { view: 'tools', click: '.tool-row__open', expect: '.tool-page' },

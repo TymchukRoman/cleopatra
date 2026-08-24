@@ -12,6 +12,7 @@ import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
 import { ProjectsView } from './views/ProjectsView.js';
 import { ReposView } from './views/ReposView.js';
+import { RepoPage } from './views/RepoPage.js';
 import { SettingsView } from './views/SettingsView.js';
 import { TasksView, LogsView, JobsView, MemoryView, Loading } from './views.js';
 import { Approvals } from './Cartouche.js';
@@ -269,7 +270,8 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
               different screens, not one screen with a row expanded. */}
           {!booting && view === 'tools' && (routeId ? <ToolPage name={routeId} /> : <ToolsView />)}
           {!booting && view === 'projects' && <ProjectsView id={routeId} />}
-          {!booting && view === 'repos' && <ReposView />}
+          {/* Finding a repo and working in one are different screens. */}
+          {!booting && view === 'repos' && (routeId ? <RepoPage id={routeId} /> : <ReposView />)}
           {!booting && view === 'tasks' && <TasksView />}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'memory' && <MemoryView caps={caps} />}

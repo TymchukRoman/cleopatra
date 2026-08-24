@@ -1,93 +1,30 @@
 import { useState, type ReactElement } from 'react';
-import { repos as api, NeedsRepository, type Repo, type WorkflowRecord } from '../api.js';
+import { repos as api, NeedsRepository } from '../api.js';
 import { Loading, Empty, Failed, useResource } from '../views.js';
-import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js';
+import { go } from '../nav.js';
 
 /**
- * Repositories, and the crew that works in them (`ideas.md` §4, D-44).
+ * Repositories — a list, and nothing else (issue 2, D-44).
  *
- * This was called Projects until a project came to mean the workspace instead.
- * What it is has not changed: folders on this machine agents may read and write
- * in, and the multi-agent runs against them.
+ * It used to be a list of accordions, each holding a task box and every run
+ * that had ever happened in that folder. Two screens wearing one hat: the thing
+ * you use to *find* a repository, and the thing you use to *work in* one. A row
+ * that expands into a work surface means the work surface is always a few
+ * hundred pixels tall and always has unrelated repositories above and below it.
  *
- * Two things the earlier version got wrong, both reported:
+ * So this finds; `#/repos/<id>` works.
  *
- *   **It looked like it only spoke GitHub.** It never did — it takes a path —
- *   but a folder without a `.git` was refused with no way forward, which reads
- *   as "bring me a cloned repository". It now offers to initialise one.
- *
- *   **Starting work held the request open for minutes.** A reload cancelled it.
- *   A run is an activity now: the page can be closed and come back to it.
+ * What has not moved: a folder without a `.git` is not a dead end. It never
+ * meant "bring me a cloned repository" — it takes a path — so the refusal comes
+ * back as a question with a button on it.
  */
-
-const ROLE_TITLE: Record<string, string> = {
-  planner: 'Planner', coder: 'Coder', reviewer: 'Reviewer', tester: 'Tester',
-};
-
-/**
- * The first sentence of what a role said.
- *
- * Enough to follow the run without opening five disclosures, and bounded so one
- * verbose step cannot push the rest of the plan off the screen. The handoff
- * markers are stripped: `NEXT_ROLE: coder` is machinery, and the next row
- * already says who took it.
- */
-function firstLine(output: string): string {
-  const meaningful = output
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !/^(NEXT_ROLE:|WORKFLOW_COMPLETE)/.test(line));
-  const first = meaningful[0] ?? '';
-  return first.length > 160 ? `${first.slice(0, 159)}…` : first;
-}
-
-function WorkflowRun({ run }: { run: WorkflowRecord }): ReactElement {
-  return (
-    <div className="workflow">
-      <div className="workflow-head">
-        <span className="clp-badge clp-badge--soft" data-state={run.state}>{run.state}</span>
-        <span className="workflow-task">{run.task}</span>
-        {run.stoppedBy && <span className="workflow-stopped">{run.stoppedBy.replace(/-/g, ' ')}</span>}
-      </div>
-
-      <ol className="workflow-steps">
-        {run.steps.map((step, i) => (
-          <li key={`${step.role}-${i}`} data-state={step.state}>
-            <span className="workflow-role">{ROLE_TITLE[step.role] ?? step.role}</span>
-            {step.output && (
-              <>
-                {/* The first line inline. "The plan is the interface" was not
-                    true while every step was a closed disclosure reading "what
-                    they said" — the shape of the run was visible and none of
-                    its substance was. */}
-                <span className="workflow-said">{firstLine(step.output)}</span>
-                {step.output.trim().length > firstLine(step.output).length && (
-                  <details>
-                    <summary>all of it</summary>
-                    <pre className="clp-code">{step.output}</pre>
-                  </details>
-                )}
-              </>
-            )}
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
 
 export function ReposView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => api.list());
-  const { running } = useActivities();
   const [root, setRoot] = useState('');
-  const [task, setTask] = useState('');
-  const [active, setActive] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   /** Set when the path is a folder that could become a repository. */
   const [offerInit, setOfferInit] = useState<string | null>(null);
-  const [workActivity, setWorkActivity] = useState<string | null>(null);
-
-  useActivityOutcome(workActivity, () => reload());
 
   async function addRepo(initialise = false): Promise<void> {
     if (!root.trim()) return;
@@ -110,20 +47,12 @@ export function ReposView(): ReactElement {
     }
   }
 
-  async function startWork(repo: Repo): Promise<void> {
-    if (!task.trim()) return;
-    setProblem(null);
-    try {
-      const { activity } = await api.work(repo.id, task.trim());
-      setWorkActivity(activity.id);
-      setTask('');
-    } catch (err) {
-      setProblem(err instanceof Error ? err.message : String(err));
-    }
-  }
-
   if (loading) return <Loading />;
   if (error) return <Failed reason={error} />;
+
+  /** How much has happened in each folder, so the list says something. */
+  const sessionsFor = (repoId: string): number =>
+    (data?.workflows ?? []).filter((w) => w.repoId === repoId).length;
 
   return (
     <>
@@ -152,58 +81,33 @@ export function ReposView(): ReactElement {
 
       {data && data.repos.length === 0 && (
         <Empty title="No repositories yet">
-          Point me at a folder and I can put a team on it — a planner reads what is
-          already there, a coder implements, a reviewer checks, a tester runs it.
-          Nothing outside a registered folder is ever touched.
+          Point me at a folder and I can put a crew on it — an evaluator decides
+          who is needed, a planner splits the work when there is enough of it to
+          split, coders write and a tester runs it. Nothing outside a registered
+          folder is ever touched.
         </Empty>
       )}
 
-      {data?.repos.map((repo) => (
-        <section className={`clp-card project${active === repo.id ? ' is-open' : ''}`} key={repo.id}>
-          <header className="tool-head">
-            <button
-              type="button" className="tool-name"
-              onClick={() => setActive(active === repo.id ? null : repo.id)}
-            >
-              {repo.name}
+      {data?.repos.map((repo) => {
+        const count = sessionsFor(repo.id);
+        return (
+          <section className="clp-card repo-row" key={repo.id}>
+            <button type="button" className="repo-row__open" onClick={() => go('repos', repo.id)}>
+              <span className="repo-row__name">{repo.name}</span>
+              <span className="repo-row__root clp-num">{repo.root}</span>
             </button>
-            <span className="tool-desc clp-num">{repo.root}</span>
+            <span className="repo-row__sessions clp-num">
+              {count === 0 ? 'no sessions' : `${count} session${count === 1 ? '' : 's'}`}
+            </span>
             <button
               type="button" className="link-remove" aria-label={`Remove ${repo.name}`}
               onClick={() => void api.remove(repo.id).then(reload)}
             >
               ×
             </button>
-          </header>
-
-          {active === repo.id && (
-            <div className="project-body">
-              <form
-                className="link-add"
-                onSubmit={(e) => { e.preventDefault(); void startWork(repo); }}
-              >
-                <input className="clp-input" type="text" value={task} aria-label="What should they do?"
-                  placeholder="Add a CSV export alongside the XLSX one"
-                  onChange={(e) => setTask(e.target.value)}
-                />
-                <button className="clp-btn clp-btn--secondary clp-btn--md" type="submit" disabled={!task.trim()}>
-                  Start
-                </button>
-              </form>
-
-              {/* Every run in flight, not only the one this tab started — the
-                  work outlives the tab, so the tab must not pretend it owns it. */}
-              {running.filter((a) => a.kind === 'workflow').map((a) => (
-                <ActivityLine activity={a} key={a.id} />
-              ))}
-
-              {data.workflows
-                .filter((w) => w.repoId === repo.id)
-                .map((w) => <WorkflowRun key={w.id} run={w} />)}
-            </div>
-          )}
-        </section>
-      ))}
+          </section>
+        );
+      })}
     </>
   );
 }

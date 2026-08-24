@@ -715,34 +715,65 @@ export class Store {
   putWorkflow(w: {
     id: string; repoId: string; task: string; state: string;
     steps: unknown; stoppedBy: string | null; createdAt: string;
+    /** Who was hired and why (issue 2). Stored inside the steps JSON — see below. */
+    crew?: string[]; reason?: string;
   }): void {
+    /**
+     * `crew` and `reason` ride inside the steps column.
+     *
+     * Deliberately not new columns: this table already stores its interesting
+     * half as JSON, and a migration for two fields that are only ever read back
+     * together with the steps buys nothing. The read below tolerates rows
+     * written before either field existed.
+     */
     this.db.prepare(`
       INSERT INTO workflows (id, repo_id, task, state, steps, stopped_by, created_at, updated_at)
       VALUES (@id, @repoId, @task, @state, @steps, @stoppedBy, @createdAt, @updatedAt)
       ON CONFLICT(id) DO UPDATE SET
         state = excluded.state, steps = excluded.steps,
         stopped_by = excluded.stopped_by, updated_at = excluded.updated_at
-    `).run({ ...w, steps: JSON.stringify(w.steps), updatedAt: now() });
+    `).run({
+      ...w,
+      steps: JSON.stringify({ steps: w.steps, crew: w.crew ?? [], reason: w.reason ?? '' }),
+      updatedAt: now(),
+    });
   }
 
   listWorkflows(repoId?: string): {
     id: string; repoId: string; task: string; state: string;
     steps: unknown; stoppedBy: string | null; createdAt: string; updatedAt: string;
+    crew: string[]; reason: string;
   }[] {
     const rows = (repoId
       ? this.db.prepare('SELECT * FROM workflows WHERE repo_id = ? ORDER BY created_at DESC').all(repoId)
       : this.db.prepare('SELECT * FROM workflows ORDER BY created_at DESC').all()) as Record<string, unknown>[];
 
-    return rows.map((r) => ({
-      id: String(r['id']),
-      repoId: String(r['repo_id']),
-      task: String(r['task']),
-      state: String(r['state']),
-      steps: JSON.parse(String(r['steps'])) as unknown,
-      stoppedBy: (r['stopped_by'] as string | null) ?? null,
-      createdAt: String(r['created_at']),
-      updatedAt: String(r['updated_at']),
-    }));
+    return rows.map((r) => {
+      /**
+       * Rows written before the crew existed hold a bare array.
+       *
+       * Read rather than migrated: a workflow row is a record of something that
+       * already happened, and rewriting history to add a field nobody knew at
+       * the time would be inventing it.
+       */
+      const stored = JSON.parse(String(r['steps'])) as unknown;
+      const wrapped = Array.isArray(stored)
+        ? { steps: stored, crew: [] as string[], reason: '' }
+        : stored as { steps: unknown; crew?: string[]; reason?: string };
+
+      return {
+        id: String(r['id']),
+        repoId: String(r['repo_id']),
+        task: String(r['task']),
+        state: String(r['state']),
+        steps: wrapped.steps,
+        crew: wrapped.crew ?? [],
+        reason: wrapped.reason ?? '',
+        stoppedBy: (r['stopped_by'] as string | null) ?? null,
+        createdAt: String(r['created_at']),
+        updatedAt: String(r['updated_at']),
+      };
+    });
   }
 
   // ---- projects: the workspace ----------------------------------------------

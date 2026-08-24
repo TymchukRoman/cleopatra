@@ -532,3 +532,53 @@
 .chat-options__hint { margin: 0 0 var(--sp-2); font-size: 11px; color: var(--text-3); }
 .chat-options__check { display: flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-2); padding: 2px 0; cursor: pointer; }
 .chat-options__panel > .clp-btn { align-self: flex-start; }
+
+
+/* ── repos: a list, and a page per repository (issue 2) ────────── */
+
+.repo-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); margin-bottom: var(--sp-3); }
+.repo-row__open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-3); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.repo-row__name { flex: none; font-size: 14px; color: var(--text-1); font-weight: var(--fw-med); }
+.repo-row__open:hover .repo-row__name { text-decoration: underline; }
+.repo-row__root { flex: 1; min-width: 0; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-row__sessions { flex: none; color: var(--text-3); font-size: 12px; }
+
+.repo-page { display: flex; flex-direction: column; gap: var(--sp-4); }
+.repo-page__head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
+.repo-page__name { margin: 0; font-size: 18px; color: var(--text-1); }
+.repo-page__root { color: var(--text-3); font-size: 12px; }
+/* Sessions beside the session, not above it: the list is navigation and the
+   transcript is the content, and stacking them buries the content. */
+.repo-page__body { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: var(--sp-4); align-items: start; }
+@media (max-width: 900px) { .repo-page__body { grid-template-columns: 1fr; } }
+
+.session-list { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 70vh; overflow: auto; }
+.session-list__item { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-3); background: none; border: 1px solid var(--border-2); border-radius: var(--r-sm); cursor: pointer; text-align: left; }
+.session-list__item:hover { background: var(--hover-wash); }
+.session-list__item.is-active { border-color: var(--accent-line, var(--border-1)); }
+.session-list__task { font-size: 13px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.session-list__meta { display: flex; align-items: center; gap: var(--sp-2); font-size: 11px; color: var(--text-3); }
+
+.session { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.session__head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
+.session__task { margin: 0; font-size: 15px; color: var(--text-1); }
+.session__crew { margin: 0; font-size: 12px; color: var(--text-2); }
+.session__reason { color: var(--text-3); }
+/* The line that used to be missing. `no-work-done` rendering as "done" is the
+   whole reported bug, so how a session ended gets its own row. */
+.session__stopped { margin: 0; padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--accent-line, var(--border-1)); font-size: 13px; color: var(--text-2); }
+
+.session__turns { display: flex; flex-direction: column; gap: var(--sp-4); }
+/* A turn in a conversation, not a row in a table. */
+.session-turn { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-2); border-radius: var(--r-md, var(--r-sm)); min-width: 0; }
+.session-turn[data-state='failed'] { border-color: var(--danger-border, var(--border-2)); }
+.session-turn[data-state='running'] { border-color: var(--accent-line, var(--border-1)); }
+.session-turn__who { display: flex; align-items: baseline; gap: var(--sp-2); }
+.session-turn__role { font-size: 12px; color: var(--accent-text); font-family: var(--font-data); }
+.session-turn__state { font-size: 11px; color: var(--text-3); font-style: italic; }
+.session-turn__state.is-bad { color: var(--danger-text, var(--text-2)); }
+.session-turn__body { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.session-turn__brief { font-size: 12px; color: var(--text-3); }
+.session-turn__brief summary { cursor: pointer; }
+.session-turn__brief p { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); border-left: 1px solid var(--border-2); white-space: pre-wrap; }
+.session-turn__said { margin: 0; font-size: 13px; color: var(--text-1); white-space: pre-wrap; }

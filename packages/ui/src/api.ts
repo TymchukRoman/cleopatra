@@ -249,12 +249,20 @@ export interface Repo {
 export interface WorkflowStep {
   role: string; instruction: string; state: 'pending' | 'running' | 'done' | 'failed';
   output?: string; startedAt?: string; finishedAt?: string;
+  assignmentId?: string;
+  dependsOn?: string[];
+  /** What the step actually did, for the chat-like session view (issue 2). */
+  transcript?: import('./Transcript.js').TranscriptEvent[];
 }
 
 export interface WorkflowRecord {
   id: string; repoId: string; task: string;
   state: 'planning' | 'running' | 'done' | 'failed' | 'stopped';
   steps: WorkflowStep[]; stoppedBy: string | null; createdAt: string;
+  updatedAt?: string;
+  /** Who was hired for this task, and why. Empty on runs from before the crew. */
+  crew: string[];
+  reason: string;
 }
 
 /**
