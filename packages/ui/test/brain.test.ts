@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { signalCount } from '../src/design/Brain.js';
+import { signalCount, EDGE_POOL } from '../src/design/Brain.js';
 
 /**
  * The brain is showing something (D-49).
@@ -18,22 +18,28 @@ describe('how much of the brain lights up', () => {
     expect(signalCount('thinking', 5)).toBeGreaterThan(signalCount('thinking', 1));
   });
 
+  it('makes working look loudly different from resting', () => {
+    // Asked for directly: a busy brain has to be recognisable across a room, so
+    // the gap is several times over rather than a nudge.
+    expect(signalCount('thinking', 6)).toBeGreaterThan(signalCount('idle', 0) * 4);
+  });
+
   it('keeps a quiet workspace legibly sparse', () => {
     /**
-     * The busy case only reads as busy if the quiet one is visibly not. An idle
+     * The busy case only reads as busy if the quiet one visibly is not — an idle
      * brain with half its paths lit has nowhere to go.
+     *
+     * Expressed against the edge pool rather than as a number. The field has
+     * grown three times now (150 → 400 → 760 edges) and each time a hard-coded
+     * bound failed for the wrong reason: the *property* is "a small share of the
+     * paths", and that never changed.
      */
-    expect(signalCount('idle', 0)).toBeLessThanOrEqual(3);
+    expect(signalCount('idle', 0) / EDGE_POOL).toBeLessThan(0.02);
   });
 
   it('caps how many can run at once, so a busy moment is not a fog', () => {
-    /**
-     * Bounded, and bounded well below the edge pool — which is what "not a fog"
-     * means. The number rose from 10 to 12 when the field grew from 150 edges to
-     * 400: twelve lit paths in four hundred is a sparser picture than ten in a
-     * hundred and fifty, so the property held while the constant moved.
-     */
-    expect(signalCount('thinking', 50)).toBeLessThanOrEqual(14);
+    // Bounded well below the pool, which is what "not a fog" means.
+    expect(signalCount('thinking', 50) / EDGE_POOL).toBeLessThan(0.1);
     // And it stops rising: more running work must not mean an unbounded blaze.
     expect(signalCount('thinking', 500)).toBe(signalCount('thinking', 50));
   });

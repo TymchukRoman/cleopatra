@@ -87,12 +87,12 @@ const YR = 350;
 const INNER = 0.11;
 const OUTER = 1;
 
-const NODE_COUNT = 160;
-const GLYPH_COUNT = 7;
+const NODE_COUNT = 340;
+const GLYPH_COUNT = 11;
 /** Enough for a dense moment; unused ones are hidden rather than removed. */
-const EDGE_POOL = 400;
+export const EDGE_POOL = 760;
 /** Inner nodes wired back to the middle, so the core is part of the graph. */
-const SPOKES = 26;
+const SPOKES = 40;
 
 /**
  * The starting layout.
@@ -133,9 +133,12 @@ function makeNodes(): Node[] {
       // angular velocity turns the whole field as one rigid object.
       va: (0.00035 + rnd() * 0.0004) * (rnd() > 0.5 ? 1 : -1),
       vr: (rnd() - 0.5) * 0.0009,
-      r: 2.4 + rnd() * 5.2,
+      // Smaller than before, and there are twice as many. What makes the field
+      // read as thought is how many there are, not how big each one is — bigger
+      // dots at this count would be a bag of marbles.
+      r: 1.5 + rnd() * 3.1,
       phase: rnd() * Math.PI * 2,
-      glyph: i % 21 === 7 && nodes.filter((n) => n.glyph >= 0).length < GLYPH_COUNT
+      glyph: i % 31 === 9 && nodes.filter((n) => n.glyph >= 0).length < GLYPH_COUNT
         ? nodes.filter((n) => n.glyph >= 0).length
         : -1,
     });
@@ -145,12 +148,25 @@ function makeNodes(): Node[] {
 
 /** Tempo and density, from what is actually happening. */
 function energy(state: OrbState, running: number): { speed: number; reach: number; signals: number } {
-  if (state === 'offline') return { speed: 0, reach: 96, signals: 0 };
-  if (state === 'failed') return { speed: 0.3, reach: 92, signals: 1 };
-  if (state === 'awaiting') return { speed: 0.6, reach: 118, signals: 3 };
+  if (state === 'offline') return { speed: 0, reach: 56, signals: 0 };
+  if (state === 'failed') return { speed: 0.3, reach: 54, signals: 1 };
+  if (state === 'awaiting') return { speed: 0.6, reach: 68, signals: 4 };
 
+  /**
+   * Working looks and behaves like working.
+   *
+   * Idle turns slowly, is loosely wired and carries a few signals. Under load it
+   * sweeps three times faster, reaches far enough that the field visibly knits
+   * together, and lights up an order of magnitude more paths. All three move at
+   * once because any one of them alone is too subtle to notice from across a
+   * room — which was the note.
+   */
   const load = Math.min(running, 6) / 6;
-  return { speed: 0.8 + load * 1.6, reach: 112 + load * 34, signals: 3 + Math.round(load * 9) };
+  return {
+    speed: 0.7 + load * 2.6,
+    reach: 62 + load * 30,
+    signals: 4 + Math.round(load * 26),
+  };
 }
 
 export function Brain({ state, running = 0 }: BrainProps): ReactElement {
@@ -242,12 +258,23 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
         e += 1;
       }
 
+      /**
+       * Squared distance in the inner loop.
+       *
+       * Three hundred and forty nodes is fifty-eight thousand pairs a frame, and
+       * `Math.hypot` is famously slow — it guards against overflow nobody here
+       * can hit. The square root is only taken for the handful of pairs that
+       * actually became an edge.
+       */
+      const reach2 = reach * reach;
+
       for (let i = 0; i < nodes.length && e < EDGE_POOL; i += 1) {
         for (let j = i + 1; j < nodes.length && e < EDGE_POOL; j += 1) {
           const dx = xs[i]! - xs[j]!;
           const dy = ys[i]! - ys[j]!;
-          const dist = Math.hypot(dx, dy);
-          if (dist > reach) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > reach2) continue;
+          const dist = Math.sqrt(d2);
 
           const path = edgeRefs.current[e];
           if (path) {
@@ -269,7 +296,11 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
       for (; e < EDGE_POOL; e += 1) edgeRefs.current[e]?.setAttribute('opacity', '0');
 
       // The core: rings turning against each other, and a nucleus that breathes.
-      const pulse = 1 + Math.sin(t * 0.024) * 0.13;
+      // The core beats harder when she is working, and the rings speed up with
+      // it — the middle is where the eye already is, so it is where a change of
+      // state is most likely to be seen.
+      const busy = Math.min(signals / 30, 1);
+      const pulse = 1 + Math.sin(t * (0.024 + busy * 0.05)) * (0.13 + busy * 0.16);
       coreRef.current?.setAttribute('transform',
         `translate(${CX} ${CY}) scale(${pulse.toFixed(3)}) translate(${-CX} ${-CY})`);
       for (let i = 0; i < ringRefs.current.length; i += 1) {
@@ -277,7 +308,7 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
         if (!ring) continue;
         const dir = i % 2 === 0 ? 1 : -1;
         ring.setAttribute('transform',
-          `rotate(${((t * (0.12 + i * 0.05) * dir) % 360).toFixed(2)} ${CX} ${CY})`);
+          `rotate(${((t * (0.12 + i * 0.05) * (1 + busy * 2.4) * dir) % 360).toFixed(2)} ${CX} ${CY})`);
       }
 
       if (!reduced) frame = requestAnimationFrame(draw);
@@ -325,7 +356,7 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
               ref={(el) => { dotRefs.current[i] = el; }}
               className="brain__node"
               r={n.r}
-              data-hub={n.r > 5.8 ? 'true' : undefined}
+              data-hub={n.r > 4.1 ? 'true' : undefined}
             />
           )))}
         </g>

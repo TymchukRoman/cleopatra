@@ -56,6 +56,28 @@ export const GLYPHS: Glyph[] = [
       + ' M12 7.5V18 M7.8 10.5L4.5 8.5 M16.2 10.5l3.3-2 M7.8 15l-3.3 2 M16.2 15l3.3 2',
   },
   {
+    // Nefer — beauty, and the heart-and-windpipe it is drawn from.
+    name: 'nefer',
+    d: 'M12 8.5v11.5 M8.5 20h7 M12 8.5a3 3 0 0 1-3-3V4.6a3 3 0 0 1 6 0v.9a3 3 0 0 1-3 3z',
+  },
+  {
+    // Ka — the double, drawn as two upraised arms.
+    name: 'ka',
+    d: 'M6 20V9.5a2.2 2.2 0 0 1 4.4 0V13 M18 20V9.5a2.2 2.2 0 0 0-4.4 0V13 M10.4 13h3.2',
+  },
+  {
+    // Shen — the cartouche's ancestor: a loop of rope, meaning encircled.
+    name: 'shen',
+    d: 'M12 4.5a5.5 6.2 0 1 0 0 12.4 5.5 6.2 0 0 0 0-12.4z M7.5 19h9 M9 16.9v2.1 M15 16.9v2.1',
+  },
+  {
+    // Lotus — rebirth each morning, which is roughly what a digest is.
+    name: 'lotus',
+    d: 'M12 19V11 M12 11c-3 0-4.8-2.2-5-5 2.6.3 4.4 1.9 5 5z'
+      + ' M12 11c3 0 4.8-2.2 5-5-2.6.3-4.4 1.9-5 5z M12 11c0-3.2.9-5.2 2-6.6'
+      + ' M8 19h8',
+  },
+  {
     // Feather of Ma'at — truth. A single plume, which reads well small.
     name: 'maat',
     d: 'M12 20V6.5 M12 6.5c-2.6 1.2-4 3.4-4 6.5 M12 6.5c2.6 1.2 4 3.4 4 6.5'

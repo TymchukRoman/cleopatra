@@ -746,21 +746,62 @@
 }
 @keyframes brain-signal { from { stroke-dashoffset: 220; } to { stroke-dashoffset: 0; } }
 
-/* Papyrus flips ends of the ramp, not just weight. `gold-300` is light against
-   obsidian and nearly invisible against sand — the graph vanished in light mode.
-   On papyrus the marks are ink. */
+/* ── papyrus ───────────────────────────────────────────────────── */
+
+/* Dark works because of glow: light against a void. Light mode cannot have that
+   at all, so copying the dark treatment and dimming it produces a muddy smear —
+   which is what it was.
+ *
+ * So papyrus is built on the opposite principle: **ink on paper**. Crisp thin
+ * strokes, solid dots, no bloom anywhere, and a warm ground it all sits on. The
+ * reference is an illuminated diagram rather than a screen — which is also the
+ * more Egyptian of the two, and lets the glyphs read as drawn rather than lit. */
 :root[data-theme="light"] .brain[data-state="idle"],
-:root[data-theme="light"] .brain[data-state="awaiting"] { --brain-hue: var(--gold-600); }
-:root[data-theme="light"] .brain[data-state="thinking"] { --brain-hue: var(--gold-500); }
-:root[data-theme="light"] .brain__node { stroke: var(--gold-700); }
-:root[data-theme="light"] .brain__node[data-hub="true"] { fill: var(--gold-700); filter: none; }
-:root[data-theme="light"] .brain__nucleus { fill: var(--gold-700); filter: none; }
-:root[data-theme="light"] .brain__halo { stroke: var(--gold-600); }
-:root[data-theme="light"] .brain__glyph path { stroke: var(--gold-700); filter: none; }
+:root[data-theme="light"] .brain[data-state="awaiting"] { --brain-hue: var(--gold-700); }
+:root[data-theme="light"] .brain[data-state="thinking"] { --brain-hue: var(--gold-600); }
+
+/* No glow anywhere. Every `drop-shadow` on a light ground is a grey halo. */
+:root[data-theme="light"] .brain__node,
+:root[data-theme="light"] .brain__node[data-hub="true"],
+:root[data-theme="light"] .brain__nucleus,
+:root[data-theme="light"] .brain__glyph path,
 :root[data-theme="light"] .brain__edge[data-live="true"] { filter: none; }
+
+/* Solid ink dots. On obsidian a node is a lit object; on papyrus it is a mark,
+   so it gets a fill and no halo. */
+:root[data-theme="light"] .brain__node {
+  fill: var(--gold-700); stroke: none;
+  opacity: .85;
+}
+:root[data-theme="light"] .brain__node[data-hub="true"] { fill: var(--text-1); opacity: 1; }
+
+/* Hairlines. Thicker strokes on paper turn a field of 340 nodes into a mesh. */
+:root[data-theme="light"] .brain__edge { stroke: var(--gold-700); stroke-width: .9; }
+:root[data-theme="light"] .brain__edge[data-live="true"] {
+  stroke: var(--text-1); stroke-width: 1.8;
+}
+
+/* The core, drawn rather than lit: a filled disc, a ring around it, and the
+   turning rings in a lighter ink so the middle still reads as the middle. */
+:root[data-theme="light"] .brain__nucleus { fill: var(--text-1); }
+:root[data-theme="light"] .brain__halo {
+  fill: color-mix(in oklab, var(--gold-400) 26%, transparent);
+  stroke: var(--gold-700); stroke-width: 1.4;
+}
+:root[data-theme="light"] .brain__ring { stroke: var(--gold-600); opacity: .5; }
+:root[data-theme="light"] .brain__ring[data-ring="1"] { opacity: .65; }
+:root[data-theme="light"] .brain__ring[data-ring="3"] { opacity: .7; }
+
+:root[data-theme="light"] .brain__glyph path { stroke: var(--text-1); stroke-width: 1.5; opacity: .9; }
+
+/* A warm ground rather than a bloom — the page tinting under the graph, which is
+   what paper does, instead of the graph emitting light, which paper cannot. */
 :root[data-theme="light"] .brain__wash {
-  background: radial-gradient(58% 76% at 50% 50%,
-    color-mix(in oklab, var(--brain-hue) 13%, transparent) 0%, transparent 70%);
+  background: radial-gradient(62% 80% at 50% 50%,
+    color-mix(in oklab, var(--gold-400) 20%, transparent) 0%,
+    color-mix(in oklab, var(--gold-300) 8%, transparent) 45%,
+    transparent 74%);
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -799,36 +840,38 @@
 .home__act-label { font-size: 13px; color: var(--text-1); }
 .home__act-hint { font-size: 11px; color: var(--text-3); }
 
+/* Built like the left rail, which is the one that works: separate rounded cards
+   with gaps between them, so the field goes on moving *behind* the controls
+   rather than being hidden by a slab down one side. */
 .home__now {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
-  padding: var(--sp-2) var(--sp-3); text-align: left;
+  padding: var(--sp-3); text-align: left;
   background: color-mix(in oklab, var(--bg) 88%, transparent);
   backdrop-filter: blur(14px);
-  border: 0; border-left: 2px solid var(--border-2); border-radius: 0;
+  border: 1px solid var(--border-2); border-radius: var(--r-md);
 }
 button.home__now { cursor: pointer; }
 button.home__now:hover { background: var(--surface-2); }
 button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.home__now--urgent { border-left-color: var(--accent); }
+.home__now--urgent { border-color: var(--border-gold); border-left: 2px solid var(--accent); }
 .home__now--quiet .home__now-what { color: var(--text-2); }
 .home__now-what { font-size: 13px; color: var(--text-1); }
 .home__now-detail { font-size: 11px; color: var(--text-3); max-width: 30ch; }
 
 /* The tail of the day, glanceable. No detail column: what is running has its
    own lines above, and this is the part you scan rather than read. */
-/* Its own ground. Without one the rows sat directly on moving nodes and neither
-   the text nor the graph could be read. */
-.home__lately {
-  display: flex; flex-direction: column; gap: 2px; margin-top: var(--sp-3);
-  padding: var(--sp-3);
-  background: color-mix(in oklab, var(--bg) 88%, transparent);
-  backdrop-filter: blur(14px);
-  border-radius: var(--r-md);
-}
+/* Rows scrimmed one at a time rather than one block behind all of them. The
+   block was a slab; this way the graph shows through the gaps, which is the
+   quality the left rail has. */
+.home__lately { display: flex; flex-direction: column; gap: 2px; margin-top: var(--sp-3); align-items: stretch; }
 .home__lately-row {
   display: flex; align-items: baseline; gap: var(--sp-2);
-  background: none; border: 0; padding: 3px 0; cursor: pointer; text-align: left;
+  padding: 4px var(--sp-3); cursor: pointer; text-align: left;
+  background: color-mix(in oklab, var(--bg) 84%, transparent);
+  backdrop-filter: blur(14px);
+  border: 0; border-radius: var(--r-sm);
 }
+.home__lately-row:hover { background: var(--surface-2); }
 .home__lately-row:hover .home__lately-what { color: var(--text-1); }
 .home__lately-dot { flex: none; width: 5px; height: 5px; border-radius: var(--r-full); background: var(--text-3); }
 .home__lately-dot[data-state="done"] { background: var(--ok); }
@@ -909,3 +952,14 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .palette__rule { height: 1px; background: var(--border-2); margin: var(--sp-2) 0; }
 .palette__none { margin: 0; padding: var(--sp-3); font-size: 13px; color: var(--text-3); }
 .palette__error { margin: 0; padding: 0 var(--sp-3) var(--sp-3); }
+
+
+/* ── the greeting, in the topbar (D-49) ────────────────────────── */
+
+/* Home's header row was a heading, a clock and a button — about 90px of the one
+   screen whose subject wants every pixel of height. These two moved up here; the
+   button was the same action as "Ask her something", one row into the left rail. */
+.topbar-greeting { display: inline-flex; align-items: baseline; gap: var(--sp-3); margin-left: var(--sp-4); }
+.topbar-greeting__word { font-size: 13px; color: var(--text-2); }
+.topbar-greeting__when { font-size: 12px; color: var(--text-3); }
+@media (max-width: 720px) { .topbar-greeting { display: none; } }

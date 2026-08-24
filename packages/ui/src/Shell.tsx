@@ -62,6 +62,38 @@ function useClosedOnNavigation(close: () => void): void {
   }, [close]);
 }
 
+/**
+ * The greeting and the clock, in the topbar.
+ *
+ * On Home only, where the header row they used to live in has been removed to
+ * give the brain its height back. It ticks, because a clock that is wrong is
+ * worse than no clock and this one is on screen all day.
+ */
+function Greeting(): ReactElement {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    // To the minute, not the second: a seconds display on an ambient clock is
+    // motion competing with the thing the screen is actually for.
+    const timer = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const hour = now.getHours();
+  const greeting = hour < 5 ? 'Good evening'
+    : hour < 12 ? 'Good morning'
+      : hour < 18 ? 'Good afternoon' : 'Good evening';
+
+  return (
+    <span className="topbar-greeting">
+      <span className="topbar-greeting__word">{greeting}</span>
+      <span className="clp-num topbar-greeting__when">
+        {now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}
+      </span>
+    </span>
+  );
+}
+
 function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -304,6 +336,12 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
               <span className="clp-crumbs__sep" aria-hidden="true">◆</span>
               <span className="is-current">{title}</span>
             </nav>
+
+            {/* Home's greeting and clock, moved up here (D-49).
+                They were a header row of their own, and a header row is 90px of
+                the one screen whose subject wants every pixel of height. Nothing
+                was lost by moving them — they were never controls. */}
+            {view === 'home' && <Greeting />}
           </div>
 
           <div className="clp-topbar__side">

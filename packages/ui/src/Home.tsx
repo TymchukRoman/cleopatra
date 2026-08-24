@@ -8,50 +8,26 @@ import { agenda } from './api.js';
 import type { CapabilityReport, Health, Summary, Activity } from './api.js';
 
 /**
- * Home.
+ * Home (D-49).
  *
- * The brief was to stop it looking like a default dashboard. What made it one
- * was not the tiles — it was that everything had equal weight: four cards, a
- * meter and a list, none of them answering the question you actually open it
- * with, which is *does anything need me*.
+ * One composition that fits the window: the brain across the full width, the
+ * verbs on the left, what is happening on the right, and nothing else.
  *
- * So it opens with an answer, twice over: the orb says it from across the room
- * and the sentence beside it says it in words. The gold-filled button is the
- * design system's one per view, spent on whatever is genuinely next — reviewing
- * an approval when one is waiting, finishing setup when nothing is configured,
- * and otherwise simply talking to her.
+ * Three things were removed rather than rearranged, and each was costing height
+ * on the one screen whose subject wants all of it:
  *
- * The orb came back here (roadmap 5.3). D-45 deleted it with the neon system and
- * recorded that nothing had replaced what it encoded; this pays that back, in
- * the new system's vocabulary rather than the old one's.
+ *   **The greeting row.** A heading, a clock and a button, about 90px of it. The
+ *   first two moved to the topbar; the button — "Start a chat" — was the same
+ *   action as "Ask her something" in the left rail, one row below it.
  *
- * Everything here is measured. No tile invents a value to fill the row.
+ *   **The state card under the brain.** It said what the right rail already
+ *   said, over the top of moving nodes. The words survive as that rail's
+ *   heading, which is where they belonged: colour and motion are never the only
+ *   channel (D-19 §4), but the channel does not have to be its own card.
+ *
+ *   **The stat tiles and the capability grid.** "5 capabilities ready" was a
+ *   number that existed because it could be counted.
  */
-
-function greeting(at: Date): string {
-  const hour = at.getHours();
-  if (hour < 5) return 'Good evening';
-  if (hour < 12) return 'Good morning';
-  if (hour < 18) return 'Good afternoon';
-  return 'Good evening';
-}
-
-interface NextAction {
-  label: string;
-  onSelect: () => void;
-}
-
-/**
- * The one gold element, spent on whatever is actually next.
- *
- * Decisions outrank information — the same rule the morning digest sorts by.
- */
-function nextAction(pendingApprovals: number, health: Health | null): NextAction {
-  if (pendingApprovals > 0) return { label: 'Review approvals', onSelect: () => go('approvals') };
-  if (health?.setupRequired) return { label: 'Finish setup', onSelect: () => go('settings') };
-  return { label: 'Start a chat', onSelect: () => go('chat') };
-}
-
 function when(iso: string): string {
   const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   if (minutes < 1) return 'now';
@@ -63,13 +39,8 @@ function when(iso: string): string {
 /**
  * What she has been doing, in the right-hand column.
  *
- * It used to be a full-width card below the fold, with a sparkline and four
- * stat tiles for company. None of that survived the rule that Home does not
- * scroll — and "5 capabilities ready" was never information anybody acted on,
- * it was a number that existed because it could be counted.
- *
- * Five rows, no detail column. What is *running* already has its own lines
- * above; this is the tail of the day, and its job is to be glanceable.
+ * Five rows, no detail column. What is *running* has its own lines above; this
+ * is the tail of the day, and its job is to be glanceable rather than read.
  */
 function Lately({ activities }: { activities: Activity[] }): ReactElement | null {
   const recent = activities.filter((a) => a.state !== 'running').slice(0, 5);
@@ -194,10 +165,8 @@ export interface HomeProps {
 }
 
 export function Home(props: HomeProps): ReactElement {
-  const { health, summary, caps, taskCount, pendingApprovals, history, onChanged } = props;
+  const { health, summary, pendingApprovals } = props;
   const { all, running } = useActivities();
-  const action = nextAction(pendingApprovals, health);
-  const now = new Date();
 
   const state = orbState({
     online: health?.ok ?? false,
@@ -209,27 +178,6 @@ export function Home(props: HomeProps): ReactElement {
 
   return (
     <div className="home">
-      <header className="home__head">
-        <div>
-          <h1>{greeting(now)}</h1>
-          <p className="home__sub">
-            {/* One wink per screen, and this is it. */}
-            Alexandria ·{' '}
-            <span className="clp-num">
-              {now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })},{' '}
-              {now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}
-            </span>
-          </p>
-        </div>
-
-        <button type="button" className="clp-btn clp-btn--primary clp-btn--md" onClick={action.onSelect}>
-          {action.label}
-        </button>
-      </header>
-
-      {/* No card. The brain is the page, not an object on it (D-49) — a frame
-          around it turns a centrepiece into a widget, and the wash needs the
-          background to bleed into. */}
       <section className="home__stage">
         <Brain state={state} running={running.length} />
 
@@ -246,28 +194,14 @@ export function Home(props: HomeProps): ReactElement {
         </nav>
 
         <aside className="home__side home__side--now" aria-label="What is happening">
-          <span className="clp-caps home__side-title">Now</span>
+          {/* The state, in words. It was a card under the brain; the rail already
+              says what is running, so this is the same sentence in the place it
+              belonged (D-19 §4). */}
+          <span className="clp-caps home__side-title">{words.label}</span>
           <Now running={running} pendingApprovals={pendingApprovals} />
           <Lately activities={all} />
         </aside>
 
-        {/* Under the brain, centred: what she is, in words. Colour and motion
-            are never the only channel (D-19 §4). */}
-        <div className="home__state">
-          <span className="orb-state__label">{words.label}</span>
-          <span className="orb-state__detail">
-            {state === 'thinking'
-              ? `${running.length} thing${running.length === 1 ? '' : 's'} running right now.`
-              : words.detail}
-          </span>
-          {health && (
-            <span className="orb-state__bind clp-num">
-              {health.bind.tailscaleRefused || health.bind.restartPending
-                ? 'loopback only · remote access pending'
-                : 'loopback only'}
-            </span>
-          )}
-        </div>
       </section>
     </div>
   );
