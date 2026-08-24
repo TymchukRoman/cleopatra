@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { consumeStream, buildArgs, DEFAULT_CAPS } from '../src/runner/run.js';
+import { consumeStream, buildArgs, buildSpawnOptions, DEFAULT_CAPS } from '../src/runner/run.js';
 
 const fixture = (n: string) => readFileSync(`tests/fixtures/stream-json/${n}.ndjson`, 'utf8');
 const caps = (o: Partial<typeof DEFAULT_CAPS> = {}) => ({ ...DEFAULT_CAPS, ...o });
@@ -91,5 +91,34 @@ describe('buildArgs', () => {
     expect(args).toContain('--strict-mcp-config');
     expect(args[args.indexOf('--settings') + 1]).toBe('s.json');
     expect(args[args.indexOf('--mcp-config') + 1]).toBe('m.json');
+  });
+});
+
+describe('engine environment (D-42)', () => {
+  it('spawns with no ANTHROPIC_ variables when no engine env is given', () => {
+    /**
+     * The compatibility guarantee. Exporting ANTHROPIC_* here is the `--bare`
+     * failure CLAUDE.md forbids: the CLI switches to API-key auth and the
+     * owner's subscription login silently stops being used.
+     */
+    const options = buildSpawnOptions({ prompt: 'hi' });
+    expect(options.env).toBeUndefined();
+  });
+
+  it('overlays engine environment rather than replacing it', () => {
+    const options = buildSpawnOptions({
+      prompt: 'hi',
+      env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:20128' },
+    });
+
+    expect(options.env?.['ANTHROPIC_BASE_URL']).toBe('http://127.0.0.1:20128');
+    // Inherited, not replaced. Drop PATH and the child cannot find its own binary.
+    expect(options.env?.['PATH'] ?? options.env?.['Path']).toBeDefined();
+  });
+
+  it('never turns the shell on, whatever the engine asks for', () => {
+    // Phase S: spawning through cmd.exe mangles quoted arguments and silently
+    // corrupted a whole round of fixtures. No engine gets to reopen that.
+    expect(buildSpawnOptions({ prompt: 'hi', env: { X: '1' } }).shell).toBe(false);
   });
 });

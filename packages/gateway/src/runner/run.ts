@@ -176,6 +176,15 @@ export interface RunOptions {
   cwd?: string;
   /** Override the `claude` binary path. Defaults to PATH lookup. */
   binary?: string;
+  /**
+   * Environment overlaid on the child, from the run's engine profile (D-42).
+   *
+   * Per spawn, never process-wide. A non-Claude engine is this and nothing else:
+   * the same binary, the same arguments, the same MCP config, pointed somewhere
+   * else. Absent means the subscription login is used, which is the default and
+   * must stay untouched.
+   */
+  env?: Record<string, string>;
   onDelta?: (text: string) => void;
 }
 
@@ -243,6 +252,31 @@ export const WORKSPACE_DIR =
     'workspace',
   );
 
+/**
+ * The spawn options, separated out so the environment rule is testable.
+ *
+ * `env` is omitted entirely rather than passed as `process.env` when no engine
+ * asked for anything — the difference matters on Windows, where the inherited
+ * block is case-insensitive and rebuilding it can drop `Path`.
+ */
+export function buildSpawnOptions(opts: RunOptions): {
+  cwd: string; shell: false; env?: NodeJS.ProcessEnv;
+} {
+  return {
+    cwd: opts.cwd ?? WORKSPACE_DIR,
+    // shell:false deliberately. `claude` is a native executable, and spawning
+    // through cmd.exe mangles any argument containing spaces or quotes — which
+    // silently corrupted the first round of Phase S fixtures. No engine setting
+    // gets to reopen that.
+    shell: false,
+    ...(opts.env && Object.keys(opts.env).length > 0
+      // Inherited then overlaid. Replacing outright loses PATH, and the child
+      // cannot find its own binary.
+      ? { env: { ...process.env, ...opts.env } }
+      : {}),
+  };
+}
+
 export function runClaude(opts: RunOptions): Promise<RunResult> {
   const caps = opts.caps ?? DEFAULT_CAPS;
   const cwd = opts.cwd ?? WORKSPACE_DIR;
@@ -253,10 +287,7 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
     // shell:false deliberately. `claude` is a native executable, and spawning
     // through cmd.exe mangles any argument containing spaces or quotes — which
     // silently corrupted the first round of Phase S fixtures.
-    const child = spawn(opts.binary ?? 'claude', buildArgs(opts), {
-      cwd,
-      shell: false,
-    });
+    const child = spawn(opts.binary ?? 'claude', buildArgs(opts), buildSpawnOptions(opts));
 
     let settled = false;
     let stderr = '';

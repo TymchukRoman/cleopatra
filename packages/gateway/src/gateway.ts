@@ -35,6 +35,9 @@ import { TaskQueue } from './queue/queue.js';
 import { TelegramAdapter } from './channels/telegram.js';
 import { DiscordAdapter } from './channels/discord.js';
 import { SandboxRuntime } from './sandbox/runtime.js';
+import { EngineRegistry } from './engines/engine.js';
+import { OmniRoute } from './engines/omniroute.js';
+import { LocalModel } from './engines/local.js';
 import { MemoryStore } from './memory/memory-store.js';
 import { SessionModel } from './memory/sessions.js';
 import { ProposalBook } from './memory/proposals.js';
@@ -147,6 +150,19 @@ export class Gateway {
     const sandbox = new SandboxRuntime();
     const sync = resolveSync(secrets, options.stateDir);
 
+    // Engines (D-42). Every one of these is optional and reports a state rather
+    // than throwing, so a fresh clone with no ollama and no router still starts.
+    const engines = new EngineRegistry({
+      omnirouteUrl: secrets.get('omniroute.baseUrl'),
+      omnirouteToken: secrets.get('omniroute.token'),
+      ollamaUrl: secrets.get('ollama.baseUrl'),
+    });
+    const omniroute = new OmniRoute({
+      baseUrl: secrets.get('omniroute.baseUrl'),
+      token: secrets.get('omniroute.token'),
+    });
+    const localModel = new LocalModel({ baseUrl: secrets.get('ollama.baseUrl') });
+
     // Memory lives beside the database, as plaintext markdown: it is the tier that
     // goes to git in the clear, so its history has to be reviewable as diffs (D-06).
     const memory = new MemoryStore(join(options.stateDir, 'memory'));
@@ -163,6 +179,11 @@ export class Gateway {
     });
 
     Gateway.registerCapabilities(capabilities, secrets, telegram, discord, store, sandbox, sync);
+
+    // Optional engines. Cached rather than probed on read: the registry is
+    // synchronous and OmniRoute takes about a minute to warm its catalog.
+    capabilities.register('engine.omniroute', 'OmniRoute', () => omniroute.lastKnown());
+    capabilities.register('engine.local', 'Local model', () => localModel.capability());
 
     // A hard kill leaves tasks stranded mid-run. Clear them before accepting more.
     const orphans = queue.recoverOrphans();

@@ -11,6 +11,9 @@
 
 export type CapabilityId =
   | 'engine.claude'
+  // Optional model engines (D-42). Absent is the normal state.
+  | 'engine.omniroute'
+  | 'engine.local'
   | 'channel.telegram'
   | 'channel.discord'
   | 'storage.sync'

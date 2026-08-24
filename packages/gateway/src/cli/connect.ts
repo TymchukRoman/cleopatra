@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import type { SecretStore } from '../secrets/secret-store.js';
+import { connectOmniRoute, connectOllama } from './connect-engine.js';
 
 /**
  * `cleo connect <service>` — guided credential setup (D-39).
@@ -143,12 +144,22 @@ Connecting Claude
   return { ok: true, message: 'Claude token stored.' };
 }
 
-export async function connect(service: string, secrets: SecretStore): Promise<ConnectResult> {
+export async function connect(
+  service: string,
+  secrets: SecretStore,
+  arg?: string,
+): Promise<ConnectResult> {
   switch (service) {
     case 'telegram': return connectTelegram(secrets);
     case 'discord': return connectDiscord(secrets);
     case 'claude': return connectClaude(secrets);
+    case 'omniroute': return connectOmniRoute(secrets, arg);
+    case 'ollama':
+    case 'local': return connectOllama(secrets, arg);
     default:
-      return { ok: false, message: `Unknown service "${service}". Try: telegram, discord, claude.` };
+      return {
+        ok: false,
+        message: `Unknown service "${service}". Try: telegram, discord, claude, omniroute, ollama.`,
+      };
   }
 }

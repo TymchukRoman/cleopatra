@@ -35,7 +35,8 @@ function usage(): never {
   cleo secret set <name>    set a credential, read from stdin or prompted
   cleo secret rm <name>     remove a credential
   cleo run <prompt>         drive the runner directly (debugging)
-  cleo connect <service>    guided setup: telegram | discord | claude
+  cleo connect <service>    guided setup: telegram | discord | claude | omniroute | ollama
+  cleo engine [mode]        show or set which engine picks models (auto|subscription|local)
   cleo verify               prove each configured service against the real thing
   cleo service install      start automatically at logon
   cleo service uninstall    stop starting automatically
@@ -82,6 +83,39 @@ async function cmdStart(argv: string[]): Promise<void> {
   };
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
+}
+
+/**
+ * `cleo engine [mode]` — which engine chooses models.
+ *
+ * Default `subscription`, so a fresh install behaves exactly as it always has.
+ * `auto` is opt-in because it changes where the owner's words are sent, and that
+ * is not a decision to make on someone's behalf by defaulting it on.
+ */
+const ENGINE_MODES = ['auto', 'subscription', 'local', 'omniroute'] as const;
+
+function cmdEngine(argv: string[]): void {
+  const { store } = openSecrets();
+  try {
+    const mode = argv[0];
+    if (mode === undefined) {
+      console.log(`engine  ${store.getSetting('engine.mode') ?? 'subscription'}`);
+      console.log(`\nmodes   ${ENGINE_MODES.join(' | ')}`);
+      return;
+    }
+    if (!(ENGINE_MODES as readonly string[]).includes(mode)) {
+      console.error(`Unknown mode "${mode}". Try: ${ENGINE_MODES.join(', ')}.`);
+      process.exit(2);
+    }
+    store.setSetting('engine.mode', mode);
+    console.log(
+      mode === 'auto'
+        ? 'Automatic model choice is on. A local model judges each request; anything substantial still goes to Claude.'
+        : `Engine set to ${mode}.`,
+    );
+  } finally {
+    store.close();
+  }
 }
 
 function cmdStatus(): void {
@@ -165,6 +199,7 @@ async function main(): Promise<void> {
       break;
     }
     case 'status': return cmdStatus();
+    case 'engine': return cmdEngine(argv);
     case 'doctor': {
       const report = await doctor(STATE_DIR);
       console.log(formatDoctorReport(report));
@@ -174,7 +209,7 @@ async function main(): Promise<void> {
     case 'connect': {
       const { store, secrets } = openSecrets();
       try {
-        const result = await connect(argv[0] ?? '', secrets);
+        const result = await connect(argv[0] ?? '', secrets, argv[1]);
         console.log(`
 ${result.message}
 `);
