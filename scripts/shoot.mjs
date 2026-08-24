@@ -18,7 +18,10 @@ import { join } from 'node:path';
 
 const port = Number(process.argv[2] ?? 8801);
 const outDir = process.argv[3] ?? join('.shots');
-const only = process.argv.slice(4);
+const only = process.argv.slice(4).filter((a) => !a.startsWith('--'));
+/** `--width=1280` — padding problems show up at the narrow end first. */
+const widthArg = process.argv.find((a) => a.startsWith('--width='));
+const width = widthArg ? Number(widthArg.split('=')[1]) : 1920;
 
 const VIEWS = only.length > 0 ? only : [
   'home', 'chat', 'approvals', 'projects', 'repos', 'tools',
@@ -41,7 +44,7 @@ const INTERACTIONS = {
 mkdirSync(outDir, { recursive: true });
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+const page = await browser.newPage({ viewport: { width, height: 1080 } });
 
 await page.goto(`http://127.0.0.1:${port}/#/home`);
 await page.locator('input[type="password"]').fill('preview-password');
@@ -58,14 +61,16 @@ for (const theme of ['light', 'dark']) {
     const step = INTERACTIONS[view];
     await page.goto(`http://127.0.0.1:${port}/#/${step ? step.view : view}`);
     // Long enough for the data to arrive; screenshotting a skeleton reviews the
-    // loading state and calls it the page.
-    await page.waitForTimeout(700);
+    // loading state and calls it the page. A blank capture at a narrow viewport
+    // turned out to be this being too short, not a layout bug.
+    await page.waitForSelector('.app-measure > *, .gate', { timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(900);
 
     if (step?.click) await page.locator(step.click).first().click().catch(() => {});
     if (step?.key) await page.keyboard.press(step.key);
     if (step) await page.waitForTimeout(500);
 
-    const path = join(outDir, `${view}-${theme}.png`);
+    const path = join(outDir, `${view}-${theme}${width === 1920 ? '' : `-${width}`}.png`);
     await page.screenshot({ path, scale: 'css' });
     console.log(path);
 

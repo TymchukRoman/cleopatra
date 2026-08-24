@@ -300,6 +300,15 @@
 /* The rail. Label and detail are one sentence in two weights, so they stay
    together — flinging the detail to the far margin made a 900px gap out of a
    clause and its continuation. */
+/* The design system's card is a surface, not a container — it sets a
+   background, a border and a radius, and no padding at all, because padding is
+   meant to come from `.clp-card__head` / `__body`. Every card built by hand
+   therefore starts with none, and this one had its rows flush against the
+   border for as long as it existed. `tests/e2e/spacing.test.ts` now measures
+   the rendered boxes so the next one cannot ship the same way. */
+.home__rail-card { padding: var(--sp-5); }
+.home__rail-card .home__frame-head { margin-bottom: var(--sp-4); }
+
 .rail { display: flex; flex-direction: column; }
 .rail__row { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-1); }
 .rail__row:last-child { border-bottom: 0; }
