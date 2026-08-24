@@ -1101,10 +1101,42 @@ forbids: the CLI switches to API-key auth and the owner's subscription login
 silently stops being used. Per-spawn is what makes the two coexist, and a test
 asserts the subscription path gets an empty environment.
 
+**Amended 2026-08-24 — the local model is a first-class engine.**
+
+The cost below said ollama could not be driven by `claude` because it speaks
+OpenAI. That was reasoned about rather than checked, and it was wrong: **ollama
+serves an Anthropic-compatible `/v1/messages`**, so the same binary points at it
+like any other engine. Verified live against `claude` 2.1.241 before it was
+built — an `assistant` turn and a `result` carrying `num_turns`, identical in
+shape to the subscription path, which is what lets the accumulator, the
+ceilings, the transcript and the toolset assertion carry over untouched.
+
+It works **without `--bare`**, which matters more than it sounds. `--bare` drops
+the MCP config, and a run with no MCP config has no capability at all (D-31);
+`--strict-mcp-config --mcp-config` was confirmed to take effect on the local
+path, so a local run gets the gateway's tools like every other run. The owner's
+own `claude-local.cmd` uses `--bare` because it has no MCP server to keep.
+
+Two measured facts shape the ceilings, and both are recorded because neither is
+guessable:
+
+- A trivial prompt costs **14,935 input tokens** against a **40,960** window, so
+  `LOCAL_CAPS` replaces the frontier's 400,000 rather than being min'd with it.
+  Carried over, the ceiling would never fire and the run would die at the API —
+  an error where a budget was intended.
+- `total_cost_usd` comes back as **0.0747** for a run billed to nobody. D-08 says
+  record cost and never gate on it; this one is not even imputed, it is invented,
+  so a local run reports no cost at all.
+
+The engine env also maps every model tier onto `qwen3:14b` and declares the real
+context window, because the router asks for `claude-opus-5` and Claude Code
+otherwise assumes 200k.
+
 **Costs.**
-- Ollama speaks OpenAI, not Anthropic, so `claude` cannot be pointed at it
-  directly. It is reached through a small tool-less client for classification, or
-  through OmniRoute as a provider node.
+- qwen3 is a reasoning model: unshimmed it spends ~10k characters thinking before
+  answering, measured at 275s against 19s through a no-think shim. The shim is
+  preferred when one is listening and irrelevant when not — slow is a state,
+  broken is not.
 - **OmniRoute currently reaches no provider on this machine** — the free tiers
   refuse (`ddgw` → 418 anti-abuse, `felo` → 400) and the `auto/*` pools report no
   connected models. It reports `degraded` rather than `ready`, and nothing depends
@@ -1134,6 +1166,27 @@ because a generated tool executes code and `web-research` exists to read
 attacker-authored pages — the profile table's invariant would mean nothing if
 code execution sat behind it.
 
+**Amended 2026-08-24 — an input may be optional.**
+
+`ToolInput` had no way to say a field could be left empty, so every declared
+input was mandatory and a four-field tool could not be run by filling in one.
+Reported as "validation never let me do anything", which is what it was.
+
+Absent still means required, because every tool saved before this declared its
+inputs without the flag and flipping the default would silently loosen all of
+them. An optional input the owner skipped reaches the program as an **empty
+file** rather than a missing one, so the brief's promise — every declared input
+is a file under `/scratch/inputs` — holds for the case a program is most likely
+to get wrong.
+
+One validator (`validateValues`) serves both the run endpoint and the executor,
+and it returns **every** problem keyed by field: a form with four empty boxes has
+to light up four times, and a refusal that names no field is a locked door rather
+than validation. `PATCH /api/tools/:name` loosens a field without regenerating
+the tool — the generator over-declares, because it cannot know the owner never
+has a value for "delimiter" — but input *names* are fixed, since the program
+opens them by name.
+
 **Costs.**
 - Tools are limited to what four input kinds can express. That was the CSV
   example in `ideas.md` and most of what people actually build.
@@ -1159,13 +1212,45 @@ everything else and `git push --force` still produces a cartouche. The card name
 the project, because "run npm install" is not a decidable question when three are
 registered.
 
+**Amended 2026-08-24 — a crew, not a pipeline.**
+
+The original loop always started at the planner and handed off by matching the
+literal string `NEXT_ROLE: coder` in a role's prose. When that string was absent
+— which is most of the time, because it is a magic word at the end of an essay —
+no successor was found, and **no successor was treated as finished**. A plan got
+written, no code did, and the run reported `done`. Reported as "only the planner
+does the work and then it marks it Done."
+
+Four changes, and the first is the one that matters:
+
+- **"Nobody said what happens next" is not "it is done".** A run whose only
+  completed steps are the evaluator and the planner stops with `no-work-done` and
+  says nothing was changed. A state that flatters a run is worse than a failure,
+  because the owner stops looking at it.
+- **An evaluator picks the crew first**, on the cheap model. A rename gets a
+  coder alone; something real gets planner + coder + tester. Starting at the
+  planner meant a typo fix cost a frontier planning call before anything happened.
+- **The planner emits assignments with `dependsOn`**, and everything whose
+  dependencies are met is dispatched together, two at a time.
+- **Any worker may hand to any worker.** The old graph was a fixed pipeline, so a
+  tester could never ask for a replan. What keeps an open graph safe is the
+  handoff budget, not the graph's shape — which was the load-bearing part all
+  along.
+
+Handing off is parsed from a structured block, with the old line still accepted;
+a planner that answers in prose has its answer become the first worker's
+instruction rather than ending the run.
+
 **Costs.**
 - Multi-agent runs are background work, so the quota governor's reserve floor
   defers them under pressure (D-09). That is deliberate — a long agent chain is
   exactly what the reserve protects — but it means a workflow can pause mid-way
   and has to say so rather than looking failed.
-- Handoffs are capped. A workflow that needs more than six is one the owner
-  should look at.
+- Handoffs are capped, and so is how much work one plan may create. A planner
+  asked for "everything" could otherwise open twenty frontier runs at once, which
+  is a week of quota in a minute.
+- The evaluator is one extra call on every task. It is on the cheap model, and it
+  pays for itself the first time it declines to hire a planner.
 
 ---
 

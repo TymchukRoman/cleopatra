@@ -52,7 +52,14 @@ something a decision governs, update the decision — do not silently diverge.
 - `--effort low|medium|high|xhigh|max` exists — the router maps onto it directly.
 - `--strict-mcp-config` is what makes D-31 airtight.
 - **Never use `--bare`** — it forces `ANTHROPIC_API_KEY` auth and breaks the
-  subscription login this project depends on.
+  subscription login this project depends on. It also drops the MCP config, so a
+  `--bare` run has no capability at all (D-31). Nothing in this tree passes it,
+  including the local engine.
+- **ollama serves an Anthropic-compatible `/v1/messages`**, so `claude` drives
+  the local model with nothing but environment — no translation layer. Verified
+  live: `--strict-mcp-config --mcp-config` still takes effect, and the
+  stream-json shape is identical to the subscription path. `total_cost_usd` is
+  still reported there and is pure fiction; a local run reports no cost.
 - The stream emits `rate_limit_event` with `{status, resetsAt, rateLimitType}`.
   The quota governor reads window state rather than inferring it.
 - Auth is `claude.ai` / pro. `total_cost_usd` *is* reported but is imputed — record
