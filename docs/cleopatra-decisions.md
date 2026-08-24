@@ -501,7 +501,13 @@ aesthetic preference and has gone.
 
 ---
 
-### D-20 — Navigation is eight grouped destinations **[resolved]**
+### D-20 — Navigation is eight grouped destinations **[resolved, amended]**
+
+> **Amended 2026-08-24: eleven, in four groups.** Tools, Projects and Links each
+> earned a destination by being a feature rather than a panel. Grouping is what
+> keeps eleven scannable where a flat list would not be — and a feature with no
+> destination is a feature nobody can reach, which is a mistake this project has
+> already made at scale.
 
 **Decision.** The left rail carries eight destinations in three groups:
 
@@ -1064,3 +1070,93 @@ Correct, and worth stating in the install docs rather than discovering.
 *This log is append-mostly. Superseding a decision means adding a new one that says
 so, not editing the old one silently — the reasoning that turned out to be wrong is
 the useful part.*
+
+
+---
+
+### D-42 — Non-Claude engines are Claude Code profiles, not a second runtime **[resolved]**
+
+**Decision.** A run that should use a model other than Claude is **the same
+`claude` child process with different environment** — `ANTHROPIC_BASE_URL`,
+`ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CONFIG_DIR`, set per spawn. The subscription
+engine sets none of them.
+
+**Because.** OmniRoute serves an Anthropic-compatible endpoint; its own `launch`
+and `setup-claude` commands exist to point Claude Code at it. Taking that route
+keeps the agent loop, the MCP transport, streaming, the turn/token/wall-clock
+ceilings and the fail-closed toolset assertion working unchanged. The alternative
+was writing our own tool-calling loop, which buys nothing except a second thing
+to keep correct.
+
+Setting those variables process-wide would be the `--bare` failure this project
+forbids: the CLI switches to API-key auth and the owner's subscription login
+silently stops being used. Per-spawn is what makes the two coexist, and a test
+asserts the subscription path gets an empty environment.
+
+**Costs.**
+- Ollama speaks OpenAI, not Anthropic, so `claude` cannot be pointed at it
+  directly. It is reached through a small tool-less client for classification, or
+  through OmniRoute as a provider node.
+- **OmniRoute currently reaches no provider on this machine** — the free tiers
+  refuse (`ddgw` → 418 anti-abuse, `felo` → 400) and the `auto/*` pools report no
+  connected models. It reports `degraded` rather than `ready`, and nothing depends
+  on it.
+- It binds `0.0.0.0` with no auth on its default context, which is looser than
+  D-27 holds Cleopatra's own surfaces to. `cleo connect omniroute` says so.
+
+---
+
+### D-43 — A generated tool is a declarative spec plus sandboxed code **[resolved]**
+
+**Decision.** The Tools creator emits a typed `ToolSpec` — `name`, `description`,
+`language`, `inputs` of `file | text | number | select`, `code`, `produces` — and
+Cleopatra renders the form with her own components. The program runs in
+`cleo-exec`. A generated tool is also registered as an MCP tool, granted to
+`code-work` and no other profile.
+
+**Because.** Model-authored HTML or JavaScript rendered in the dashboard runs
+against a page that holds a live session cookie and can reach every API route,
+`/api/secrets` included. That is self-inflicted XSS against the highest-value
+target on the machine, and no amount of sanitising makes it a good trade when a
+declarative schema covers the same ground.
+
+Registering it as a tool is what makes it a capability rather than a page: a
+model wrote it once, and no model is involved when it runs. `code-work` only,
+because a generated tool executes code and `web-research` exists to read
+attacker-authored pages — the profile table's invariant would mean nothing if
+code execution sat behind it.
+
+**Costs.**
+- Tools are limited to what four input kinds can express. That was the CSV
+  example in `ideas.md` and most of what people actually build.
+- Reserved names are refused: the registry resolves by name, so a collision with
+  `host_exec` would mean the generated one answers instead of the audited one.
+
+---
+
+### D-44 — Projects are explicitly registered repositories **[resolved]**
+
+**Decision.** An agent may read and write inside a repository the owner
+registered, and nowhere else. `project_exec` runs through the same danger
+classifier as `host_exec`. There is no separate git tool.
+
+**Because.** Nothing should become reachable by being on disk. Registration
+requires a `.git` directory — not a taste preference: a whole drive registered by
+accident is this decision with the safety removed, and a repository at least has
+a boundary and an undo.
+
+A `git_push` tool that bypassed the classifier would be a hole shaped exactly
+like the commands people most want gated, so git goes through `project_exec` like
+everything else and `git push --force` still produces a cartouche. The card names
+the project, because "run npm install" is not a decidable question when three are
+registered.
+
+**Costs.**
+- Multi-agent runs are background work, so the quota governor's reserve floor
+  defers them under pressure (D-09). That is deliberate — a long agent chain is
+  exactly what the reserve protects — but it means a workflow can pause mid-way
+  and has to say so rather than looking failed.
+- Handoffs are capped. A workflow that needs more than six is one the owner
+  should look at.
+
+---

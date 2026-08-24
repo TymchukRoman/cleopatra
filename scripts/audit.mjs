@@ -53,7 +53,15 @@ const REACHABLE = (() => {
 
 /** Source of every file the app reaches — for "does anything actually call X" checks. */
 const REACHABLE_SRC = [...REACHABLE].map(read).join('\n');
-const calls = (pattern) => new RegExp(pattern).test(REACHABLE_SRC);
+/**
+ * Does anything actually CALL this?
+ *
+ * A plain substring, not a regex. Every pattern here is a literal call site like
+ * `new Workflow(` — and escaping a paren through a shell, a Python rewrite and a
+ * JS string literal produced three different wrong answers before this became a
+ * substring check.
+ */
+const calls = (needle) => REACHABLE_SRC.includes(needle);
 
 const results = [];
 const add = (area, feature, verdict, detail) => results.push({ area, feature, verdict, detail });
@@ -124,49 +132,49 @@ wired('Channels', 'Allowlist gate', 'channels/gate.ts', 'runs before anything pa
 wired('Channels', 'Slash commands', 'channels/commands.ts', 'dispatched before any model call');
 wired('Channels', 'Inbound pipeline', 'channels/pipeline.ts', 'message -> task -> turn -> reply');
 wired('Channels', 'Owner notifications', 'channels/notifier.ts', 'fan-out to every running channel',
-  'new OwnerNotifier\\(');
+  'new OwnerNotifier\(');
 add('Channels', 'Voice transcription', 'SKIPPED', 'written and tested; needs a local whisper model.');
 
 wired('Engine', 'One shared run path', 'agent/agent.ts', 'chat and channels use the same turn',
-  'new Agent\\(');
+  'new Agent\(');
 wired('Engine', 'Runner + ceilings', 'runner/run.ts', 'spawns claude, enforces turn/token/wall-clock');
 wired('Engine', 'Toolset verification', 'runner/toolset.ts', 'aborts on an unexpected toolset');
 wired('Engine', 'Model/effort router', 'router/router.ts', 'metadata-only routing');
 wired('Engine', 'Quota governor', 'quota/governor.ts', 'admission checked before each run');
 wired('Engine', 'Provider fallback', 'runner/fallback.ts', 'health tracked, degradation announced',
-  'chooseProvider\\(');
+  'chooseProvider\(');
 wired('Engine', 'Sub-agent selection', 'quality/subagents.ts', 'job profile picks the role and brief',
-  'selectSubAgent\\(');
+  'selectSubAgent\(');
 wired('Engine', 'Skills library', 'quality/skills.ts', 'loaded at boot, assembled per profile',
-  'new SkillLibrary\\(');
+  'new SkillLibrary\(');
 
 wired('Tools', 'MCP bridge + run tokens', 'mcp/bridge.ts', 'per-run token bound to a profile');
 wired('Tools', 'Tool registry + profiles', 'mcp/tools.ts', 'profile decides availability');
 wired('Tools', 'Registered capabilities', 'mcp/register.ts', 'host_exec, workspace_*, notify_owner');
-wired('Tools', 'Web fetch', 'mcp/fetch-tool.ts', 'fetch_page runs in cleo-fetch', 'new WebFetch\\(');
+wired('Tools', 'Web fetch', 'mcp/fetch-tool.ts', 'fetch_page runs in cleo-fetch', 'new WebFetch\(');
 wired('Tools', 'Web search', 'mcp/fetch-tool.ts', 'web_search returns titles and links only',
   "name: 'web_search'");
 wired('Tools', 'Sandboxed exec', 'mcp/sandbox-exec.ts', 'sandbox_exec for untrusted data',
-  'new SandboxExec\\(');
+  'new SandboxExec\(');
 wired('Tools', 'Extract boundary', 'mcp/extract.ts', 'strict at every depth, bounds preserved');
 wired('Sandbox', 'Container runtime', 'sandbox/runtime.ts', 'one container per task, destroyed after');
 add('Tools', 'Calendar', 'SKIPPED', 'client written and tested; no Google project by choice.');
 
 wired('Safety', 'Danger classifier', 'tiers/danger.ts', 'tier-3 commands are refused');
 wired('Safety', 'Host execution', 'tiers/host-exec.ts', 'command lines only, audited');
-wired('Safety', 'Revert', 'tiers/revert.ts', 'tier-2 writes record a receipt', 'reverts\\.record');
+wired('Safety', 'Revert', 'tiers/revert.ts', 'tier-2 writes record a receipt', 'reverts.record');
 
 wired('Memory', 'Layered namespaces', 'memory/memory-store.ts', 'profile/preferences/quarantine/episodic',
-  'new MemoryStore\\(');
+  'new MemoryStore\(');
 wired('Memory', 'Sessions / resume', 'memory/sessions.ts', 'per-surface sessions, resumed by id',
-  'new SessionModel\\(');
-wired('Memory', 'Time awareness', 'memory/time.ts', 'clock in every turn', 'timeContext\\(');
+  'new SessionModel\(');
+wired('Memory', 'Time awareness', 'memory/time.ts', 'clock in every turn', 'timeContext\(');
 wired('Memory', 'Review-gated proposals', 'memory/proposals.ts', 'remember() proposes, owner approves',
-  'new ProposalBook\\(');
+  'new ProposalBook\(');
 wired('Memory', 'Dreaming', 'memory/dreaming.ts', 'weekly consolidation, at most one proposal',
-  'dream\\(');
+  'dream\(');
 wired('Memory', 'Context budgets', 'memory/context-budget.ts', 'per task type, quarantine ineligible',
-  'assembleContext\\(');
+  'assembleContext\(');
 
 /**
  * The check reachability cannot answer. `sched/schedule.ts` is imported by
@@ -178,13 +186,13 @@ add('Proactivity', 'Scheduler running', anyCron ? 'WORKS' : 'UNWIRED',
   anyCron ? 'cron jobs are constructed at boot'
     : 'croner primitives are tested but the app never constructs a Cron.');
 wired('Proactivity', 'Morning digest', 'jobs/digest.ts', 'composed daily, skipped when empty',
-  'composeDigest\\(');
+  'composeDigest\(');
 wired('Proactivity', 'Follow-ups / watches', 'jobs/followups.ts', 'heartbeat raises what is due',
-  'new TrackerBook\\(');
+  'new TrackerBook\(');
 wired('Proactivity', 'Steerable runs', 'jobs/steering.ts', 'notes land at the next turn boundary',
-  'new SteerableRun\\(');
+  'new SteerableRun\(');
 wired('Proactivity', 'Auto-pause', 'jobs/automations.ts', 'an unread digest stops itself',
-  'shouldAutoPause\\(');
+  'shouldAutoPause\(');
 
 wired('Engines', 'Engine profiles', 'engines/engine.ts', 'subscription untouched; others per-spawn',
   'new EngineRegistry\(');
@@ -216,12 +224,12 @@ wired('Projects', 'Multi-agent workflow', 'agents/workflow.ts', 'bounded handoff
 wired('Storage', 'SQLite store', 'store/store.ts', 'single writer, migrations, audit ledger');
 wired('Storage', 'Durable queue', 'queue/queue.ts', 'dedupe, retry, orphan recovery');
 wired('Storage', 'Backup sync', 'sync/storage-sync.ts', 'nightly, encrypted; local-only is a mode',
-  'resolveSync\\(');
+  'resolveSync\(');
 wired('Storage', 'Secret store', 'secrets/secret-store.ts', 'DPAPI-wrapped');
 
 wired('Approvals', 'Cartouche renderer', 'channels/cartouche.ts', 'exact payload, Approve/Deny');
 wired('Approvals', 'Delivery + decisions', 'agent/approval-flow.ts', 'card delivered, decided, resumed',
-  'new ApprovalFlow\\(');
+  'new ApprovalFlow\(');
 
 // Is an approval ever CREATED? The audit's original sharpest finding.
 const anyRequest = /approvals\.request\(/.test(read('mcp/register.ts'));
