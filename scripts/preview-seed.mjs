@@ -146,6 +146,10 @@ store.putGeneratedTool({
   inputs: [
     { kind: 'file', name: 'source', label: 'The CSV', accept: '.csv' },
     { kind: 'text', name: 'column', label: 'Which column must not be empty' },
+    // An optional one, so the tool page shows both marks (issue 1).
+    { kind: 'text', name: 'delimiter', label: 'Delimiter', optional: true },
+    { kind: 'select', name: 'mode', label: 'What to do with the rest',
+      options: ['drop', 'keep'], optional: true },
   ],
   code: 'import csv, sys\n\nwith open(sys.argv[1]) as f:\n    rows = list(csv.DictReader(f))\n'
     + 'kept = [r for r in rows if r.get(sys.argv[2])]\nprint(len(kept))\n',
@@ -169,20 +173,61 @@ store.putApproval({
   status: 'pending', wakingElapsedMs: 5 * 60 * 1000, decidedReason: null, createdAt: now(),
 });
 
-// A finished multi-agent run, so Repos has something to show.
+// A finished multi-agent run, so a repo page has a session to read.
 store.putWorkflow({
   id: randomUUID(), repoId, task: 'Add a CSV export alongside the XLSX one',
   state: 'done', stoppedBy: null, createdAt: now(),
+  crew: ['planner', 'coder', 'reviewer', 'tester'],
+  reason: 'Several steps, and the result has to be run to be believed.',
   steps: [
+    { role: 'evaluator', instruction: 'Add a CSV export', state: 'done',
+      output: '{"crew":["planner","coder","reviewer","tester"],"reason":"Several steps."}' },
     { role: 'planner', instruction: 'Add a CSV export', state: 'done',
-      output: 'export.js already has toXlsx. Add toCsv beside it and re-use the row shape.' },
-    { role: 'coder', instruction: '...', state: 'done',
-      output: 'Added toCsv to export.js. Joins on newlines; no quoting yet.' },
-    { role: 'reviewer', instruction: '...', state: 'done',
-      output: 'Needs quoting for fields containing commas. Sending back.' },
-    { role: 'coder', instruction: '...', state: 'done', output: 'Quoting added.' },
-    { role: 'tester', instruction: '...', state: 'done',
-      output: 'Ran the suite. 41 passing. WORKFLOW_COMPLETE' },
+      output: 'export.js already has toXlsx. Add toCsv beside it and re-use the row shape.',
+      transcript: [
+        { type: 'tool_use', id: 't1', name: 'repo_list', input: { repoId } },
+        { type: 'tool_result', id: 't1', isError: false, content: 'export.js\npackage.json' },
+        { type: 'text', text: 'toXlsx is already here. The CSV one belongs beside it.' },
+      ] },
+    { role: 'coder', assignmentId: 'a', instruction: 'Write toCsv beside toXlsx.', state: 'done',
+      output: 'Added toCsv to export.js. Joins on newlines; no quoting yet.',
+      transcript: [
+        { type: 'thinking', text: 'Reuse the row shape rather than inventing a second one.' },
+        { type: 'tool_use', id: 't2', name: 'repo_write',
+          input: { repoId, path: 'export.js', content: 'export function toCsv(rows) { … }' } },
+        { type: 'tool_result', id: 't2', isError: false, content: '{"written":true,"overwrote":true}' },
+      ] },
+    { role: 'reviewer', instruction: 'Read the change for correctness.', state: 'done',
+      output: 'Needs quoting for fields containing commas. Sending back.\nNEXT_ROLE: coder' },
+    { role: 'coder', instruction: 'Add quoting for fields containing commas.', state: 'done',
+      output: 'Quoting added.' },
+    { role: 'tester', instruction: 'Run the suite.', state: 'done',
+      output: 'Ran the suite. 41 passing. WORKFLOW_COMPLETE',
+      transcript: [
+        { type: 'tool_use', id: 't3', name: 'repo_exec',
+          input: { repoId, command: 'npm test', why: 'confirm nothing else moved' } },
+        { type: 'tool_result', id: 't3', isError: false, content: '41 passing (2.1s)' },
+      ] },
+  ],
+});
+
+/**
+ * The run that used to lie.
+ *
+ * A planner wrote a plan, nobody carried it out, and the old code recorded this
+ * as `done`. Seeded so the state that replaced it is visible on the page rather
+ * than only in a test (issue 2).
+ */
+store.putWorkflow({
+  id: randomUUID(), repoId, task: 'Rework the whole export pipeline',
+  state: 'stopped', stoppedBy: 'no-work-done', createdAt: now(),
+  crew: ['planner'],
+  reason: 'I could not read the evaluation, so I used the default crew.',
+  steps: [
+    { role: 'evaluator', instruction: 'Rework the whole export pipeline', state: 'done',
+      output: 'This one is large.' },
+    { role: 'planner', instruction: 'Rework the whole export pipeline', state: 'done',
+      output: 'Six steps, starting with splitting the writer from the formatter.' },
   ],
 });
 

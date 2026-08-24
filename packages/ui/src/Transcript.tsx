@@ -131,8 +131,25 @@ function Thinking({ event }: {
   );
 }
 
-export function Transcript({ events }: { events: TranscriptEvent[] }): ReactElement | null {
+export function Transcript({ events, showText = true }: {
+  events: TranscriptEvent[];
+  /**
+   * Whether the prose blocks belong to this renderer.
+   *
+   * Chat streams the answer itself, token by token, and `outcome.text` is built
+   * by concatenating exactly these blocks — so rendering both prints every
+   * sentence twice, once live and once again when the turn ends. There, the
+   * transcript shows only the work (thinking, tool calls, results) and the
+   * streamed bubble stays the answer.
+   *
+   * A session view has no streamed bubble, so there the text blocks ARE the
+   * answer and it keeps them.
+   */
+  showText?: boolean;
+}): ReactElement | null {
   if (events.length === 0) return null;
+  // Nothing but prose, in a place that is not showing prose, is nothing to show.
+  if (!showText && events.every((e) => e.type === 'text')) return null;
 
   // Results are attached to the call they answer rather than listed after it.
   // Two separate rows for one action is how a six-call turn becomes twelve rows
@@ -147,7 +164,7 @@ export function Transcript({ events }: { events: TranscriptEvent[] }): ReactElem
       {events.map((event, i) => {
         switch (event.type) {
           case 'text':
-            return <p className="tx-text" key={i}>{event.text}</p>;
+            return showText ? <p className="tx-text" key={i}>{event.text}</p> : null;
           case 'thinking':
             return <Thinking event={event} key={i} />;
           case 'tool_use':

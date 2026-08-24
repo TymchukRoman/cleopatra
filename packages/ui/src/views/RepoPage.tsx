@@ -53,7 +53,27 @@ function said(output: string): string {
 }
 
 function Step({ step }: { step: WorkflowStep }): ReactElement {
-  const answer = step.output ? said(step.output) : '';
+  /**
+   * The evaluator's answer is a crew object, and the crew line above already
+   * says what it decided.
+   *
+   * Rendering it as prose put `{"crew":["planner",…],"reason":"…"}` at the top
+   * of every session — the machinery showing through, in the one place the page
+   * is supposed to read like a conversation.
+   */
+  const isEvaluator = step.role === 'evaluator';
+
+  /**
+   * A transcript's text blocks ARE the answer.
+   *
+   * `outcome.text` is built by concatenating exactly those blocks, so rendering
+   * both prints every sentence twice — visible the moment a step had a
+   * transcript at all, which after issue 5 is every step. The transcript wins,
+   * because it also carries the tool calls in the order they happened; the
+   * answer is only shown for steps that have no transcript to show instead.
+   */
+  const hasNarration = step.transcript?.some((e) => e.type === 'text') ?? false;
+  const answer = !isEvaluator && !hasNarration && step.output ? said(step.output) : '';
 
   return (
     <div className="session-turn" data-state={step.state} data-role={step.role}>
@@ -67,7 +87,7 @@ function Step({ step }: { step: WorkflowStep }): ReactElement {
       <div className="session-turn__body">
         {/* What it was asked to do. Shown because a plan that assigns four
             different things is unreadable if every turn looks the same. */}
-        {step.instruction && (
+        {step.instruction && !isEvaluator && (
           <details className="session-turn__brief">
             <summary>asked to</summary>
             <p>{step.instruction}</p>
@@ -77,7 +97,10 @@ function Step({ step }: { step: WorkflowStep }): ReactElement {
         {step.transcript?.length ? <Transcript events={step.transcript} /> : null}
 
         {answer && <p className="session-turn__said">{answer}</p>}
-        {!answer && !step.transcript?.length && step.state === 'done' && (
+        {isEvaluator && (
+          <p className="session-turn__said muted">Chose who was needed.</p>
+        )}
+        {!answer && !isEvaluator && !step.transcript?.length && step.state === 'done' && (
           <p className="session-turn__said muted">Nothing to report.</p>
         )}
       </div>

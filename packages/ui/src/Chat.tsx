@@ -327,8 +327,12 @@ export function Chat({ engineReady, conversationId }: {
             // above the "thinking" line that read as a glitch.
             m.role === 'cleopatra' && !m.text && !m.transcript?.length ? null : (
             <div className="chat-msg" data-role={m.role} key={i} data-error={m.error ? 'true' : undefined}>
-              {/* The work first, then the answer — the order it happened in. */}
-              {m.role === 'cleopatra' && m.transcript && <Transcript events={m.transcript} />}
+              {/* The work first, then the answer — the order it happened in.
+                  Text blocks are suppressed here: they are the same sentences
+                  the bubble below already streamed. */}
+              {m.role === 'cleopatra' && m.transcript && (
+                <Transcript events={m.transcript} showText={false} />
+              )}
               {m.text && <div className="chat-msg__text">{m.text}</div>}
               {m.meta && <div className="chat-meta">{m.meta}</div>}
               {m.role === 'cleopatra' && m.text && speechSupported() && (
