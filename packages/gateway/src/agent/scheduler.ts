@@ -46,6 +46,8 @@ export interface SchedulerDeps {
   timezone: string;
   /** Cron for the digest, built from the owner's preferences. */
   digestExpression?: string;
+  /** Polls watched pages. Absent when the sandbox is unavailable. */
+  watcher?: { sweep: () => Promise<void> };
 }
 
 export interface ScheduledJob {
@@ -131,6 +133,24 @@ export class Scheduler {
         deps.trackers.markFired(item.tracker.id);
       }
     });
+
+    /**
+     * Watched pages (D-49).
+     *
+     * Its own job rather than part of the heartbeat: a sweep starts a container
+     * per watch and can take a minute, and burying that inside the job that also
+     * raises reminders would mean a slow page delaying a due alarm.
+     *
+     * Fifteen minutes, not five. A watch is "tell me when this changes", not
+     * "tell me the instant this changes", and each poll is a container on the
+     * owner's own desktop.
+     */
+    if (deps.watcher) {
+      this.add('watches', '*/15 * * * *', 'Checks watched pages for changes', async () => {
+        if (this.paused()) return;
+        await deps.watcher!.sweep();
+      });
+    }
 
     /** The morning digest, at the owner's chosen time. Skipped when it is empty. */
     this.add('digest', this.deps.digestExpression ?? '30 7 * * *', 'Morning digest', async () => {

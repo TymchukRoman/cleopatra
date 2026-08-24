@@ -810,3 +810,6 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .tracker-add input[type='text'] { flex: 1; min-width: 220px; }
 .tracker-add input[type='datetime-local'] { flex: 0 0 auto; width: auto; min-width: 210px; }
 .tracker-add__error { flex-basis: 100%; margin: 0; }
+/* What a watch will and will not tell you, said where it is set up rather than
+   discovered when the first one fires. */
+.tracker-add__note { flex-basis: 100%; margin: 0; font-size: 11px; color: var(--text-3); max-width: 78ch; }

@@ -245,6 +245,22 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
   const [busy, setBusy] = useState(false);
 
   const needsTime = kind !== 'watch';
+  /**
+   * A watch is a page that gets fetched, so it needs an address.
+   *
+   * Checked here as well as on the server so the button explains itself before
+   * a round trip — nothing polls a sentence, and a watch on "the boiler
+   * delivery" would sit in the list forever looking like it was doing something.
+   */
+  const watchableUrl = (() => {
+    if (kind !== 'watch') return true;
+    try {
+      const u = new URL(what.trim());
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  })();
 
   async function submit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -278,8 +294,10 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
         <option value="watch">Watch for a change</option>
       </select>
 
-      <input className="clp-input" type="text" value={what} aria-label="What"
-        placeholder={kind === 'watch' ? 'What should I keep an eye on?' : 'What should I remind you about?'}
+      <input className="clp-input" type={kind === 'watch' ? 'url' : 'text'} value={what} aria-label="What"
+        placeholder={kind === 'watch'
+          ? 'A page to check — https://…'
+          : 'What should I remind you about?'}
         onChange={(e) => setWhat(e.target.value)}
       />
 
@@ -292,10 +310,22 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
       )}
 
       <button className="clp-btn clp-btn--secondary clp-btn--md" type="submit"
-        disabled={busy || !what.trim() || (needsTime && !dueAt)}>
+        disabled={busy || !what.trim() || (needsTime && !dueAt) || !watchableUrl}>
         {busy ? 'Adding…' : 'Add'}
       </button>
 
+      {kind === 'watch' && (
+        <p className="tracker-add__note">
+          Checked every fifteen minutes. She will say <em>that</em> it changed and
+          where — never what it now says, because the page is written by someone else.
+        </p>
+      )}
+      {what.trim() && !watchableUrl && (
+        <p className="clp-field__error tracker-add__error">
+          A watch needs a web address — that is what gets checked. For anything
+          else, set a reminder or a follow-up.
+        </p>
+      )}
       {problem && <p className="clp-field__error tracker-add__error">{problem}</p>}
     </form>
   );

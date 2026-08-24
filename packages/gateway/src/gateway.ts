@@ -47,6 +47,7 @@ import { RunOptionsChoice, modelChoices, effortChoices, AUTO } from './router/ru
 import { normaliseTags } from './links/tags.js';
 import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
+import { Watcher, isWatchable } from './jobs/watcher.js';
 import { ProjectBook } from './projects/projects.js';
 import { registerProjectTools } from './projects/project-tools.js';
 import { ActivityBook } from './activity/activity.js';
@@ -356,6 +357,8 @@ export class Gateway {
 
     const scheduler = new Scheduler({
       store, approvals, approvalFlow, trackers, memory, proposals, notifier, sync, log, timezone,
+      // Polls watched pages through the sandboxed fetcher (D-24, D-49).
+      watcher: new Watcher({ trackers, web: new WebFetch(sandbox), notifier }),
       digestExpression: digestExpression(prefs),
     });
 
@@ -1040,6 +1043,15 @@ export class Gateway {
       // change, never on a schedule.
       if (kind !== 'watch' && !dueAt) {
         return reply.code(400).send({ error: 'A reminder needs a time, or it will never fire.' });
+      }
+
+      // The same rule for the other kind of unkeepable promise: nothing polls a
+      // sentence, so a watch on one would sit in the list forever looking busy.
+      if (kind === 'watch' && !isWatchable(what)) {
+        return reply.code(400).send({
+          error: 'A watch needs a web address — that is what gets checked. '
+            + 'For anything else, set a reminder or a follow-up.',
+        });
       }
 
       const tracker = trackers.add({
