@@ -372,7 +372,12 @@ export function describeWatch(spec: WatchSpec): string {
   switch (spec.mode) {
     case 'page': return 'anything changes';
     case 'feed': return 'a new entry appears';
-    case 'number': return `${spec.label ?? 'the number'} goes ${spec.op} ${spec.threshold}`;
+    case 'number': {
+      // People type the label as it appears on the page — "Price:" — and
+      // "Price: goes below 40" reads as a typo rather than as a sentence.
+      const label = (spec.label ?? 'the number').replace(/[:\s]+$/, '');
+      return `${label} goes ${spec.op} ${spec.threshold}`;
+    }
     default:
       return spec.op === 'appears'
         ? `\u201c${spec.phrase}\u201d appears`

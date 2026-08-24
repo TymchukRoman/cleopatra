@@ -274,5 +274,9 @@ describe('describing one in a list', () => {
     expect(describeWatch({ mode: 'phrase', op: 'appears', phrase: 'In Stock' })).toContain('In Stock');
     expect(describeWatch({ mode: 'number', op: 'below', label: 'Price', threshold: 40 }))
       .toMatch(/Price goes below 40/);
+    // People type the label as it appears on the page. "Price: goes below 40"
+    // reads as a typo rather than as a sentence.
+    expect(describeWatch({ mode: 'number', op: 'below', label: 'Price:', threshold: 40 }))
+      .toMatch(/^Price goes below 40$/);
   });
 });

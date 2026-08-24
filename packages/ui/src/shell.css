@@ -1118,6 +1118,10 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 
 .search__clear { margin-inline-start: auto; }
 
+/* `.stack` sets spacing, not list styling — a <ul> using it keeps its markers. */
+.search__results,
+.watch-list,
+.digest-list { list-style: none; padding-inline-start: 0; }
 .search__results { gap: var(--sp-2); }
 .search__result { padding: var(--sp-3); }
 .search__result-head {
@@ -1292,8 +1296,19 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 
 .pin-btn.is-pinned { color: var(--accent-text); }
 
-.onboarding { display: flex; flex-direction: column; gap: var(--sp-2); }
+/* Scrimmed like the cards above it.
+   The brain is behind this rail, and multi-line copy over moving nodes is
+   unreadable — the one-line rows elsewhere get away with it and paragraphs do
+   not. Same recipe as `.home__now`, so the rail reads as one column. */
+.onboarding {
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: color-mix(in oklab, var(--bg) 88%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-2); border-radius: var(--r-md);
+}
 .onboarding__head { display: flex; align-items: baseline; gap: var(--sp-2); }
+.onboarding__head .home__side-title { margin: 0; }
 .onboarding__count { color: var(--text-3); font-size: .72rem; margin-inline-start: auto; }
 .onboarding__hide {
   border: 0; background: none; cursor: pointer;

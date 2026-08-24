@@ -207,9 +207,17 @@ export class TrackerBook {
     });
   }
 
-  /** Every watch, with its history summarised. What the Watches screen reads. */
+  /**
+   * Every *open* watch, with its history summarised. What the screen reads.
+   *
+   * `open()` rather than `all()`, and the distinction was found by pressing the
+   * button: "Stop watching" marks a tracker satisfied rather than deleting it —
+   * which correctly stops the sweep, since that reads `open()` too — and a
+   * screen listing `all()` went on showing it. A control that appears to do
+   * nothing is worse than one that is not there.
+   */
   watches(): (Tracker & { checks: number; fired: number; failed: number })[] {
-    return this.all()
+    return this.open()
       .filter((t) => t.kind === 'watch')
       .map((t) => ({ ...t, ...this.store.watchCheckSummary(t.id) }));
   }

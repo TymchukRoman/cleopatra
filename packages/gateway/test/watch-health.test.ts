@@ -93,6 +93,29 @@ describe('every poll is written down', () => {
   });
 });
 
+describe('stopping one', () => {
+  it('takes it off the screen, not only out of the sweep', async () => {
+    /**
+     * Found by pressing the button. "Stop watching" marks the tracker satisfied
+     * rather than deleting it, which correctly stops the sweep — and a screen
+     * listing every tracker went on showing it. A control that appears to do
+     * nothing is worse than one that is not there.
+     */
+    const t = addWatch();
+    expect(trackers.watches()).toHaveLength(1);
+
+    trackers.satisfy(t.id);
+    expect(trackers.watches()).toHaveLength(0);
+  });
+
+  it('and the sweep stops looking at it', async () => {
+    const t = addWatch();
+    trackers.satisfy(t.id);
+    await watcher(['anything']).sweep();
+    expect(trackers.history(t.id)).toHaveLength(0);
+  });
+});
+
 describe('failures', () => {
   it('counts them instead of swallowing them', async () => {
     const t = addWatch();
