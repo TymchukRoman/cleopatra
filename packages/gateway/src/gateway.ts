@@ -36,6 +36,8 @@ import { TelegramAdapter } from './channels/telegram.js';
 import { DiscordAdapter } from './channels/discord.js';
 import { SandboxRuntime } from './sandbox/runtime.js';
 import { EngineRegistry } from './engines/engine.js';
+import { LinkBook } from './links/links.js';
+import { WebFetch } from './mcp/fetch-tool.js';
 import { OmniRoute } from './engines/omniroute.js';
 import { LocalModel } from './engines/local.js';
 import { MemoryStore } from './memory/memory-store.js';
@@ -114,6 +116,7 @@ interface AppDeps {
   memory: MemoryStore;
   scheduler: Scheduler;
   skills: SkillLibrary;
+  links: LinkBook;
 }
 
 export class Gateway {
@@ -162,6 +165,7 @@ export class Gateway {
       token: secrets.get('omniroute.token'),
     });
     const localModel = new LocalModel({ baseUrl: secrets.get('ollama.baseUrl') });
+    const links = new LinkBook({ store, model: localModel, web: new WebFetch(sandbox) });
 
     // Memory lives beside the database, as plaintext markdown: it is the tier that
     // goes to git in the clear, so its history has to be reviewable as diffs (D-06).
@@ -263,7 +267,7 @@ export class Gateway {
 
     const app = Gateway.buildApp({
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
-      approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills,
+      approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
     }, actualPortRef);
 
     const port = options.port ?? 8787;
@@ -458,7 +462,7 @@ export class Gateway {
   ): FastifyInstance {
     const {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
-      approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler,
+      approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, links,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -933,6 +937,34 @@ export class Gateway {
       } catch (err) {
         return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
       }
+    });
+
+    /**
+     * Quick links.
+     *
+     * Adding one fetches and classifies it, which can take a few seconds and can
+     * fail in half a dozen ordinary ways. It never fails the request: an
+     * unclassifiable link is still filed, under `unsorted`.
+     */
+    app.get('/api/links', async () => ({ links: links.list() }));
+
+    app.post('/api/links', async (req, reply) => {
+      const body = req.body as { url?: unknown; label?: unknown } | undefined;
+      const url = typeof body?.url === 'string' ? body.url : '';
+      const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim() : undefined;
+      if (!url) return reply.code(400).send({ error: 'A link needs a URL.' });
+
+      try {
+        return { link: await links.add({ url, ...(label ? { label } : {}) }) };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    app.delete('/api/links/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!links.remove(id)) return reply.code(404).send({ error: 'No such link.' });
+      return { ok: true };
     });
 
     app.get('/api/secrets', async () => ({

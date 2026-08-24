@@ -147,6 +147,25 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_ui_sessions_expiry ON ui_sessions(expires_at);
     `,
   },
+  {
+    version: 4,
+    sql: `
+      -- Quick links. Classification is advisory metadata; the url is the record,
+      -- and it survives whether or not any model ever looked at it.
+      CREATE TABLE links (
+        id         TEXT PRIMARY KEY,
+        url        TEXT NOT NULL UNIQUE,
+        label      TEXT,
+        title      TEXT NOT NULL,
+        category   TEXT NOT NULL,
+        service    TEXT NOT NULL,
+        icon       TEXT NOT NULL,
+        classified INTEGER NOT NULL DEFAULT 0,
+        added_at   TEXT NOT NULL
+      );
+      CREATE INDEX idx_links_category ON links(category, added_at);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -415,6 +434,48 @@ export class Store {
     } catch {
       return [];
     }
+  }
+
+  // ---- quick links ----------------------------------------------------------
+
+  upsertLink(row: {
+    id: string; url: string; label: string | null; title: string;
+    category: string; service: string; icon: string; classified: boolean;
+  }): void {
+    // Re-pasting a link updates it rather than making a second copy — the url is
+    // the identity, and a duplicate list is a list nobody trusts.
+    this.db.prepare(`
+      INSERT INTO links (id, url, label, title, category, service, icon, classified, added_at)
+      VALUES (@id, @url, @label, @title, @category, @service, @icon, @classified, @addedAt)
+      ON CONFLICT(url) DO UPDATE SET
+        label = excluded.label, title = excluded.title, category = excluded.category,
+        service = excluded.service, icon = excluded.icon, classified = excluded.classified
+    `).run({ ...row, classified: row.classified ? 1 : 0, addedAt: now() });
+  }
+
+  listLinks(): {
+    id: string; url: string; label: string | null; title: string;
+    category: string; service: string; icon: string; classified: boolean; addedAt: string;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT * FROM links ORDER BY category, added_at DESC')
+      .all() as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      id: String(r['id']),
+      url: String(r['url']),
+      label: (r['label'] as string | null) ?? null,
+      title: String(r['title']),
+      category: String(r['category']),
+      service: String(r['service']),
+      icon: String(r['icon']),
+      classified: Number(r['classified']) === 1,
+      addedAt: String(r['added_at']),
+    }));
+  }
+
+  deleteLink(id: string): boolean {
+    return this.db.prepare('DELETE FROM links WHERE id = ?').run(id).changes > 0;
   }
 
   // ---- dashboard sessions ---------------------------------------------------

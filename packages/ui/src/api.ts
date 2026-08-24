@@ -101,3 +101,18 @@ export const agenda = {
   reverts: () => json<{ reverts: RevertHandle[] }>('/api/reverts'),
   revert: (id: string) => json<{ ok: true }>(`/api/reverts/${id}`, { method: 'POST', body: JSON.stringify({}) }),
 };
+
+export interface LinkRecord {
+  id: string; url: string; label: string | null; title: string;
+  category: string; service: string; icon: string; classified: boolean; addedAt: string;
+}
+
+export const links = {
+  list: () => json<{ links: LinkRecord[] }>('/api/links'),
+  add: (url: string, label?: string) =>
+    json<{ link: LinkRecord }>('/api/links', {
+      method: 'POST',
+      body: JSON.stringify({ url, ...(label ? { label } : {}) }),
+    }),
+  remove: (id: string) => json<{ ok: true }>(`/api/links/${id}`, { method: 'DELETE' }),
+};
