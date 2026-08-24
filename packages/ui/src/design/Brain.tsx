@@ -111,7 +111,7 @@ function mirror(node: Node, i: number): Node {
  * that a busy workspace *looks* busier than a quiet one, which needs the quiet
  * one to be legibly sparse.
  */
-function signalCount(state: OrbState, running: number): number {
+export function signalCount(state: OrbState, running: number): number {
   if (state === 'offline') return 0;
   if (state === 'failed') return 1;
   if (state === 'awaiting') return 2;
