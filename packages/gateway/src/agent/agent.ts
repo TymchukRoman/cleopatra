@@ -24,6 +24,7 @@ import { assemblePrompt, timeLine } from './context.js';
 import { classify } from '../router/classifier.js';
 import type { LocalModel } from '../engines/local.js';
 import type { EngineRegistry, EngineName } from '../engines/engine.js';
+import { resolveRunOptions, type RunOptionsChoice } from '../router/run-options.js';
 
 /**
  * One turn, one path (Blueprint §1).
@@ -89,7 +90,18 @@ export interface TurnRequest {
    * Already scrubbed by the runner. Surfaces may show it as-is.
    */
   onTranscript?: (event: TranscriptEvent) => void;
-  onRouted?: (decision: { model: string; effort: string; reason: string; profile: ProfileName }) => void;
+  onRouted?: (decision: {
+    model: string; effort: string; reason: string; profile: ProfileName; engine: EngineName;
+  }) => void;
+  /**
+   * What the owner picked for this turn — model, effort, engine, skills, tools
+   * (issue 3).
+   *
+   * Narrowing only. `resolveRunOptions` is where that is enforced; nothing here
+   * may reach past the profile, which is the D-02 boundary and is chosen from
+   * what the message is rather than from a form.
+   */
+  options?: RunOptionsChoice;
 }
 
 export interface TurnOutcome {
@@ -234,9 +246,43 @@ export class Agent {
       // heuristic it used before auto mode existed.
       ...(verdict ? { complexity: verdict.complexity } : {}),
     });
-    const model = agent?.model ?? decision.model;
-    const effort = agent?.effort ?? decision.effort;
-    req.onRouted?.({ model, effort, reason: decision.reason, profile });
+    const declaredForProfile = deps.tools.qualifiedNames(profile);
+
+    /**
+     * Which engine answers.
+     *
+     * `auto` still means Claude — the classifier chooses a model *tier*, not a
+     * provider. What changed is that `local` is now a real answer: ollama serves
+     * an Anthropic-compatible endpoint, so the same `claude` binary drives
+     * qwen3:14b with the same MCP tools and the same ceilings (issue 4).
+     *
+     * The owner's per-turn choice wins over the standing setting, and an engine
+     * that is not ready is not chosen — picking one that cannot answer would
+     * turn a preference into a failed run.
+     */
+    const requested = (req.options?.engine ?? mode) as string;
+    const engineName: EngineName = this.pickEngine(requested);
+    const engineEnv = deps.engines.get(engineName).env();
+
+    /**
+     * The routed decision, then the sub-agent's, then the owner's.
+     *
+     * A sub-agent's model and effort are properties of its role and outrank the
+     * router; the owner outranks both, because they are looking at the question
+     * and the router is looking at its length.
+     */
+    const resolved = resolveRunOptions({
+      decision: {
+        ...decision,
+        ...(agent?.model ? { model: agent.model } : {}),
+        ...(agent?.effort ? { effort: agent.effort } : {}),
+      },
+      available: declaredForProfile,
+      engine: engineName,
+      choice: req.options ?? {},
+    });
+    const { model, effort } = resolved;
+    req.onRouted?.({ model, effort, reason: decision.reason, profile, engine: engineName });
 
     // A live session means claude already holds the context block; a fresh one
     // means it has to be built. Re-sending it every turn would spend the budget
@@ -252,6 +298,7 @@ export class Agent {
       const assembled = assemblePrompt({
         memory: deps.memory,
         skills: deps.skills,
+        ...(resolved.skills ? { chosenSkills: resolved.skills } : {}),
         timezone: deps.timezone,
         runProfile: profile,
         jobProfile: req.jobProfile,
@@ -268,14 +315,10 @@ export class Agent {
       prompt = assembled.text ? `${assembled.text}\n\n---\n\n${req.prompt}` : req.prompt;
     }
 
-    // Which engine answers. `auto` still means Claude — the classifier chooses a
-    // model tier, not a provider — because the local path has no tools and
-    // OmniRoute reaches no provider on this machine.
-    const engineName: EngineName = mode === 'omniroute' ? 'omniroute' : 'claude-subscription';
-    const engineEnv = deps.engines.get(engineName).env();
-
     const grant = deps.grants.mint(profile, req.taskId);
-    const declared = deps.tools.qualifiedNames(profile);
+    // What the run may call. Already intersected with the profile, so a chosen
+    // list can only ever be a subset of what D-02 already allowed.
+    const declared = resolved.tools;
 
     const runDir = mkdtempSync(join(tmpdir(), 'cleo-turn-'));
     const mcpConfigPath = join(runDir, 'mcp.json');
@@ -292,7 +335,7 @@ export class Agent {
     try {
       const result: RunResult = await runClaude({
         prompt,
-        caps: decision.caps,
+        caps: resolved.caps,
         model,
         effort,
         allowedTools: declared,
@@ -424,6 +467,29 @@ export class Agent {
   private markHealthy(provider: ProviderState['provider'] | null): void {
     const state = this.providers.find((p) => p.provider === provider);
     if (state) delete state.unhealthyUntil;
+  }
+
+  /**
+   * The engine that will actually answer.
+   *
+   * An engine that is not ready is never chosen. Honouring a preference for a
+   * provider that cannot answer turns a setting into a failed run, and the
+   * failure arrives as an API error rather than as "ollama is not running".
+   */
+  private pickEngine(requested: string): EngineName {
+    const wanted: EngineName | null =
+      requested === 'omniroute' ? 'omniroute'
+        : requested === 'local' ? 'local'
+          : requested === 'claude-subscription' ? 'claude-subscription'
+            : null;
+
+    if (wanted && wanted !== 'claude-subscription') {
+      return this.deps.engines.get(wanted).capability().status === 'ready'
+        ? wanted
+        : 'claude-subscription';
+    }
+    // `auto`, `subscription`, and anything unrecognised.
+    return 'claude-subscription';
   }
 
   /** Used by the approval flow to resume a run the owner has decided on (D-32). */

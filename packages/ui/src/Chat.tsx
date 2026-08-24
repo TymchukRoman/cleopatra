@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { speak, speechSupported, stopSpeaking } from './speech.js';
 import { conversations as api, type Conversation } from './api.js';
 import { Transcript, type TranscriptEvent } from './Transcript.js';
+import { ChatOptions } from './ChatOptions.js';
+import type { RunOptionsChoice } from './api.js';
 import { go } from './nav.js';
 
 /**
@@ -67,6 +69,8 @@ export function Chat({ engineReady, conversationId }: {
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const [link, setLink] = useState<Link>('connecting');
   const socketRef = useRef<WebSocket | null>(null);
+  /** Read inside `send`, which is called from a form handler, not a render. */
+  const optionsRef = useRef<RunOptionsChoice>({});
   const endRef = useRef<HTMLDivElement | null>(null);
   /** Read inside socket callbacks, which close over the first render's state. */
   const activeRef = useRef<string | null>(conversationId);
@@ -241,6 +245,9 @@ export function Chat({ engineReady, conversationId }: {
     socketRef.current.send(JSON.stringify({
       prompt: text,
       ...(activeRef.current ? { conversationId: activeRef.current } : {}),
+      // Per message rather than per conversation: the owner can raise the effort
+      // for one hard question without the thread staying expensive afterwards.
+      ...(Object.keys(optionsRef.current).length > 0 ? { options: optionsRef.current } : {}),
     }));
     setDraft('');
     setBusy(true);
@@ -347,6 +354,11 @@ export function Chat({ engineReady, conversationId }: {
           )}
           <div ref={endRef} />
         </div>
+
+        <ChatOptions
+          conversationId={active}
+          onChange={(choice) => { optionsRef.current = choice; }}
+        />
 
         <form className="chat-compose" onSubmit={send}>
           <input

@@ -36,6 +36,19 @@ export interface EngineConfig {
   omnirouteUrl: string | null;
   omnirouteToken: string | null;
   ollamaUrl: string | null;
+  /**
+   * The no-think shim, when one is listening (issue 4).
+   *
+   * qwen3 is a reasoning model. Unshimmed it emits ~10k characters of thinking
+   * before answering, measured on this machine at 275s against 19s through the
+   * shim — the difference between usable and not. Claude Code never sends
+   * `{"thinking":{"type":"disabled"}}`, and for qwen3 "omitted" means "on", so
+   * something has to inject it.
+   *
+   * Optional on purpose: slow is a state, broken is not. Without it the engine
+   * still works, straight against ollama.
+   */
+  localShimUrl?: string | null;
 }
 
 export class UnknownEngine extends Error {
@@ -54,6 +67,70 @@ export class UnknownEngine extends Error {
  */
 export function omnirouteConfigDir(): string {
   return join(homedir(), '.claude', 'profiles', 'omniroute');
+}
+
+/** The same separation for the local engine, for the same reason. */
+export function localConfigDir(): string {
+  return join(homedir(), '.claude', 'profiles', 'local');
+}
+
+/** The one model ollama has here. Every tier maps onto it. */
+export const LOCAL_MODEL_ID = 'qwen3:14b';
+
+/** Its real context window, measured from `/api/tags`. */
+export const LOCAL_CONTEXT_TOKENS = 40_960;
+
+/**
+ * Ceilings for a local run.
+ *
+ * Measured before these were chosen: a one-line prompt cost 14,935 input tokens
+ * against a 40,960 window. The frontier default of 400,000 is not a ceiling here
+ * — it is ten times more than the server can hold, so it would never fire and
+ * the run would die at the API instead, reported as an error rather than as a
+ * budget.
+ *
+ * The wall clock goes the other way. These are the owner's own tokens on the
+ * owner's own GPU at roughly ten a second, so there is nothing to conserve but
+ * patience; what needs bounding is the context, not the clock.
+ */
+export const LOCAL_CAPS = {
+  maxTurns: 12,
+  maxTokens: 36_000,
+  wallClockMs: 15 * 60_000,
+} as const;
+
+/** Where the owner's `claude-local` puts the no-think shim. */
+export const DEFAULT_LOCAL_SHIM_URL = 'http://127.0.0.1:11435';
+
+/**
+ * Is the no-think shim listening?
+ *
+ * Probed rather than assumed, and the answer written back into the config the
+ * registry already holds — `env()` is synchronous and called per spawn, so it
+ * cannot wait on the network. Same pattern as OmniRoute's cached capability:
+ * stale for a few seconds, never absent, and never a reason to fail a run.
+ *
+ * A shim that is not there is not an error. It costs speed, not correctness.
+ */
+export async function detectLocalShim(
+  config: EngineConfig,
+  options: { url?: string; fetchImpl?: typeof fetch } = {},
+): Promise<boolean> {
+  if (!config.ollamaUrl) {
+    config.localShimUrl = null;
+    return false;
+  }
+
+  const url = options.url ?? DEFAULT_LOCAL_SHIM_URL;
+  const doFetch = options.fetchImpl ?? fetch;
+  try {
+    const res = await doFetch(`${url}/v1/models`, { signal: AbortSignal.timeout(3_000) });
+    config.localShimUrl = res.ok ? url : null;
+    return res.ok;
+  } catch {
+    config.localShimUrl = null;
+    return false;
+  }
 }
 
 class SubscriptionEngine implements Engine {
@@ -100,23 +177,65 @@ class OmniRouteEngine implements Engine {
   }
 }
 
+/**
+ * The local model, driven by Claude Code itself (issue 4).
+ *
+ * This used to return `{}` on the grounds that ollama speaks OpenAI and `claude`
+ * speaks Anthropic. That was wrong, and it was checked rather than reasoned
+ * about: **ollama serves an Anthropic-compatible `/v1/messages`**, so the same
+ * binary can simply be pointed at it. Verified live against `claude` 2.1.241 —
+ * an `assistant` turn and a `result` with `num_turns`, identical in shape to the
+ * subscription path, which is what lets the accumulator, the ceilings, the
+ * streaming and the toolset assertion carry over untouched.
+ *
+ * It also works **without `--bare`**, which CLAUDE.md forbids and which the
+ * owner's own `claude-local.cmd` uses. That matters: `--bare` drops the MCP
+ * config, and a run with no MCP config is a run with no capability at all —
+ * D-31 says capability arrives that way or not at all. `--strict-mcp-config
+ * --mcp-config` was confirmed to take effect here, so the local engine gets the
+ * gateway's tools like every other run.
+ *
+ * So this engine is what D-42 always said an engine was: the same child process,
+ * the same arguments, a different environment.
+ */
 class LocalEngine implements Engine {
   readonly name = 'local' as const;
-  readonly label = 'Local model';
+  readonly label = 'Local model (qwen3:14b)';
 
   constructor(private readonly config: EngineConfig) {}
 
-  /**
-   * Empty, deliberately.
-   *
-   * ollama speaks OpenAI, not Anthropic, so `claude` cannot be pointed at it the
-   * way it can at OmniRoute. The local engine is reached through
-   * `engines/local.ts` — a single request, no tools — which is all the routing
-   * classifier and link classification need. Reaching ollama *with* tools is a
-   * matter of registering it as an OmniRoute provider node.
-   */
   env(): Record<string, string> {
-    return {};
+    const base = this.config.localShimUrl ?? this.config.ollamaUrl;
+    if (!base) return {};
+
+    return {
+      ANTHROPIC_BASE_URL: base,
+      // ollama checks neither, but the client insists on holding something. A
+      // placeholder keeps it happy without pretending a credential exists.
+      ANTHROPIC_API_KEY: 'ollama-local',
+      ANTHROPIC_AUTH_TOKEN: 'ollama-local',
+
+      // Every tier onto the one model that exists. The router asks for
+      // `claude-opus-5` or `claude-haiku-4-5` and ollama has neither; without
+      // these a routed run asks for a model the server has never heard of and
+      // fails as an API error rather than as "you have one model".
+      ANTHROPIC_MODEL: LOCAL_MODEL_ID,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: LOCAL_MODEL_ID,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: LOCAL_MODEL_ID,
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: LOCAL_MODEL_ID,
+      ANTHROPIC_SMALL_FAST_MODEL: LOCAL_MODEL_ID,
+      CLAUDE_CODE_SUBAGENT_MODEL: LOCAL_MODEL_ID,
+
+      // Claude Code otherwise assumes 200k and builds a prompt four times larger
+      // than this server can accept.
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(LOCAL_CONTEXT_TOKENS),
+
+      // An offline engine stays offline. The point of running locally is that
+      // nothing leaves the machine.
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+
+      CLAUDE_CONFIG_DIR: localConfigDir(),
+    };
   }
 
   capability(): CapabilityState {

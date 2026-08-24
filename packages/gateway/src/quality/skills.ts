@@ -96,6 +96,33 @@ export class SkillLibrary {
     return out.join('\n\n');
   }
 
+  /**
+   * Exactly the skills named, in the library's own order.
+   *
+   * For the owner choosing playbooks by hand (issue 3). A name that matches
+   * nothing is silently absent rather than an error: the library is reloaded
+   * from disk, so a chosen skill can legitimately stop existing between the
+   * moment the picker was rendered and the moment the message was sent.
+   */
+  byNames(names: string[]): Skill[] {
+    const wanted = new Set(names);
+    return this.skills.filter((skill) => wanted.has(skill.name));
+  }
+
+  /** Assembled from a chosen subset, with the same budget as `assemble`. */
+  assembleNamed(names: string[], maxChars = 8000): string {
+    const out: string[] = [];
+    let used = 0;
+
+    for (const skill of this.byNames(names)) {
+      const block = `## ${skill.name}\n\n${skill.body}`;
+      if (used + block.length > maxChars) continue;
+      out.push(block);
+      used += block.length;
+    }
+    return out.join('\n\n');
+  }
+
   all(): Skill[] {
     return [...this.skills];
   }

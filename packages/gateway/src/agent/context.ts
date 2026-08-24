@@ -34,6 +34,16 @@ export interface ContextInput {
   previousMessageAt?: Date | undefined;
   /** Prepended when a sub-agent is driving (quality/subagents.ts). */
   brief?: string | undefined;
+  /**
+   * Playbooks the owner picked by hand, instead of the ones that would apply
+   * (issue 3).
+   *
+   * Still filtered by run profile inside the library: a playbook written for
+   * host work, loaded into a run that is reading the open web, is instructions
+   * sitting next to attacker-authored text. Choosing a skill picks from what
+   * this profile may already load — it does not reach past that.
+   */
+  chosenSkills?: string[] | undefined;
 }
 
 export interface AssembledPrompt {
@@ -73,7 +83,19 @@ export function assemblePrompt(input: ContextInput): AssembledPrompt {
     sections.set('preferences', `Things you have learned and they approved:\n${learned.content.trim()}`);
   }
 
-  const skills = input.skills.assemble(input.jobProfile, input.runProfile);
+  /**
+   * The owner's choice, narrowed to what this profile may load.
+   *
+   * The intersection is the point. `assembleNamed` on its own would let a picker
+   * load a host-work playbook into a run that is reading the open web, which is
+   * the exact adjacency the `profile` field on a skill exists to prevent.
+   */
+  const allowedHere = new Set(
+    input.skills.for(input.jobProfile, input.runProfile).map((skill) => skill.name),
+  );
+  const skills = input.chosenSkills
+    ? input.skills.assembleNamed(input.chosenSkills.filter((name) => allowedHere.has(name)))
+    : input.skills.assemble(input.jobProfile, input.runProfile);
   if (skills) sections.set('skills', `Playbooks that apply here:\n${skills}`);
 
   // Priorities are about what survives a tight budget, not about ordering. The

@@ -56,10 +56,33 @@ describe('SkillLibrary', () => {
   });
 
   it('has no install or update path at all', () => {
-    // Concerns §8: the largest real agent attack was a poisoned skills
-    // marketplace. Skills are files in the owner's repo, reviewed by the owner.
+    /**
+     * Concerns §8: the largest real agent attack was a poisoned skills
+     * marketplace. Skills are files in the owner's repo, reviewed by the owner.
+     *
+     * Deliberately an exact list rather than a pattern. Any new method fails
+     * this, which is the point — it forces someone to come here and say why the
+     * addition is not a way for a playbook to arrive from somewhere else.
+     *
+     * `byNames` and `assembleNamed` were added for the owner's skill picker
+     * (issue 3). Both only ever *select from what `load()` already read off
+     * disk*: they take names, return a subset, and have no path that reaches the
+     * filesystem or the network. Choosing which of your own playbooks to apply
+     * is not installation.
+     */
     expect(Object.getOwnPropertyNames(SkillLibrary.prototype).sort())
-      .toEqual(['all', 'assemble', 'constructor', 'for', 'load']);
+      .toEqual(['all', 'assemble', 'assembleNamed', 'byNames', 'constructor', 'for', 'load']);
+  });
+
+  it('cannot be made to load a skill that is not on disk', () => {
+    // The property the list above is a proxy for, asserted directly: naming a
+    // skill selects one, it never conjures one.
+    put('real', 'A playbook that exists.');
+    lib.load();
+
+    expect(lib.byNames(['real'])).toHaveLength(1);
+    expect(lib.byNames(['../../etc/passwd', 'not-a-skill'])).toEqual([]);
+    expect(lib.assembleNamed(['not-a-skill'])).toBe('');
   });
 });
 

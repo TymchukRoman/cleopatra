@@ -218,6 +218,30 @@ export const tools = {
   resultUrl: (name: string, runId: string) => `/api/tools/${name}/result/${runId}`,
 };
 
+/** What a chat may be told to use (issue 3). Built from what actually exists. */
+export interface RunOptionsCatalog {
+  mode: string;
+  engines: { id: string; label: string; state: string }[];
+  models: { id: string; label: string }[];
+  localModels: { id: string; label: string }[];
+  efforts: { id: string; label: string }[];
+  skills: { name: string; appliesTo: string[]; profile: string | null }[];
+  tools: { profile: string; names: string[] }[];
+}
+
+/** What the owner picked. Every field optional; absent means auto. */
+export interface RunOptionsChoice {
+  engine?: string;
+  model?: string;
+  effort?: string;
+  skills?: string[];
+  tools?: string[];
+}
+
+export const runOptions = {
+  get: () => json<RunOptionsCatalog>('/api/run-options'),
+};
+
 export interface Repo {
   id: string; name: string; root: string; addedAt: string;
 }

@@ -35,12 +35,13 @@ import { TaskQueue } from './queue/queue.js';
 import { TelegramAdapter } from './channels/telegram.js';
 import { DiscordAdapter } from './channels/discord.js';
 import { SandboxRuntime } from './sandbox/runtime.js';
-import { EngineRegistry } from './engines/engine.js';
+import { EngineRegistry, detectLocalShim, type EngineConfig } from './engines/engine.js';
 import { LinkBook } from './links/links.js';
 import { ToolExecutor } from './tools-creator/execute.js';
 import { GeneratedTools } from './tools-creator/registry.js';
 import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
 import { ToolSpec, validateValues, type ToolValue } from './tools-creator/spec.js';
+import { RunOptionsChoice, modelChoices, effortChoices, AUTO } from './router/run-options.js';
 import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { ProjectBook } from './projects/projects.js';
@@ -144,6 +145,8 @@ interface AppDeps {
   chats: ChatBook;
   sync: StorageSync;
   workflow: Workflow;
+  /** So the run-options picker offers only engines that could answer (issue 3). */
+  engines: EngineRegistry;
 }
 
 export class Gateway {
@@ -161,6 +164,8 @@ export class Gateway {
     private readonly port: number,
     private readonly scheduler: Scheduler,
     private readonly adapters: { stop: () => Promise<void> }[],
+    /** Timers owned by this instance, cleared on stop so tests do not hang. */
+    private readonly timers: NodeJS.Timeout[] = [],
   ) {}
 
   static async start(options: GatewayOptions): Promise<Gateway> {
@@ -198,11 +203,25 @@ export class Gateway {
 
     // Engines (D-42). Every one of these is optional and reports a state rather
     // than throwing, so a fresh clone with no ollama and no router still starts.
-    const engines = new EngineRegistry({
+    /**
+     * Held by reference so the shim probe can update it.
+     *
+     * `env()` runs per spawn and is synchronous, so it cannot go and ask whether
+     * the no-think shim came up. The probe writes the answer here instead.
+     */
+    const engineConfig: EngineConfig = {
       omnirouteUrl: secrets.get('omniroute.baseUrl'),
       omnirouteToken: secrets.get('omniroute.token'),
       ollamaUrl: secrets.get('ollama.baseUrl'),
-    });
+      localShimUrl: null,
+    };
+    const engines = new EngineRegistry(engineConfig);
+    // Once now, and again on a timer: the owner starts the shim by running
+    // `claude-local` in a terminal, which can happen long after Cleopatra booted.
+    void detectLocalShim(engineConfig);
+    const shimTimer = setInterval(() => void detectLocalShim(engineConfig), 60_000);
+    // Never the reason the process stays alive.
+    shimTimer.unref();
     const omniroute = new OmniRoute({
       baseUrl: secrets.get('omniroute.baseUrl'),
       token: secrets.get('omniroute.token'),
@@ -343,7 +362,7 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
       generatedTools, toolGenerator: new ToolGenerator(agent),
-      repos, activities, chats, projects, sync,
+      repos, activities, chats, projects, sync, engines,
       workflow: new Workflow({ agent, repos, notifier, store, log }),
     }, actualPortRef);
 
@@ -383,7 +402,7 @@ export class Gateway {
 
     return new Gateway(
       store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort,
-      scheduler, [telegram, discord],
+      scheduler, [telegram, discord], [shimTimer],
     );
   }
 
@@ -544,6 +563,7 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, links,
       generatedTools, toolGenerator, repos, projects, activities, chats, sync, workflow,
+      skills, engines,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -749,7 +769,7 @@ export class Gateway {
 
             let frame: {
               prompt?: unknown; steer?: unknown; stop?: unknown;
-              conversationId?: unknown; projectId?: unknown;
+              conversationId?: unknown; projectId?: unknown; options?: unknown;
             } = {};
             try {
               frame = JSON.parse(raw.toString());
@@ -802,9 +822,20 @@ export class Gateway {
               projectId: conversation.projectId,
             });
 
+            /**
+             * What the owner picked for this turn (issue 3).
+             *
+             * Parsed, never trusted. A malformed choice falls back to auto
+             * rather than refusing the message — losing what someone just typed
+             * over a bad dropdown value is the least forgivable bug a chat can
+             * have. Narrowing is enforced downstream in `resolveRunOptions`.
+             */
+            const choice = RunOptionsChoice.safeParse(frame.options ?? {});
+
             const outcome = await agent.turn({
               prompt,
               source: 'webchat',
+              ...(choice.success ? { options: choice.data } : {}),
               // One session per conversation. The old code used a single global
               // key, so a second conversation silently resumed the first.
               sessionKey: conversation.sessionKey,
@@ -813,8 +844,12 @@ export class Gateway {
               onDelta: (text) => send('delta', text),
               onRouted: (d) => {
                 send('routed', d);
-                activities.step(activity.id, `Thinking with ${d.model}`);
-                send('step', { text: `Thinking with ${d.model}` });
+                // Which engine as well as which model: "Thinking with qwen3:14b"
+                // and "Thinking with claude-opus-5" are different enough facts
+                // that conflating them hides the one the owner just chose.
+                const where = d.engine === 'claude-subscription' ? '' : ` (${d.engine})`;
+                activities.step(activity.id, `Thinking with ${d.model}${where}`);
+                send('step', { text: `Thinking with ${d.model}${where}` });
               },
               onStep: (step) => {
                 // "Reading a page" beats a blank pane for forty seconds, which
@@ -1233,6 +1268,41 @@ export class Gateway {
      * is entitled to read what they are about to run.
      */
     app.get('/api/tools', async () => ({ tools: generatedTools.list() }));
+
+    /**
+     * What a chat may be told to use (issue 3).
+     *
+     * Built from what exists rather than hardcoded in the UI: an engine that is
+     * not ready, or a skill nobody has written, must not be offered. A picker
+     * listing choices that fail is worse than one with fewer entries.
+     */
+    app.get('/api/run-options', async () => {
+      const engineStates = (['claude-subscription', 'omniroute', 'local'] as const).map((name) => ({
+        id: name,
+        label: engines.get(name).label,
+        state: engines.get(name).capability().status,
+      }));
+
+      return {
+        // "Auto" first, and the standing setting alongside, so the picker can
+        // show what it would do if left alone.
+        mode: store.getSetting('engine.mode') ?? 'subscription',
+        engines: [{ id: AUTO, label: 'Auto — whatever is set', state: 'ready' }, ...engineStates],
+        models: modelChoices('claude-subscription'),
+        localModels: modelChoices('local'),
+        efforts: effortChoices(),
+        // Only the ones this machine actually has on disk.
+        skills: skills.all().map((skill) => ({
+          name: skill.name, appliesTo: skill.appliesTo, profile: skill.profile,
+        })),
+        // Named by profile, because which tools exist depends on which profile
+        // the message lands in — and that is not known until it is sent.
+        tools: (['host-work', 'web-research', 'code-work'] as const).map((profile) => ({
+          profile,
+          names: toolRegistry.qualifiedNames(profile),
+        })),
+      };
+    });
 
     /**
      * Writing a tool takes minutes, so it cannot live inside the request.
@@ -1720,6 +1790,7 @@ export class Gateway {
 
   async stop(): Promise<void> {
     // Order matters: stop making new work before tearing down what serves it.
+    for (const timer of this.timers) clearInterval(timer);
     this.scheduler.stop();
     for (const adapter of this.adapters) await adapter.stop().catch(() => { /* already down */ });
     await this.app.close();

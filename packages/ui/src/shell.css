@@ -515,3 +515,20 @@
 /* Bounded: a returned file is evidence you go and look at, not a thing that
    pushes the conversation off the screen. */
 .tx-tool__body .clp-code { max-height: 320px; overflow: auto; }
+
+
+/* ── chat options: model, effort, engine, skills, tools (issue 3) ── */
+
+/* Collapsed and quiet. Auto is right almost always, and a row of dropdowns
+   above the compose box would make the exception look like the rule. */
+.chat-options { border-top: 1px solid var(--border-2); padding: var(--sp-2) var(--sp-4) 0; }
+.chat-options__toggle { display: inline-flex; align-items: center; gap: var(--sp-2); background: none; border: 0; padding: 2px 0; cursor: pointer; color: var(--text-3); font-size: 12px; }
+.chat-options__toggle:hover { color: var(--text-2); }
+.chat-options__summary { font-family: var(--font-data); }
+.chat-options__panel { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-3) 0; }
+.chat-options__field { display: flex; flex-direction: column; gap: var(--sp-2); font-size: 12px; color: var(--text-2); min-width: 180px; }
+.chat-options__set { border: 1px solid var(--border-2); border-radius: var(--r-sm); padding: var(--sp-3); margin: 0; min-width: 220px; max-height: 220px; overflow: auto; }
+.chat-options__set legend { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; padding: 0 var(--sp-2); }
+.chat-options__hint { margin: 0 0 var(--sp-2); font-size: 11px; color: var(--text-3); }
+.chat-options__check { display: flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-2); padding: 2px 0; cursor: pointer; }
+.chat-options__panel > .clp-btn { align-self: flex-start; }
