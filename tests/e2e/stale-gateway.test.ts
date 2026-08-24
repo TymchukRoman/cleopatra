@@ -71,7 +71,8 @@ beforeAll(async () => {
   await page.goto(`${preview.url}/#/home`);
   await page.locator('input[type="password"]').fill(preview.password);
   await page.locator('input[type="password"]').press('Enter');
-  await page.waitForSelector('.clp-sidenav', { timeout: 20_000 });
+  // Home has no rail (D-49); the topbar is on every screen.
+  await page.waitForSelector('.clp-topbar', { timeout: 20_000 });
   available = true;
 }, 180_000);
 
@@ -97,7 +98,9 @@ describe('a repo page whose sessions predate the crew', () => {
 
   it('keeps the navigation up, so there is somewhere to go next', async () => {
     if (!available) return;
+    // The repo page keeps its rail; Home is the one screen without one (D-49).
     expect(await page!.locator('.clp-sidenav').count()).toBe(1);
+    expect(await page!.locator('.clp-topbar').count()).toBe(1);
   }, 30_000);
 });
 

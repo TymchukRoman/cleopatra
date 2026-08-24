@@ -279,56 +279,47 @@ export function Home(props: HomeProps): ReactElement {
         </button>
       </header>
 
-      <div className="clp-frame home__frame">
-        <div className="clp-frame__inner home__stage">
-          {/* Three columns: what you can start, the brain, what is happening.
-              The verbs on the left and the state on the right are D-49's two
-              halves — reach and monitor — with the thing doing both between
-              them. Below 1100px they stack and the brain stays first. */}
-          <nav className="home__side home__side--do" aria-label="Start something">
-            <span className="clp-caps home__side-title">Start</span>
-            {DO_ACTIONS.map((item) => (
-              <button
-                type="button" key={item.label}
-                className="home__act"
-                onClick={item.onSelect}
-              >
-                <span className="home__act-label">{item.label}</span>
-                <span className="home__act-hint">{item.hint}</span>
-              </button>
-            ))}
-          </nav>
+      {/* No card. The brain is the page, not an object on it (D-49) — a frame
+          around it turns a centrepiece into a widget, and the wash needs the
+          background to bleed into. */}
+      <section className="home__stage">
+        <Brain state={state} running={running.length} />
 
-          <div className="home__hero">
-            <Brain state={state} running={running.length} size={340} />
-            {/* Colour and motion are never the only channel (D-19 §4). */}
-            <div className="orb-state">
-              <span className="orb-state__label">{words.label}</span>
-              <span className="orb-state__detail">
-                {state === 'thinking'
-                  ? `${running.length} thing${running.length === 1 ? '' : 's'} running right now.`
-                  : words.detail}
-              </span>
+        {/* The controls float over the field rather than sitting beside it, so
+            the brain keeps the middle and the full width. */}
+        <nav className="home__side home__side--do" aria-label="Start something">
+          <span className="clp-caps home__side-title">Start</span>
+          {DO_ACTIONS.map((item) => (
+            <button type="button" key={item.label} className="home__act" onClick={item.onSelect}>
+              <span className="home__act-label">{item.label}</span>
+              <span className="home__act-hint">{item.hint}</span>
+            </button>
+          ))}
+        </nav>
 
-              {/* Where she is reachable from. Short, because the hero is not the
-                  place for a paragraph — the whole sentence is in Settings under
-                  Remote access, which is where you would go to change it. */}
-              {health && (
-                <span className="orb-state__bind clp-num">
-                  {health.bind.tailscaleRefused || health.bind.restartPending
-                    ? 'loopback only · remote access pending'
-                    : 'loopback only'}
-                </span>
-              )}
-            </div>
-          </div>
+        <aside className="home__side home__side--now" aria-label="What is happening">
+          <span className="clp-caps home__side-title">Now</span>
+          <Now running={running} pendingApprovals={pendingApprovals} />
+        </aside>
 
-          <aside className="home__side home__side--now" aria-label="What is happening">
-            <span className="clp-caps home__side-title">Now</span>
-            <Now running={running} pendingApprovals={pendingApprovals} />
-          </aside>
+        {/* Under the brain, centred: what she is, in words. Colour and motion
+            are never the only channel (D-19 §4). */}
+        <div className="home__state">
+          <span className="orb-state__label">{words.label}</span>
+          <span className="orb-state__detail">
+            {state === 'thinking'
+              ? `${running.length} thing${running.length === 1 ? '' : 's'} running right now.`
+              : words.detail}
+          </span>
+          {health && (
+            <span className="orb-state__bind clp-num">
+              {health.bind.tailscaleRefused || health.bind.restartPending
+                ? 'loopback only · remote access pending'
+                : 'loopback only'}
+            </span>
+          )}
         </div>
-      </div>
+      </section>
 
       <div className="home__stats">
         {stats.map((stat) => (

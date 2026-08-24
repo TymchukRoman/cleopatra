@@ -634,154 +634,139 @@
 /* What it costs, on the control that spends it. */
 .engine-switch__cost { flex: none; font-size: 11px; color: var(--text-3); }
 
-/* ── the brain (D-45, D-49) ────────────────────────────────────── */
+/* ── the brain: Home's whole subject (D-45, D-49) ──────────────── */
 
-/* Asked for three times. The first two attempts produced a 148px disc because
-   "glowing neural tangle" read as the neon vocabulary D-45 retired — but what
-   D-45 retired was lapis-on-void, not luminosity. Royal gold on obsidian IS warm
-   light on a dark ground, which is what the references are made of. */
-.brain { position: relative; display: inline-flex; align-items: center; justify-content: center; --brain-hue: var(--accent); }
+/* No card, no frame. The brain is the page — a surface around it turns a
+   centrepiece into a widget, and the wash needs the background to bleed into. */
+.home__stage {
+  position: relative;
+  /* Roughly half the content height, and never so short it stops reading as the
+     subject or so tall it pushes everything below the fold. */
+  min-height: clamp(360px, 52vh, 620px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: var(--sp-4) 0 var(--sp-6);
+}
 
-/* Two washes: a wide bloom for atmosphere and a tight core so the centre has
+.brain { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; --brain-hue: var(--accent); }
+
+/* Two washes: a wide bloom for atmosphere and a tight core so the middle has
    somewhere to be brightest. One gradient cannot do both without going muddy. */
 .brain__wash {
-  position: absolute; inset: -18%; border-radius: var(--r-full); pointer-events: none;
+  position: absolute; inset: -10% -6%; pointer-events: none;
   background:
     radial-gradient(closest-side,
-      color-mix(in oklab, var(--brain-hue) 26%, transparent) 0%,
-      color-mix(in oklab, var(--brain-hue) 8%, transparent) 48%,
-      transparent 72%),
-    radial-gradient(closest-side at 50% 55%,
-      color-mix(in oklab, var(--brain-hue) 34%, transparent) 0%,
-      transparent 40%);
+      color-mix(in oklab, var(--brain-hue) 30%, transparent) 0%,
+      color-mix(in oklab, var(--brain-hue) 10%, transparent) 52%,
+      transparent 76%),
+    radial-gradient(closest-side at 50% 50%,
+      color-mix(in oklab, var(--brain-hue) 42%, transparent) 0%,
+      transparent 38%);
   animation: brain-breath 7s var(--ease-in-out) infinite;
 }
 
 .brain__svg { position: relative; width: 100%; height: 100%; overflow: visible; }
 
-.brain__synapse {
-  fill: none;
-  stroke: color-mix(in oklab, var(--brain-hue) 45%, transparent);
-  stroke-width: .7;
-  stroke-linecap: round;
+/* Edges carry their own opacity from the loop — distance is the fade — so this
+   rule only sets colour and weight. */
+.brain__edge { fill: none; stroke: var(--brain-hue); stroke-width: 1.4; stroke-linecap: round; }
+.brain__edge[data-live="true"] {
+  stroke-width: 2.2;
+  stroke-dasharray: 26 150;
+  animation: brain-signal 2.2s linear infinite;
+  filter: drop-shadow(0 0 4px color-mix(in oklab, var(--brain-hue) 75%, transparent));
 }
 
-/* A signal travelling the path, drawn as a short lit dash chasing along it.
-   `stroke-dashoffset` is the only way to do this that stays one element. */
-.brain__synapse[data-live='true'] {
-  stroke: var(--brain-hue);
-  stroke-width: 1.1;
-  stroke-dasharray: 8 46;
-  animation: brain-signal 2.8s linear infinite;
-  filter: drop-shadow(0 0 2px color-mix(in oklab, var(--brain-hue) 70%, transparent));
-}
-
+/* Vibrant on purpose. A node that is mostly surface colour disappears into the
+   ground; these are lit objects sitting in their own glow. */
 .brain__node {
-  fill: color-mix(in oklab, var(--brain-hue) 55%, var(--surface));
-  stroke: var(--brain-hue);
-  stroke-width: .5;
-  animation: brain-twinkle 4.2s var(--ease-in-out) infinite;
+  fill: color-mix(in oklab, var(--brain-hue) 88%, var(--surface));
+  stroke: var(--accent-hover); stroke-width: .9;
+  filter: drop-shadow(0 0 4px color-mix(in oklab, var(--brain-hue) 55%, transparent));
 }
-/* Hubs read brighter, which is what gives the shape a hierarchy instead of a
-   uniform speckle. */
-.brain__node[data-hub='true'] {
+/* Hubs read brighter, which gives the field a hierarchy instead of a uniform
+   speckle. */
+.brain__node[data-hub="true"] {
   fill: var(--brain-hue);
-  filter: drop-shadow(0 0 3px color-mix(in oklab, var(--brain-hue) 65%, transparent));
+  filter: drop-shadow(0 0 11px color-mix(in oklab, var(--brain-hue) 85%, transparent));
 }
 
-.brain__stem { stroke: color-mix(in oklab, var(--brain-hue) 50%, transparent); stroke-width: 1.4; stroke-linecap: round; }
+/* The glyphs. Stroked, not filled — at this size a filled mark is a blob. */
+.brain__glyph path {
+  fill: none; stroke: var(--gold-200); stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 0 9px color-mix(in oklab, var(--accent) 90%, transparent));
+}
 
-/* States: the same five the orb encodes, and each differs in more than tempo so
-   they survive `prefers-reduced-motion` (D-19 §2). */
-.brain[data-state='idle']     { --brain-hue: var(--accent); }
-.brain[data-state='thinking'] { --brain-hue: var(--accent-hover); }
-.brain[data-state='awaiting'] { --brain-hue: var(--accent); }
-.brain[data-state='failed']   { --brain-hue: var(--danger); }
-.brain[data-state='offline']  { --brain-hue: var(--text-disabled); }
+.brain[data-state="idle"]     { --brain-hue: var(--gold-300); }
+.brain[data-state="thinking"] { --brain-hue: var(--gold-200); }
+.brain[data-state="awaiting"] { --brain-hue: var(--gold-300); }
+.brain[data-state="failed"]   { --brain-hue: var(--danger); }
+.brain[data-state="offline"]  { --brain-hue: var(--text-disabled); }
 
-.brain[data-state='thinking'] .brain__wash { animation-duration: 3s; }
-.brain[data-state='thinking'] .brain__synapse[data-live='true'] { animation-duration: 1.5s; }
-
-/* Waiting on a person: the whole shape pulses together rather than faster.
-   Urgency is a different motion, not a quicker one. */
-.brain[data-state='awaiting'] .brain__wash { animation-duration: 2.2s; }
-.brain[data-state='awaiting'] .brain__node[data-hub='true'] { animation: brain-insist 2.2s var(--ease-in-out) infinite; }
-
-/* Broken and stopped never animate. Something wrong that shimmers pleasantly is
+.brain[data-state="thinking"] .brain__wash { animation-duration: 3.2s; }
+.brain[data-state="awaiting"] .brain__wash { animation-duration: 2.2s; }
+/* Broken and stopped never breathe. Something wrong that shimmers pleasantly is
    the interface lying about its own state. */
-.brain[data-state='failed'] .brain__synapse { stroke-dasharray: 2 4; }
-.brain[data-state='failed'] .brain__wash,
-.brain[data-state='offline'] .brain__wash { animation: none; }
-.brain[data-state='offline'] .brain__wash { opacity: 0; }
-.brain[data-state='offline'] .brain__node { animation: none; fill: var(--surface-3); }
-.brain[data-state='offline'] .brain__synapse { stroke: var(--border-2); }
+.brain[data-state="failed"] .brain__wash { animation: none; }
+.brain[data-state="offline"] .brain__wash { opacity: 0; }
+.brain[data-state="offline"] .brain__glyph path { filter: none; opacity: .35; }
 
 @keyframes brain-breath {
-  0%, 100% { opacity: .55; transform: scale(.97); }
-  50%      { opacity: 1;   transform: scale(1.03); }
+  0%, 100% { opacity: .6; transform: scale(.98); }
+  50%      { opacity: 1;  transform: scale(1.02); }
 }
-@keyframes brain-signal { from { stroke-dashoffset: 54; } to { stroke-dashoffset: 0; } }
-@keyframes brain-twinkle { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
-@keyframes brain-insist {
-  0%, 100% { opacity: .5; r: 2.4; }
-  50%      { opacity: 1;  r: 3.4; }
-}
+@keyframes brain-signal { from { stroke-dashoffset: 176; } to { stroke-dashoffset: 0; } }
 
-/* Papyrus. A bloom tuned for a dark ground reads as a smudge on a bright one, so
-   the wash collapses to a faint tint and the lines carry the weight instead —
-   the same reasoning the orb uses, applied to a bigger object. */
-:root[data-theme='light'] .brain__wash {
+/* Papyrus. A bloom tuned for a dark ground is a smudge on a bright one, so the
+   wash collapses to a tint and line weight carries it instead. */
+:root[data-theme="light"] .brain__wash {
   background: radial-gradient(closest-side,
-    color-mix(in oklab, var(--brain-hue) 16%, transparent) 0%, transparent 68%);
+    color-mix(in oklab, var(--brain-hue) 14%, transparent) 0%, transparent 70%);
 }
-:root[data-theme='light'] .brain__synapse { stroke-width: .9; stroke: color-mix(in oklab, var(--brain-hue) 60%, transparent); }
-:root[data-theme='light'] .brain__node { stroke-width: .7; }
-:root[data-theme='light'] .brain__synapse[data-live='true'] { filter: none; stroke-width: 1.3; }
-:root[data-theme='light'] .brain__node[data-hub='true'] { filter: none; }
+/* The hue flips ends of the ramp, not just its weight.
+   `gold-300` is light against obsidian and nearly invisible against sand — the
+   graph vanished. On papyrus the marks have to be ink, so the states take the
+   dark end and the glyphs go darker still. */
+:root[data-theme="light"] .brain[data-state="idle"],
+:root[data-theme="light"] .brain[data-state="awaiting"] { --brain-hue: var(--gold-600); }
+:root[data-theme="light"] .brain[data-state="thinking"] { --brain-hue: var(--gold-500); }
+:root[data-theme="light"] .brain__node { stroke: var(--gold-700); }
+:root[data-theme="light"] .brain__glyph path { stroke: var(--gold-700); }
+:root[data-theme="light"] .brain__edge { stroke-width: 1.3; }
+:root[data-theme="light"] .brain__edge[data-live="true"] { filter: none; stroke-width: 2.4; }
+:root[data-theme="light"] .brain__node[data-hub="true"] { filter: none; }
+:root[data-theme="light"] .brain__glyph path { filter: none; stroke-width: 1.6; }
 
 @media (prefers-reduced-motion: reduce) {
-  .brain__wash,
-  .brain__node,
-  .brain__synapse[data-live='true'] { animation: none !important; }
-  /* Lit paths stay lit — the density still says how busy it is, it just is not
-     moving. Reduced motion must not also mean reduced information. */
-  .brain__synapse[data-live='true'] { stroke-dasharray: none; }
+  .brain__wash, .brain__edge[data-live="true"] { animation: none !important; }
+  .brain__edge[data-live="true"] { stroke-dasharray: none; }
 }
 
-/* ── Home's stage: controls, brain, controls (D-49) ────────────── */
+/* ── the controls, floating over the field (D-49) ──────────────── */
 
-/* Three columns with the brain given the middle and the most room. The rails are
-   fixed-width so the centre column keeps its shape as the window changes —
-   a brain that resizes on every drag reads as a loading state. */
-.home__stage {
-  display: grid;
-  grid-template-columns: minmax(180px, 232px) 1fr minmax(180px, 260px);
-  gap: var(--sp-5);
-  align-items: center;
-  min-height: 400px;
+/* Absolutely placed so the brain keeps the middle and the full width. They are
+   the only things on this screen with a border, which is what makes them read
+   as controls rather than as part of the graph. */
+.home__side {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  width: 232px; z-index: 2;
 }
-/* Below the measure the rails stack under the brain, which stays first: it is
-   the thing being looked at, and pushing it below two lists to save a scroll
-   would be answering the wrong question. */
-@media (max-width: 1100px) {
-  .home__stage { grid-template-columns: 1fr; }
-  .home__hero { order: -1; }
-  .home__side { flex-direction: row; flex-wrap: wrap; }
-  .home__side .home__act, .home__side .home__now { flex: 1 1 240px; }
-}
-
-.home__side { display: flex; flex-direction: column; gap: var(--sp-2); align-self: center; }
+.home__side--do { left: 0; }
+.home__side--now { right: 0; width: 260px; }
 .home__side-title { color: var(--text-3); margin-bottom: var(--sp-2); }
 
-/* Verbs, not destinations. Left-aligned and quiet: the gold button in the header
-   is the one emphatic control per view, and four more would spend it. */
 .home__act {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
   padding: var(--sp-3); text-align: left; cursor: pointer;
-  background: none; border: 1px solid var(--border-2); border-radius: var(--r-md);
+  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-2); border-radius: var(--r-md);
   transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
-.home__act:hover { background: var(--hover-wash); border-color: var(--border-gold); }
+.home__act:hover { background: var(--surface-2); border-color: var(--border-gold); }
 .home__act:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .home__act-label { font-size: 13px; color: var(--text-1); }
 .home__act-hint { font-size: 11px; color: var(--text-3); }
@@ -789,16 +774,39 @@
 .home__now {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
   padding: var(--sp-3); text-align: left;
-  background: none; border: 0; border-left: 2px solid var(--border-2); border-radius: 0;
+  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  backdrop-filter: blur(6px);
+  border: 0; border-left: 2px solid var(--border-2); border-radius: 0;
 }
 button.home__now { cursor: pointer; }
-button.home__now:hover { background: var(--hover-wash); }
+button.home__now:hover { background: var(--surface-2); }
 button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-/* The one thing here that blocks everything else gets the gold rule. */
 .home__now--urgent { border-left-color: var(--accent); }
 .home__now--quiet .home__now-what { color: var(--text-2); }
 .home__now-what { font-size: 13px; color: var(--text-1); }
-.home__now-detail { font-size: 11px; color: var(--text-3); max-width: 34ch; }
+.home__now-detail { font-size: 11px; color: var(--text-3); max-width: 32ch; }
+
+/* The words, under the brain and centred on it. */
+/* Below the field, not over it.
+   The graph reaches the bottom of its own box, so the words were sitting on top
+   of moving nodes and neither could be read. The stage keeps a floor clear for
+   them and the brain is inset above it. */
+.home__state {
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  text-align: center; z-index: 2; max-width: 56ch;
+}
+.home__stage { padding-bottom: 84px; }
+.brain { bottom: 84px; }
+
+/* Narrow: the rails come out from over the graph and sit under it, because
+   floating panels over a 320px-wide brain is two things fighting for one space. */
+@media (max-width: 1000px) {
+  .home__stage { flex-direction: column; min-height: 0; }
+  .brain { position: relative; height: 300px; }
+  .home__side { position: static; transform: none; width: 100%; }
+  .home__state { position: static; transform: none; max-width: none; }
+}
 
 /* ── setting something to watch (D-49) ─────────────────────────── */
 

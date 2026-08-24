@@ -249,6 +249,13 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
 
   return (
     <div className="app">
+      {/* Home has no rail (D-49).
+          It is the one screen whose subject is the whole width — the brain sits
+          on the page rather than in a card, and a 264px column of links beside it
+          turns a centrepiece into an illustration. Every destination stays one
+          keystroke away in ⌘K and one click away in the topbar, so nothing is
+          lost but the furniture. */}
+      {view !== 'home' && (
       <nav className="clp-sidenav" aria-label="Sections">
         <div className="clp-sidenav__brand">
           <img src="/brand/mark.svg" width="22" height="22" alt="" />
@@ -287,6 +294,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           </button>
         </div>
       </nav>
+      )}
 
       <div className="app-main">
         <header className="clp-topbar">

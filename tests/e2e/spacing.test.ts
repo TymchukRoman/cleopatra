@@ -59,7 +59,8 @@ beforeAll(async () => {
   await page.goto(`${preview.url}/#/home`);
   await page.locator('input[type="password"]').fill(preview.password);
   await page.locator('input[type="password"]').press('Enter');
-  await page.waitForSelector('.clp-sidenav', { timeout: 15_000 });
+  // Home has no rail (D-49); the topbar is on every screen.
+  await page.waitForSelector('.clp-topbar', { timeout: 15_000 });
   available = true;
 }, 180_000);
 
