@@ -56,6 +56,14 @@ export interface AgentDeps {
   runnerSettings: string;
   engines: EngineRegistry;
   localModel: LocalModel;
+  /**
+   * Names of the tools the owner has made (D-43).
+   *
+   * A function rather than an array: tools are created while the process runs,
+   * and a snapshot taken at construction would route correctly for every tool
+   * except the one just made — which is the one about to be asked for.
+   */
+  generatedToolNames?: () => string[];
 }
 
 export interface TurnRequest {
@@ -131,10 +139,52 @@ export interface TurnOutcome {
 const URL_IN_MESSAGE = /\bhttps?:\/\/\S+/i;
 const ASKS_TO_LOOK = /\b(search|google|look up|look this up|find online|latest news|on the web)\b/i;
 
-export function chooseProfile(text: string, jobProfile: string | null): ProfileName {
+/** Regex-safe form of a tool name, which may contain hyphens. */
+function escapeName(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Does the owner's own message name a tool they made?
+ *
+ * Bounded rather than `includes`, because a generated tool called `csvsplit`
+ * must not capture a sentence about a `csvsplitter` library and send it into a
+ * container with no host access. Hyphens are not word characters, so `\b` is
+ * wrong at both ends — the boundary is "not one of the characters a tool name is
+ * made of".
+ */
+function namesGeneratedTool(text: string, generated: readonly string[]): boolean {
+  return generated.some((name) => {
+    if (!name) return false;
+    return new RegExp(`(^|[^a-z0-9-])${escapeName(name)}([^a-z0-9-]|$)`, 'i').test(text);
+  });
+}
+
+/**
+ * `generated` is the tools the owner has created (D-43).
+ *
+ * They are granted to `code-work` and to nothing else — `ToolRegistry.grant()`
+ * refuses any profile with host execution, which is every profile ordinary
+ * conversation lands on. So without this the grant was real and unreachable: the
+ * owner made a tool, asked for it in the next message, and was told there was no
+ * such tool.
+ *
+ * The profile moves to the tool rather than the tool to the profile. Reading the
+ * message is safe in the way Concerns §11 requires — this is the owner's own
+ * text, the same provenance the URL check above already depends on — and the
+ * direction is safe regardless: `code-work` is containerised, holds no
+ * credentials and cannot reach the host, so being talked into it is a demotion.
+ */
+export function chooseProfile(
+  text: string,
+  jobProfile: string | null,
+  generated: readonly string[] = [],
+): ProfileName {
   const agent = selectSubAgent(jobProfile);
   if (agent) return agent.profile;
+  // A pasted link is the stronger signal, and `code-work` cannot fetch one.
   if (URL_IN_MESSAGE.test(text) || ASKS_TO_LOOK.test(text)) return 'web-research';
+  if (namesGeneratedTool(text, generated)) return 'code-work';
   return 'host-work';
 }
 
@@ -215,7 +265,8 @@ export class Agent {
 
   async turn(req: TurnRequest): Promise<TurnOutcome> {
     const { deps } = this;
-    const profile = req.profile ?? chooseProfile(req.prompt, req.jobProfile);
+    const profile = req.profile
+      ?? chooseProfile(req.prompt, req.jobProfile, deps.generatedToolNames?.() ?? []);
     const agent = selectSubAgent(req.jobProfile);
 
     /**

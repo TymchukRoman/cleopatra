@@ -61,6 +61,14 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // web: a page that could talk its way into a project's own notes would be
       // laundering attacker text into the owner's own record.
       'project_list', 'project_read', 'project_remember',
+      // The calendar (D-22). Same reasoning as the project tools, plus one of
+      // its own: an invite title is text a stranger chose, so the profile that
+      // sees it must be one that cannot be talked into acting on the open web.
+      'calendar_read', 'calendar_add',
+      // Her own automations (D-49). The sharpest version of D-02 in the tree: a
+      // page that could create a recurring job would have written itself a
+      // scheduled prompt on the owner's machine, running unattended, forever.
+      'list_automations', 'create_automation',
     ],
     network: 'full',
   },

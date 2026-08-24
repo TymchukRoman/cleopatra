@@ -11,6 +11,9 @@ import { renderCartouche, renderResolved, cartoucheParts } from './channels/cart
 import { randomUUID } from 'node:crypto';
 import { RunGrants, UnknownRunToken } from './mcp/bridge.js';
 import { registerTools } from './mcp/register.js';
+import { registerCalendarTools } from './mcp/calendar-tools.js';
+import { Calendar } from './mcp/calendar.js';
+import { GoogleCalendar } from './mcp/google-calendar.js';
 import { makeMessageHandler, startAdapters } from './channels/pipeline.js';
 import { ChannelGate } from './channels/gate.js';
 import { CommandRouter } from './channels/commands.js';
@@ -49,6 +52,7 @@ import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { Watcher, isWatchable } from './jobs/watcher.js';
 import { JobBook, InvalidSchedule, TooManyJobs, describeSchedule } from './jobs/job-book.js';
+import { registerAutomationTools } from './jobs/automation-tools.js';
 import { ProjectBook } from './projects/projects.js';
 import { registerProjectTools } from './projects/project-tools.js';
 import { ActivityBook } from './activity/activity.js';
@@ -268,6 +272,18 @@ export class Gateway {
     capabilities.register('engine.local', 'Local model', () => localModel.capability());
 
     /**
+     * The calendar (D-22), which until now was built and unreachable.
+     *
+     * The backend is constructed unconditionally and asks the secret store for
+     * a credential only when a call is actually made — so this line cannot
+     * throw on a fresh clone (D-36), and connecting the calendar later needs no
+     * restart. `Calendar.capability()` is what decides whether the tools do
+     * anything, and it re-reads the secret on every probe.
+     */
+    const calendar = new Calendar(secrets, new GoogleCalendar(secrets));
+    capabilities.register('calendar', 'Calendar', () => calendar.capability());
+
+    /**
      * Her voice (roadmap 5.9, D-23). Cached like the engines: loading
      * System.Speech costs about a second and the answer does not change while
      * the process is running.
@@ -299,6 +315,9 @@ export class Gateway {
     // engine as host_exec — there is no separate git tool by design.
     // The project workspace, reachable by her as well as by the dashboard.
     registerProjectTools({ registry: toolRegistry, projects });
+
+    // The calendar, as tools rather than as a class nothing calls (D-22).
+    registerCalendarTools({ registry: toolRegistry, calendar, reverts });
 
     const repos = new RepoBook(store);
     registerRepoTools({
@@ -351,6 +370,8 @@ export class Gateway {
       runnerSettings: RUNNER_SETTINGS,
       engines,
       localModel,
+      // Read live: a tool made a moment ago is the one about to be asked for.
+      generatedToolNames: () => generatedTools.list().map((t) => t.name),
     });
 
     approvalFlow = new ApprovalFlow({ approvals, notifier, agent, store, log, timezone });
@@ -386,6 +407,21 @@ export class Gateway {
         return outcome.ok ? outcome.text : `It did not run: ${outcome.error ?? 'unknown'}`;
       },
       digestExpression: digestExpression(prefs),
+    });
+
+    /**
+     * Automations she can write herself (D-49).
+     *
+     * Registered after the scheduler, because creating a job has to reach a live
+     * scheduler — a job written into the table and not synced runs at the next
+     * restart, if anyone remembers there was one.
+     */
+    registerAutomationTools({
+      registry: toolRegistry,
+      jobBook,
+      reverts,
+      onChanged: () => scheduler.syncCustomJobs(),
+      notifyOwner: async (text) => { await notifier.notify({ text }, 'automation.created'); },
     });
 
     const plan = resolveBindAddresses({
