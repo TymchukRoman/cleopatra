@@ -1,0 +1,92 @@
+/**
+ * What a run cost and why it ran the way it did (D-08, D-49).
+ *
+ * Three complaints with one cause. The router picks a model and an engine on
+ * rules nobody can see; the CLI reports a cost that is recorded and never shown;
+ * and a run that stopped early says "failed" whether it was denied, ran out of
+ * turns, or could not reach a provider. All three are the same missing object —
+ * nothing wrote down what happened, so nothing could say it afterwards.
+ *
+ * ## Cost is recorded, never a gate
+ *
+ * D-08 is explicit: budgets are turns, tokens and wall-clock, never dollars. So
+ * this carries `costUsd` for display and nothing consults it before running.
+ * It is also *imputed* — the CLI reports a subscription run's notional price,
+ * and reports one for a local run too, where it is pure fiction. A local run
+ * therefore records `null`, because showing the owner a number for something
+ * that cost them nothing is worse than showing them nothing.
+ */
+
+export interface RunReceipt {
+  /** Which engine actually answered. */
+  engine: string;
+  model: string;
+  effort: string;
+  /** The router's own sentence. Why this model, in words. */
+  why: string;
+  turns: number;
+  tokens: number;
+  /** Imputed by the CLI, and null for a local run where it means nothing. */
+  costUsd: number | null;
+  /** `end`, `max_turns`, `max_tokens`, `timeout`, `error`, `quota`, … */
+  stoppedBy: string;
+}
+
+/**
+ * Why a run ended, in a sentence the owner can act on.
+ *
+ * Every one of these used to surface as "failed", which is true and useless: it
+ * conflates "I was denied permission", "I ran out of room to think" and "there
+ * was no model to talk to", and those want three different responses from the
+ * person reading them.
+ */
+export function describeStop(stoppedBy: string, error?: string | null): string {
+  switch (stoppedBy) {
+    case 'end':
+      return 'Finished.';
+    case 'max_turns':
+      return 'Stopped at its turn ceiling — it was still working. Ask again with more room, '
+        + 'or break the task into smaller pieces.';
+    case 'max_tokens':
+      return 'Stopped at its token ceiling. The task needed more context than it was given.';
+    case 'timeout':
+      return 'Stopped on the wall clock. It was taking longer than the budget allowed.';
+    case 'quota':
+      return 'Not started — the quota window is exhausted. The local engine uses none of it.';
+    case 'no-provider':
+      return 'Not started — no model could be reached. Check the engine in Settings.';
+    case 'denied':
+      return 'Stopped because you denied the request it was waiting on.';
+    case 'awaiting-approval':
+      return 'Paused, waiting for you to approve or deny a request.';
+    case 'error':
+      return error ? `Failed: ${error}` : 'Failed for a reason it did not report.';
+    default:
+      return error ?? `Stopped (${stoppedBy}).`;
+  }
+}
+
+/** Whether an outcome is a genuine problem or an ordinary ceiling. */
+export function isFault(stoppedBy: string): boolean {
+  return stoppedBy === 'error' || stoppedBy === 'no-provider';
+}
+
+/**
+ * The receipt as one line, for a card that has room for one.
+ *
+ * The engine is named only when it is not the default. "Thinking with
+ * claude-opus-5" and "thinking with qwen3:14b" are different enough facts that
+ * conflating them hides the one the owner just chose — but writing
+ * "(claude-subscription)" after every ordinary run is furniture.
+ */
+export function describeReceipt(receipt: RunReceipt): string {
+  const where = receipt.engine === 'claude-subscription' ? '' : ` on ${receipt.engine}`;
+  const parts = [`${receipt.model}${where}`, `${receipt.turns} turns`];
+
+  if (receipt.tokens > 0) parts.push(`${receipt.tokens.toLocaleString()} tokens`);
+  // Sub-cent runs are the common case, and "$0.00" reads as free rather than small.
+  if (receipt.costUsd !== null && receipt.costUsd > 0) {
+    parts.push(receipt.costUsd < 0.01 ? '<$0.01' : `$${receipt.costUsd.toFixed(2)}`);
+  }
+  return parts.join(' · ');
+}

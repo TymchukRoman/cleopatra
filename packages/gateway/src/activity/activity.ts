@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Store, ActivityRow, ActivityStep } from '../store/store.js';
+import type { RunReceipt } from './receipt.js';
 
 /**
  * The activity ledger — what is happening, written down.
@@ -33,11 +34,20 @@ export interface StartInput {
   kind: ActivityKind;
   label: string;
   projectId?: string | null;
+  /**
+   * The task this narrates, when there is one.
+   *
+   * Recorded so an approval can be shown beside the work that raised it —
+   * approving is a great deal easier when you can see what asked.
+   */
+  taskId?: string | null;
 }
 
 export interface FinishInput {
   detail?: string;
   ref?: string;
+  /** What it cost and why it ran that way (D-08). Display only, never a gate. */
+  receipt?: RunReceipt;
 }
 
 export type ActivityListener = (activity: ActivityRow) => void;
@@ -84,6 +94,8 @@ export class ActivityBook {
       ref: null,
       projectId: input.projectId ?? null,
       steps: [],
+      receipt: null,
+      taskId: input.taskId ?? null,
       createdAt: at,
       updatedAt: at,
     };
@@ -107,14 +119,20 @@ export class ActivityBook {
   }
 
   finish(id: string, result: FinishInput = {}): void {
-    this.settle(id, 'done', result.detail ?? null, result.ref ?? null);
+    this.settle(id, 'done', result.detail ?? null, result.ref ?? null, result.receipt);
   }
 
-  fail(id: string, detail: string): void {
-    this.settle(id, 'failed', detail, null);
+  fail(id: string, detail: string, receipt?: RunReceipt): void {
+    this.settle(id, 'failed', detail, null, receipt);
   }
 
-  private settle(id: string, state: 'done' | 'failed', detail: string | null, ref: string | null): void {
+  private settle(
+    id: string,
+    state: 'done' | 'failed',
+    detail: string | null,
+    ref: string | null,
+    receipt?: RunReceipt,
+  ): void {
     const row = this.store.getActivity(id);
     if (!row || row.state !== 'running') return;
 
@@ -123,9 +141,39 @@ export class ActivityBook {
       state,
       detail,
       ref,
+      // Kept when none is supplied: a caller that finishes without one has not
+      // learned anything new about the cost, and blanking it would lose what
+      // `onRouted` already recorded.
+      receipt: receipt ?? row.receipt,
       // The steps were the live narration. Once there is an outcome they are
       // noise competing with it, and the card should read as one sentence.
       steps: [],
+      updatedAt: new Date().toISOString(),
+    };
+    this.store.putActivity(next);
+    this.announce(next);
+  }
+
+  /**
+   * Records what the router decided, as soon as it decides it.
+   *
+   * Written at routing time rather than at the end, so a run that is still going
+   * can already say which model is thinking and why — and so a run that dies
+   * without finishing still carries the reason it was routed where it was.
+   */
+  routed(id: string, decision: { engine: string; model: string; effort: string; why: string }): void {
+    const row = this.store.getActivity(id);
+    if (!row || row.state !== 'running') return;
+
+    const next: ActivityRow = {
+      ...row,
+      receipt: {
+        ...decision,
+        turns: row.receipt?.turns ?? 0,
+        tokens: row.receipt?.tokens ?? 0,
+        costUsd: row.receipt?.costUsd ?? null,
+        stoppedBy: row.receipt?.stoppedBy ?? 'running',
+      },
       updatedAt: new Date().toISOString(),
     };
     this.store.putActivity(next);

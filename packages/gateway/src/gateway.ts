@@ -59,6 +59,7 @@ import { ProjectBook } from './projects/projects.js';
 import { registerProjectTools } from './projects/project-tools.js';
 import { ActivityBook } from './activity/activity.js';
 import { describeStep } from './activity/describe.js';
+import { describeStop, describeReceipt, isFault } from './activity/receipt.js';
 import { voiceCapability } from './channels/speak.js';
 import { ChatBook } from './chat/chat.js';
 import { Workflow } from './agents/workflow.js';
@@ -321,7 +322,24 @@ export class Gateway {
     const toolRegistry = new ToolRegistry();
     const actualPortRef = { value: options.port ?? 8787 };
 
-    const notifier = new OwnerNotifier([telegram, discord], store);
+    /**
+     * Quiet hours, read live rather than captured (D-19).
+     *
+     * The owner changes them in Settings while the process runs, and this
+     * machine restarts weekly — a window snapshotted here would be up to a week
+     * out of date. `quiet.enabled` defaults to on, because a workspace that
+     * buzzes at 3 a.m. is one whose channel gets muted, and muting the channel
+     * costs the owner the approval cards too.
+     */
+    const notifier = new OwnerNotifier([telegram, discord], store, () => {
+      const live = readPreferences(store);
+      return {
+        start: live.quietStart,
+        end: live.quietEnd,
+        timezone: live.timezone,
+        enabled: store.getSetting('quiet.enabled') !== 'off',
+      };
+    });
 
     // Generated tools, re-registered from what was saved so one survives a
     // restart the way a skill does (D-43).
@@ -932,6 +950,8 @@ export class Gateway {
               kind: 'chat',
               label: prompt.slice(0, 80),
               projectId: conversation.projectId,
+              // So an approval raised mid-run can be shown beside its cause.
+              taskId,
             });
 
             /**
@@ -956,6 +976,17 @@ export class Gateway {
               onDelta: (text) => send('delta', text),
               onRouted: (d) => {
                 send('routed', d);
+                /**
+                 * Written down, not only narrated (D-49).
+                 *
+                 * The router picks a model and an engine on rules nobody can
+                 * see. Its own sentence — "judged complex", "short message",
+                 * "untrusted source" — is the entire explanation and was
+                 * discarded a millisecond after it was produced.
+                 */
+                activities.routed(activity.id, {
+                  engine: d.engine, model: d.model, effort: d.effort, why: d.reason,
+                });
                 // Which engine as well as which model: "Thinking with qwen3:14b"
                 // and "Thinking with claude-opus-5" are different enough facts
                 // that conflating them hides the one the owner just chose.
@@ -978,8 +1009,25 @@ export class Gateway {
             currentTask = null;
 
             if (!outcome.ok) {
-              const error = outcome.error ?? 'That did not work.';
-              activities.fail(activity.id, error);
+              /**
+               * Which kind of failure, not merely that there was one (D-49).
+               *
+               * "Failed" conflated being denied, running out of turns, and not
+               * reaching a provider at all — three things wanting three
+               * different responses from whoever is reading.
+               */
+              const error = describeStop(outcome.stoppedBy, outcome.error);
+              const previous = activities.get(activity.id)?.receipt;
+              activities.fail(activity.id, error, {
+                engine: previous?.engine ?? 'unknown',
+                model: previous?.model ?? 'unknown',
+                effort: previous?.effort ?? 'unknown',
+                why: previous?.why ?? '',
+                turns: outcome.turns,
+                tokens: outcome.tokens,
+                costUsd: outcome.costUsd,
+                stoppedBy: outcome.stoppedBy,
+              });
               chats.record(conversation.id, {
                 role: 'cleopatra', text: error, meta: { error: true },
               });
@@ -999,10 +1047,28 @@ export class Gateway {
               transcript: outcome.transcript,
             };
             chats.record(conversation.id, { role: 'cleopatra', text: outcome.text, meta });
+            /**
+             * The receipt, kept with the card (D-08, D-49).
+             *
+             * `total_cost_usd` was recorded by the runner and shown to nobody,
+             * which serves no one: D-08 forbids gating on it, not displaying it.
+             * The routing half was written at `onRouted`; this completes it.
+             */
+            const routed = activities.get(activity.id)?.receipt;
+            const receipt = {
+              engine: routed?.engine ?? 'unknown',
+              model: routed?.model ?? 'unknown',
+              effort: routed?.effort ?? 'unknown',
+              why: routed?.why ?? '',
+              turns: outcome.turns,
+              tokens: outcome.tokens,
+              costUsd: outcome.costUsd,
+              stoppedBy: outcome.stoppedBy,
+            };
             activities.finish(activity.id, {
-              detail: `${outcome.turns} turn${outcome.turns === 1 ? '' : 's'}, ` +
-                `${outcome.tokens.toLocaleString()} tokens.`,
+              detail: describeReceipt(receipt),
               ref: conversation.id,
+              receipt,
             });
 
             send('done', {
@@ -1536,6 +1602,28 @@ export class Gateway {
      * worth nothing if the web view summarised instead.
      */
     app.get('/api/approvals', async () => {
+      /**
+       * The work that asked, alongside the request (D-49).
+       *
+       * The cartouche carries the exact payload (D-11) and nothing about where
+       * it came from — so the owner sees a command and has to remember which of
+       * the day's conversations wanted it. The last few steps before the request
+       * are the missing half: they say what was being attempted, which is what
+       * the decision actually turns on.
+       */
+      const context = (taskId: string | null) => {
+        if (!taskId) return null;
+        const activity = activities.list(200).find((a) => a.taskId === taskId);
+        if (!activity) return null;
+        return {
+          label: activity.label,
+          kind: activity.kind,
+          // The tail, not the head: the steps just before the request are the
+          // ones that explain it.
+          leadingTo: activity.steps.slice(-4).map((step) => step.text),
+        };
+      };
+
       return {
         // The dashboard gets the parts, not the chat channels' flat markdown —
         // it was rendering Telegram's backticks as literal characters and a
@@ -1544,6 +1632,7 @@ export class Gateway {
           id: a.id,
           ...cartoucheParts(a, DEFAULT_APPROVAL_TTL_MS),
           createdAt: a.createdAt,
+          context: context(a.taskId),
         })),
       };
     });
@@ -1686,6 +1775,15 @@ export class Gateway {
             resetsAt: w.resetsAt,
             isUsingOverage: w.isUsingOverage,
           })),
+          /**
+           * How it is going, in the terms actually available (D-49).
+           *
+           * Not a percentage: the rate-limit event carries no remaining-quota
+           * number, and inventing a denominator is the mistake this file's
+           * history is a record of. Burn rate against the reset clock answers
+           * the question the owner asks without pretending to know the limit.
+           */
+          forecast: governor.forecast(),
           // Present while there is pressure and headroom; nothing is held back.
           warning: decision.warning ?? null,
           // True only when a window is genuinely spent.

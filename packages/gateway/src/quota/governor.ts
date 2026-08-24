@@ -66,6 +66,39 @@ export interface AdmitDecision {
   warning?: string;
 }
 
+/**
+ * What the owner has actually spent, and how fast.
+ *
+ * Deliberately *not* a percentage. The rate-limit event carries a status and a
+ * reset time and no remaining-quota number at all — which is the same trap the
+ * old `reserveFraction` fell into, describing a threshold that did not exist.
+ * So the forecast is built from the one thing genuinely known: the tokens this
+ * process has watched go past, and the clock.
+ *
+ * That answers the question the owner actually asks — "am I going to run out
+ * before this resets?" — without inventing a denominator.
+ */
+export interface QuotaForecast {
+  /** Which window this describes. */
+  window: string;
+  status: string;
+  /** Tokens observed since this window was first seen. */
+  spent: number;
+  /** Observed tokens per hour, over the life of the window so far. */
+  perHour: number;
+  resetsAt: string | null;
+  minutesToReset: number | null;
+  /** Tokens this rate implies between now and the reset. */
+  projectedFurther: number | null;
+  /** One sentence, for a surface with room for one. */
+  summary: string;
+}
+
+interface Spend {
+  tokens: number;
+  since: number;
+}
+
 export class QuotaGovernor {
   /**
    * One entry per window, keyed by `rateLimitType`.
@@ -76,6 +109,14 @@ export class QuotaGovernor {
    * case, and only one of them was ever visible.
    */
   private readonly seen = new Map<string, RateLimitInfo>();
+  /**
+   * Tokens watched go past, per window.
+   *
+   * Reset with the window it belongs to: a rolled window's spend is a fact
+   * about a window that no longer exists, and carrying it forward would make
+   * the first forecast after a reset wildly pessimistic.
+   */
+  private readonly spend = new Map<string, Spend>();
   private readonly now: () => number;
 
   constructor(options: GovernorOptions = {}) {
@@ -87,6 +128,25 @@ export class QuotaGovernor {
     this.seen.set(info.rateLimitType, info);
   }
 
+  /**
+   * Records what a run spent, so the forecast has something real to work from.
+   *
+   * Called with every finished run's token count. It is an observation of this
+   * process's own usage, not a claim about the window's total — the owner's
+   * other Claude sessions draw on the same quota and are invisible here, which
+   * is why `summary` says "watched" rather than "used".
+   */
+  observeSpend(tokens: number): void {
+    if (tokens <= 0) return;
+    for (const info of this.windows()) {
+      const existing = this.spend.get(info.rateLimitType);
+      this.spend.set(info.rateLimitType, {
+        tokens: (existing?.tokens ?? 0) + tokens,
+        since: existing?.since ?? this.now(),
+      });
+    }
+  }
+
   /** Windows that have not yet rolled. */
   windows(): RateLimitInfo[] {
     const live: RateLimitInfo[] = [];
@@ -95,11 +155,51 @@ export class QuotaGovernor {
         // Dropped rather than kept and filtered: a window that has rolled is not
         // stale data, it is data about a window that no longer exists.
         this.seen.delete(type);
+        this.spend.delete(type);
         continue;
       }
       live.push(info);
     }
     return live;
+  }
+
+  /**
+   * How this window is going, in the terms actually available.
+   *
+   * Returns one entry per live window. Empty until a run has reported a
+   * rate-limit event, which is the honest state: before that, nothing is known
+   * about the window at all, and a forecast built on nothing is the failure this
+   * file's history is a record of.
+   */
+  forecast(): QuotaForecast[] {
+    const at = this.now();
+
+    return this.windows().map((info) => {
+      const spend = this.spend.get(info.rateLimitType);
+      const elapsedHours = spend ? Math.max((at - spend.since) / 3_600_000, 1 / 60) : 0;
+      const spent = spend?.tokens ?? 0;
+      const perHour = spend ? spent / elapsedHours : 0;
+
+      const resetsAtMs = info.resetsAt ? info.resetsAt * 1000 : null;
+      const minutesToReset = resetsAtMs !== null
+        ? Math.max(0, Math.round((resetsAtMs - at) / 60_000))
+        : null;
+
+      const projectedFurther = minutesToReset !== null && perHour > 0
+        ? Math.round(perHour * (minutesToReset / 60))
+        : null;
+
+      return {
+        window: info.rateLimitType,
+        status: info.status,
+        spent,
+        perHour: Math.round(perHour),
+        resetsAt: resetsAtMs !== null ? new Date(resetsAtMs).toISOString() : null,
+        minutesToReset,
+        projectedFurther,
+        summary: summarise(info, spent, Math.round(perHour), minutesToReset, projectedFurther),
+      };
+    });
   }
 
   /** The window under most pressure, for a caller that can only show one. */
@@ -158,4 +258,38 @@ export class QuotaGovernor {
 
     return { admit: true };
   }
+}
+
+/**
+ * The forecast as one sentence.
+ *
+ * Careful about its verbs. "Watched" rather than "used", because the owner's own
+ * Claude sessions draw on the same window and are invisible to this process —
+ * claiming to know the total would be the same class of mistake as the reserve
+ * percentage that never existed.
+ */
+function summarise(
+  info: RateLimitInfo,
+  spent: number,
+  perHour: number,
+  minutesToReset: number | null,
+  projectedFurther: number | null,
+): string {
+  const when = minutesToReset === null
+    ? 'at some point'
+    : minutesToReset < 90
+      ? `in about ${minutesToReset} min`
+      : `in about ${Math.round(minutesToReset / 60)} h`;
+
+  if (spent === 0) {
+    return `The ${info.rateLimitType} window resets ${when}. Nothing spent through Cleopatra yet.`;
+  }
+
+  const rate = perHour > 0 ? ` — about ${perHour.toLocaleString()} an hour` : '';
+  const ahead = projectedFurther !== null && projectedFurther > 0
+    ? ` At that rate it would be roughly ${projectedFurther.toLocaleString()} more before it resets.`
+    : '';
+
+  return `${spent.toLocaleString()} tokens watched through Cleopatra in the `
+    + `${info.rateLimitType} window${rate}. It resets ${when}.${ahead}`;
 }

@@ -81,11 +81,22 @@ export class Scheduler {
       void (async () => {
         try {
           await run();
+          /**
+           * Written down on success, so a job that stopped firing is visible.
+           *
+           * Without this the scheduler's failure mode is silence, and silence is
+           * exactly what a healthy quiet job looks like. The digest not running
+           * for a fortnight reads identically to a fortnight with nothing worth
+           * digesting.
+           */
+          this.deps.store.setSetting(`job.lastRun.${name}`, new Date().toISOString());
+          this.deps.store.setSetting(`job.lastError.${name}`, '');
         } catch (err) {
           // One job throwing must never take the scheduler down — the digest
           // failing is not a reason for reminders to stop arriving.
           this.deps.log.error({ job: name, error: String(err) }, 'scheduled job failed');
           this.deps.store.appendAudit({ taskId: null, action: 'job.failed', detail: { job: name } });
+          this.deps.store.setSetting(`job.lastError.${name}`, String(err).slice(0, 300));
         }
       })();
     });
@@ -175,6 +186,42 @@ ${text}` }, 'automation');
       for (const item of deps.trackers.due()) {
         await deps.notifier.notify({ text: `⏰ ${item.reason}` }, 'reminder');
         deps.trackers.markFired(item.tracker.id);
+      }
+
+      /**
+       * Anything held overnight, released now that it is morning (D-19).
+       *
+       * On the heartbeat rather than its own timer: it is a cheap check that
+       * almost always does nothing, and a fifth timer to run it would be four
+       * more moving parts than the feature is worth.
+       */
+      await deps.notifier.flushHeld();
+
+      /**
+       * Jobs that have gone quiet (D-49).
+       *
+       * The scheduler's failure mode is silence, and silence is what a healthy
+       * job looks like — "the backup has not run since the 3rd" is invisible
+       * until you need the backup. Reported once per outage, because a warning
+       * repeated every five minutes is one that gets muted along with the
+       * channel carrying it.
+       */
+      const sick = this.unhealthy();
+      const fingerprint = sick.map((j) => j.name).sort().join(',');
+      const reported = deps.store.getSetting('jobs.reportedUnhealthy') ?? '';
+
+      if (fingerprint !== reported) {
+        deps.store.setSetting('jobs.reportedUnhealthy', fingerprint);
+        if (sick.length > 0) {
+          const lines = sick.map((j) => {
+            const when = j.lastRun ? `last ran ${j.lastRun}` : 'has never run';
+            return j.lastError ? `• ${j.name} — ${when}; last error: ${j.lastError}`
+              : `• ${j.name} — ${when}`;
+          });
+          await deps.notifier.notify({
+            text: `⚠ Scheduled work is not running:\n${lines.join('\n')}`,
+          }, 'jobs.unhealthy');
+        }
       }
     });
 
@@ -289,13 +336,53 @@ ${text}` }, 'automation');
   }
 
   /** What `/jobs` answers. */
-  list(): { name: string; description: string; expression: string; nextRun: string | null }[] {
-    return this.jobs.map((j) => ({
-      name: j.name,
-      description: j.description,
-      expression: j.expression,
-      nextRun: j.cron.nextRun()?.toISOString() ?? null,
-    }));
+  list(): {
+    name: string; description: string; expression: string; nextRun: string | null;
+    lastRun: string | null; lastError: string | null; overdue: boolean;
+  }[] {
+    return this.jobs.map((j) => {
+      const health = this.healthOf(j.name, j.cron);
+      return {
+        name: j.name,
+        description: j.description,
+        expression: j.expression,
+        nextRun: j.cron.nextRun()?.toISOString() ?? null,
+        ...health,
+      };
+    });
+  }
+
+  /**
+   * Has this job actually been running?
+   *
+   * Overdue means "the last two scheduled times have passed and it did not run
+   * at either". Two rather than one because a job whose turn came round while
+   * the process was restarting is not broken, and flagging it would train the
+   * owner to ignore the flag.
+   */
+  private healthOf(name: string, cron: Cron): {
+    lastRun: string | null; lastError: string | null; overdue: boolean;
+  } {
+    const lastRun = this.deps.store.getSetting(`job.lastRun.${name}`) || null;
+    const lastError = this.deps.store.getSetting(`job.lastError.${name}`) || null;
+
+    const previous = cron.previousRun();
+    // Never run and never yet due is a new install, not a fault.
+    if (!previous) return { lastRun, lastError, overdue: false };
+
+    const next = cron.nextRun();
+    const interval = next && previous ? next.getTime() - previous.getTime() : 0;
+    const deadline = previous.getTime() - interval;
+
+    const ranAt = lastRun ? new Date(lastRun).getTime() : 0;
+    return { lastRun, lastError, overdue: ranAt < deadline };
+  }
+
+  /** Jobs that should have run and did not, or that failed last time. */
+  unhealthy(): { name: string; lastRun: string | null; lastError: string | null }[] {
+    return this.list()
+      .filter((j) => j.overdue || j.lastError)
+      .map((j) => ({ name: j.name, lastRun: j.lastRun, lastError: j.lastError }));
   }
 
   stop(): void {

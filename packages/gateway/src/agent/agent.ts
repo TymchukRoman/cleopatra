@@ -121,6 +121,14 @@ export interface TurnOutcome {
   turns: number;
   tokens: number;
   stoppedBy: string;
+  /**
+   * What the CLI says the run cost, or null when that number means nothing.
+   *
+   * Recorded and displayed, never consulted (D-08). It is imputed even on the
+   * subscription, and a local run reports one too where it is pure fiction —
+   * so a local run carries null rather than a made-up number.
+   */
+  costUsd: number | null;
   /** Set when the turn stopped because it is waiting on the owner. */
   awaitingApproval: boolean;
   /** Everything the run did, in order, scrubbed. Empty when it never started. */
@@ -289,7 +297,7 @@ export class Agent {
     if (!admission.admit) {
       return {
         ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
-        stoppedBy: 'quota', awaitingApproval: false, transcript: [],
+        stoppedBy: 'quota', costUsd: null, awaitingApproval: false, transcript: [],
         error: admission.reason ?? 'Out of quota for now.',
       };
     }
@@ -298,7 +306,7 @@ export class Agent {
     if (!fallback.provider) {
       return {
         ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
-        stoppedBy: 'no-provider', awaitingApproval: false, transcript: [],
+        stoppedBy: 'no-provider', costUsd: null, awaitingApproval: false, transcript: [],
         error: fallback.notice,
       };
     }
@@ -429,6 +437,14 @@ export class Agent {
       deps.governor.observe(result.rateLimit ?? {
         status: 'allowed', resetsAt: null, rateLimitType: 'unknown', isUsingOverage: false,
       });
+      /**
+       * What it spent, so the forecast has something real to work from (D-49).
+       *
+       * Only for engines that draw on a Claude window — a local run costs none
+       * of it, and counting it would make the forecast pessimistic about a
+       * window it never touched.
+       */
+      if (spendsClaudeQuota(engineName)) deps.governor.observeSpend(result.totalTokens);
 
       // Where a resumed run will pick up after an approval decision (D-32).
       deps.sessions.recordRun(req.sessionKey, result.sessionId, result.totalTokens);
@@ -458,6 +474,10 @@ export class Agent {
         turns: result.numTurns,
         tokens: result.totalTokens,
         stoppedBy: result.stoppedBy,
+        // Null on the local engine: `total_cost_usd` is reported there and is
+        // fiction, and a number for something that cost nothing is worse than
+        // no number at all.
+        costUsd: spendsClaudeQuota(engineName) ? result.costUsdEstimate : null,
         awaitingApproval,
         transcript: result.transcript,
       };
@@ -480,6 +500,7 @@ export class Agent {
         turns: 0,
         tokens: 0,
         stoppedBy: 'error',
+        costUsd: null,
         awaitingApproval: false,
         transcript: [],
         error: err instanceof ToolsetViolation

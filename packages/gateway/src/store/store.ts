@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
+import type { RunReceipt } from '../activity/receipt.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { assertTransition, type TaskState } from '@cleo/shared';
@@ -105,6 +106,10 @@ export interface ActivityRow {
   ref: string | null;
   projectId: string | null;
   steps: ActivityStep[];
+  /** What it cost and why it ran that way. Null until it finishes. */
+  receipt: RunReceipt | null;
+  /** The task that raised it, so an approval can be shown beside its cause. */
+  taskId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -507,6 +512,44 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 14,
+    sql: `
+      -- Notifications waiting for quiet hours to end (D-19, D-49).
+      --
+      -- A table rather than a queue in memory, for the reason D-47 gives about
+      -- approvals and followups.ts repeats about trackers: this machine restarts
+      -- weekly, and "you were not woken up" is only a service if the message
+      -- still arrives afterwards. Held in memory it would become "you were never
+      -- told", which is a bug.
+      CREATE TABLE held_notifications (
+        id        TEXT PRIMARY KEY,
+        kind      TEXT NOT NULL,
+        text      TEXT NOT NULL,
+        reason    TEXT NOT NULL,
+        held_at   TEXT NOT NULL
+      );
+      CREATE INDEX idx_held_notifications ON held_notifications(held_at);
+    `,
+  },
+  {
+    version: 15,
+    sql: `
+      -- What a run cost, and why it ran the way it did (D-08, D-49).
+      --
+      -- Three complaints with one cause: the router picked a model on rules
+      -- nobody could see, the CLI reported a cost that was recorded and never
+      -- shown, and every early stop surfaced as "failed" whether it was denied,
+      -- out of turns, or unable to reach a provider. Nothing wrote down what
+      -- happened, so nothing could say it afterwards.
+      ALTER TABLE activities ADD COLUMN receipt TEXT;
+
+      -- Which task raised this activity, so an approval can be shown next to the
+      -- work that asked for it. Approving is easier when you know what for.
+      ALTER TABLE activities ADD COLUMN task_id TEXT;
+      CREATE INDEX idx_activities_task ON activities(task_id);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -550,7 +593,10 @@ function toConversation(r: Record<string, unknown>): ConversationRow {
 
 function toActivity(r: Record<string, unknown>): ActivityRow {
   const steps = safeParse(String(r['steps'] ?? '[]'));
+  const receipt = r['receipt'] ? safeParse(String(r['receipt'])) : null;
   return {
+    receipt: (receipt as RunReceipt | null) ?? null,
+    taskId: (r['task_id'] as string | null) ?? null,
     id: String(r['id']), kind: String(r['kind']), label: String(r['label']),
     state: String(r['state']) as ActivityRow['state'],
     detail: (r['detail'] as string | null) ?? null,
@@ -1105,12 +1151,23 @@ export class Store {
 
   putActivity(a: ActivityRow): void {
     this.db.prepare(`
-      INSERT INTO activities (id, kind, label, state, detail, ref, project_id, steps, created_at, updated_at)
-      VALUES (@id, @kind, @label, @state, @detail, @ref, @projectId, @steps, @createdAt, @updatedAt)
+      INSERT INTO activities (
+        id, kind, label, state, detail, ref, project_id, steps, receipt, task_id,
+        created_at, updated_at
+      )
+      VALUES (
+        @id, @kind, @label, @state, @detail, @ref, @projectId, @steps, @receipt, @taskId,
+        @createdAt, @updatedAt
+      )
       ON CONFLICT(id) DO UPDATE SET
         label = excluded.label, state = excluded.state, detail = excluded.detail,
-        ref = excluded.ref, steps = excluded.steps, updated_at = excluded.updated_at
-    `).run({ ...a, steps: JSON.stringify(a.steps) });
+        ref = excluded.ref, steps = excluded.steps, receipt = excluded.receipt,
+        task_id = excluded.task_id, updated_at = excluded.updated_at
+    `).run({
+      ...a,
+      steps: JSON.stringify(a.steps),
+      receipt: a.receipt ? JSON.stringify(a.receipt) : null,
+    });
   }
 
   getActivity(id: string): ActivityRow | null {
@@ -1342,6 +1399,36 @@ export class Store {
       consecutiveFailures: Number(r['consecutive_failures'] ?? 0),
       lastError: (r['last_error'] as string | null) ?? null,
     }));
+  }
+
+  // ---- held notifications ---------------------------------------------------
+
+  holdNotification(n: { kind: string; text: string; reason: string }): string {
+    const id = randomUUID();
+    this.db
+      .prepare('INSERT INTO held_notifications (id, kind, text, reason, held_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, n.kind, n.text, n.reason, now());
+    return id;
+  }
+
+  listHeldNotifications(): {
+    id: string; kind: string; text: string; reason: string; heldAt: string;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT * FROM held_notifications ORDER BY held_at')
+      .all() as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      id: String(r['id']),
+      kind: String(r['kind']),
+      text: String(r['text']),
+      reason: String(r['reason']),
+      heldAt: String(r['held_at']),
+    }));
+  }
+
+  releaseHeldNotification(id: string): boolean {
+    return this.db.prepare('DELETE FROM held_notifications WHERE id = ?').run(id).changes > 0;
   }
 
   // ---- registered endpoints -------------------------------------------------
