@@ -27,7 +27,15 @@ describe('how much of the brain lights up', () => {
   });
 
   it('caps how many can run at once, so a busy moment is not a fog', () => {
-    expect(signalCount('thinking', 50)).toBeLessThanOrEqual(10);
+    /**
+     * Bounded, and bounded well below the edge pool — which is what "not a fog"
+     * means. The number rose from 10 to 12 when the field grew from 150 edges to
+     * 400: twelve lit paths in four hundred is a sparser picture than ten in a
+     * hundred and fifty, so the property held while the constant moved.
+     */
+    expect(signalCount('thinking', 50)).toBeLessThanOrEqual(14);
+    // And it stops rising: more running work must not mean an unbounded blaze.
+    expect(signalCount('thinking', 500)).toBe(signalCount('thinking', 50));
   });
 
   it('goes dark when the gateway is not answering', () => {

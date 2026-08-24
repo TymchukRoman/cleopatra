@@ -1,7 +1,5 @@
 import type { ReactElement } from 'react';
 import { go } from './nav.js';
-import { Capabilities } from './Capabilities.js';
-import { Sun } from './design/motifs.js';
 import { ORB_WORDS, orbState } from './design/Orb.js';
 import { Brain } from './design/Brain.js';
 import { useActivities } from './activity.js';
@@ -54,50 +52,6 @@ function nextAction(pendingApprovals: number, health: Health | null): NextAction
   return { label: 'Start a chat', onSelect: () => go('chat') };
 }
 
-/**
- * Seven days of activity, word-sized.
- *
- * A sparkline is a graphic the size of a word — that is the whole idea. Stretched
- * to the full 1120px measure it became a wobbling rule with seven points spread
- * across a metre of screen, which reads as a divider rather than a shape, and
- * put its own labels a thousand pixels apart.
- *
- * So it sits inline beside the heading it belongs to, at 132×28, with the number
- * next to it. Area under the line rather than a bare stroke: at this size a 2px
- * line alone is too thin to read a trend from.
- */
-function Sparkline({ history }: { history: { day: string; count: number }[] }): ReactElement | null {
-  const peak = Math.max(...history.map((d) => d.count), 0);
-
-  /**
-   * Nothing to plot is not a flat line at zero.
-   *
-   * It rendered as a gold rule straight across the card — the boldest mark on
-   * the screen, drawing the eye to the absence of information. A week with no
-   * activity is a sentence, not a chart.
-   */
-  if (history.length < 2 || peak === 0) {
-    return <span className="sparkline__none">nothing in the last seven days</span>;
-  }
-
-  const step = 100 / (history.length - 1);
-  const points = history.map((d, i) => `${i * step},${26 - (d.count / peak) * 22}`);
-  const total = history.reduce((sum, d) => sum + d.count, 0);
-
-  return (
-    <span className="sparkline">
-      <svg className="sparkline__svg" viewBox="0 0 100 28" preserveAspectRatio="none"
-        role="img" aria-label={`${total} things over seven days, ${history.at(-1)!.count} of them today.`}
-      >
-        {/* Closed back to the baseline so the shape has weight at this size. */}
-        <polygon className="sparkline__area" points={`0,28 ${points.join(' ')} 100,28`} />
-        <polyline className="sparkline__line" points={points.join(' ')} vectorEffect="non-scaling-stroke" />
-      </svg>
-      <span className="sparkline__total clp-num">{total} in 7 days</span>
-    </span>
-  );
-}
-
 function when(iso: string): string {
   const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   if (minutes < 1) return 'now';
@@ -107,30 +61,32 @@ function when(iso: string): string {
 }
 
 /**
- * The live activity rail: what she has been doing, most recent first.
+ * What she has been doing, in the right-hand column.
  *
- * Renders nothing when there is nothing. The line above already says the week
- * was quiet, and two sentences in a row both reporting an absence reads as a
- * card apologising for itself.
+ * It used to be a full-width card below the fold, with a sparkline and four
+ * stat tiles for company. None of that survived the rule that Home does not
+ * scroll — and "5 capabilities ready" was never information anybody acted on,
+ * it was a number that existed because it could be counted.
+ *
+ * Five rows, no detail column. What is *running* already has its own lines
+ * above; this is the tail of the day, and its job is to be glanceable.
  */
-function Rail({ activities }: { activities: Activity[] }): ReactElement | null {
-  if (activities.length === 0) return null;
+function Lately({ activities }: { activities: Activity[] }): ReactElement | null {
+  const recent = activities.filter((a) => a.state !== 'running').slice(0, 5);
+  if (recent.length === 0) return null;
 
   return (
-    <div className="rail">
-      {activities.slice(0, 7).map((activity) => (
-        <div className="rail__row" key={activity.id}>
-          <span className="clp-badge clp-badge--soft" data-state={activity.state}>{activity.state}</span>
-          <span className="rail__what">{activity.label}</span>
-          {/* The detail is the tail of the sentence the label starts, so it
-              stays beside it rather than being flung to the far margin. */}
-          <span className="rail__detail">
-            {activity.state === 'running'
-              ? activity.steps.at(-1)?.text ?? 'starting'
-              : activity.detail ?? ''}
-          </span>
-          <span className="rail__when clp-num">{when(activity.updatedAt)}</span>
-        </div>
+    <div className="home__lately">
+      <span className="clp-caps home__side-title">Lately</span>
+      {recent.map((activity) => (
+        <button
+          type="button" className="home__lately-row" key={activity.id}
+          onClick={() => go(activity.kind === 'chat' ? 'chat' : 'tasks')}
+        >
+          <span className="home__lately-dot" data-state={activity.state} aria-hidden="true" />
+          <span className="home__lately-what">{activity.label}</span>
+          <span className="home__lately-when clp-num">{when(activity.updatedAt)}</span>
+        </button>
       ))}
     </div>
   );
@@ -143,8 +99,8 @@ function Rail({ activities }: { activities: Activity[] }): ReactElement | null {
  * go, because a dashboard whose controls are all nouns makes you translate
  * "I want to be reminded" into "Jobs" before you can act.
  *
- * Four, not eight. A rail of every destination is the sidebar again, and the
- * sidebar is already there.
+ * Four, not eight. A rail of every destination is the sidebar again, and Home
+ * no longer has one.
  */
 const DO_ACTIONS: { label: string; hint: string; onSelect: () => void }[] = [
   { label: 'Ask her something', hint: 'chat, with tools', onSelect: () => go('chat') },
@@ -167,11 +123,12 @@ function until(iso: string | null): string {
 /**
  * The right rail: what is happening and what is next.
  *
- * Deliberately not the stat tiles again. Those count things; this says what is
- * *moving* — the running work, the decision that is blocking, and the next
- * unattended thing that will happen without anyone asking. That last line is the
- * one that makes the product feel like a workspace rather than a tool: something
- * is going to happen at 07:30 whether or not you open this.
+ * Deliberately not stat tiles. Those counted things — "5 capabilities ready"
+ * was a number that existed because it could be counted, not because anybody
+ * acted on it. This says what is *moving*: the running work, the decision that
+ * is blocking, and the next unattended thing that will happen without anyone
+ * asking. That last line is what makes it read as a workspace rather than a
+ * tool.
  */
 function Now({ running, pendingApprovals }: {
   running: Activity[];
@@ -188,9 +145,7 @@ function Now({ running, pendingApprovals }: {
     <>
       {pendingApprovals > 0 && (
         <button type="button" className="home__now home__now--urgent" onClick={() => go('approvals')}>
-          <span className="home__now-what">
-            {pendingApprovals} waiting on you
-          </span>
+          <span className="home__now-what">{pendingApprovals} waiting on you</span>
           <span className="home__now-detail">nothing proceeds until you answer</span>
         </button>
       )}
@@ -209,8 +164,8 @@ function Now({ running, pendingApprovals }: {
         </div>
       )}
 
-      {/* The unattended half. Without this the workspace looks like it only
-          does things when asked, which is the opposite of the point. */}
+      {/* The unattended half. Without this the workspace looks like it only does
+          things when asked, which is the opposite of the point. */}
       {next && (
         <button type="button" className="home__now" onClick={() => go('jobs')}>
           <span className="home__now-what">Next: {next.name}</span>
@@ -251,13 +206,6 @@ export function Home(props: HomeProps): ReactElement {
     failed: summary?.failed ?? 0,
   });
   const words = ORB_WORDS[state];
-
-  const stats: { label: string; value: string; hint?: string; to: () => void }[] = [
-    { label: 'Ready', value: String(summary?.ready ?? 0), hint: 'capabilities', to: () => go('settings') },
-    { label: 'Not set up', value: String(summary?.unconfigured ?? 0), to: () => go('settings') },
-    { label: 'Tasks', value: String(taskCount), hint: 'all time', to: () => go('tasks') },
-    { label: 'Waiting', value: String(pendingApprovals), hint: 'on you', to: () => go('approvals') },
-  ];
 
   return (
     <div className="home">
@@ -300,6 +248,7 @@ export function Home(props: HomeProps): ReactElement {
         <aside className="home__side home__side--now" aria-label="What is happening">
           <span className="clp-caps home__side-title">Now</span>
           <Now running={running} pendingApprovals={pendingApprovals} />
+          <Lately activities={all} />
         </aside>
 
         {/* Under the brain, centred: what she is, in words. Colour and motion
@@ -320,30 +269,6 @@ export function Home(props: HomeProps): ReactElement {
           )}
         </div>
       </section>
-
-      <div className="home__stats">
-        {stats.map((stat) => (
-          <button type="button" key={stat.label} className="clp-card clp-card--hover home__stat" onClick={stat.to}>
-            <div className="clp-stat">
-              <span className="clp-caps">{stat.label}</span>
-              <span className="clp-stat__value">{stat.value}</span>
-              {stat.hint && <span className="home__stat-hint">{stat.hint}</span>}
-            </div>
-          </button>
-        ))}
-      </div>
-
-      <section className="clp-card home__rail-card">
-        <div className="home__frame-head">
-          <span className="home__motif"><Sun size={22} /></span>
-          <span className="home__frame-title">Lately</span>
-          {/* Beside the title, where a word-sized graphic belongs. */}
-          <Sparkline history={history} />
-        </div>
-        <Rail activities={all} />
-      </section>
-
-      {summary && <Capabilities caps={caps} summary={summary} onChanged={onChanged} />}
     </div>
   );
 }

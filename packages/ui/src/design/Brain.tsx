@@ -4,45 +4,50 @@ import type { OrbState } from './Orb.js';
 import { GLYPHS } from './glyphs.js';
 
 /**
- * The brain — Home, and very nearly the whole of it (D-45, D-49).
+ * The brain — the whole of Home (D-45, D-49).
  *
- * The previous version was a fixed constellation: hand-placed nodes, authored
- * edges, animation limited to opacity and a travelling dash. It read as a
- * *diagram* of a brain rather than as something thinking.
+ * Third build, and the first two are worth naming because each was wrong in a
+ * way that only showed on screen. The first was hand-placed nodes and authored
+ * edges: a *diagram* of a brain. The second made it live — drifting nodes,
+ * edges recomputed from proximity — but it was a field with no focus, so the eye
+ * had nowhere to land and it read as wallpaper.
  *
- * This one is alive. Sixty-odd nodes drift continuously inside a brain-shaped
- * field, and the edges are not authored at all — they are recomputed every frame
- * from proximity, so connections form and dissolve as nodes wander past one
- * another. Nothing is choreographed; the wiring is emergent, which is why it
- * never repeats.
+ * This one has a **core**. A bright nucleus at the centre with concentric rings,
+ * and everything else orbits it: each node carries an angle and a radius rather
+ * than a position, so the whole field turns around the middle. Inner nodes sweep
+ * faster than outer ones, the way an accretion disc does, which is what stops
+ * the rotation reading as a single rigid object being spun.
  *
- * Scattered through it are Egyptian glyphs — ankh, wedjat, djed, was, sun,
- * scarab, the feather of Ma'at — as nodes that are marks rather than dots. A
- * constellation of circles is any AI product's hero; the same constellation with
- * a wedjat in it is unmistakably this one.
+ * That one change is what turns it from a texture into a thing with a centre.
+ *
+ * ## Scale
+ *
+ * A hundred and sixty nodes and a pool of four hundred edges, across the full
+ * width of the screen. The previous version was legible and small; this is meant
+ * to be the room's centrepiece, and density is most of what makes it feel like
+ * thought rather than decoration.
+ *
+ * Egyptian glyphs ride the same orbits as marks rather than dots — ankh, wedjat,
+ * djed, was, sun disc, scarab, the feather of Ma'at. Drawn as paths, never typed:
+ * a hieroglyph font that may not be installed is a hero that renders as tofu.
  *
  * ## Why React never sees a frame
  *
- * The nodes and the edge elements are created once, and the animation loop
- * writes `cx`, `cy`, `d` and `opacity` straight onto the DOM through refs.
- * Sixty nodes and up to a hundred and fifty edges reconciled at 60fps would be
- * tens of thousands of virtual-DOM diffs a second for a decoration. This way it
- * costs a few hundred attribute writes and stays smooth while a chat streams
- * beside it.
- *
- * The edges are a **pool**, allocated once and reused. Creating and destroying
- * paths as connections come and go would garbage-collect its way through every
- * frame.
+ * The elements are created once and the loop writes `cx`, `cy`, `d`, `opacity`
+ * and `transform` straight onto the DOM through refs. A hundred and sixty nodes
+ * and four hundred edges reconciled at 60fps would be tens of thousands of
+ * virtual-DOM diffs a second for a decoration. The edges are a pool, allocated
+ * once and reused, because creating and destroying paths as connections come and
+ * go would garbage-collect its way through every frame.
  *
  * ## It is still showing something
  *
- * Drift speed, connection reach and signal count all follow what is actually
- * running: an idle workspace is slow and loosely wired, a busy one quick and
- * dense. All three move together, because any one alone is too subtle to read
- * from across a room. State drives hue, and every state is also written in words
- * beside the shape (D-19 §4).
+ * Orbit speed, connection reach and signal count follow what is actually
+ * running: an idle workspace turns slowly and is loosely wired, a busy one is
+ * quick and dense. State drives hue, and every state is also written in words
+ * beneath the shape (D-19 §4).
  *
- * Under `prefers-reduced-motion` the loop lays out a single frame and stops. The
+ * Under `prefers-reduced-motion` the loop lays out one frame and stops. The
  * states stay distinct by hue and density, because reduced motion must not also
  * mean reduced information.
  */
@@ -54,61 +59,47 @@ export interface BrainProps {
 }
 
 interface Node {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  /** Base radius; the drawn one breathes around it. */
+  /** Angle about the core, in radians. */
+  a: number;
+  /** Distance from the core, in viewBox units before the field's stretch. */
+  rad: number;
+  /** Angular velocity, scaled by radius in the loop. */
+  va: number;
+  /** Radial drift, reversed at the field's edges so nodes breathe in and out. */
+  vr: number;
   r: number;
-  /** Phase offset, so nodes do not pulse in lockstep. */
   phase: number;
   /** Index into GLYPHS, or -1 for a plain node. */
   glyph: number;
 }
 
-/** The field the nodes live in, in viewBox units. */
-const W = 1000;
-const H = 620;
+/** The field, in viewBox units. Wide, because the screen is. */
+const W = 1600;
+const H = 760;
+const CX = W / 2;
+const CY = H / 2;
 
-const NODE_COUNT = 92;
+/** The field is an ellipse: nodes are placed in polar and stretched to it. */
+const XR = 760;
+const YR = 350;
+
+/** Nothing orbits inside this — the core lives there. */
+const INNER = 0.11;
+const OUTER = 1;
+
+const NODE_COUNT = 160;
 const GLYPH_COUNT = 7;
 /** Enough for a dense moment; unused ones are hidden rather than removed. */
-const EDGE_POOL = 220;
-
-/**
- * Is this point inside the brain?
- *
- * **Two** ellipses, not one. A single ellipse spread across the full width read
- * as a starfield rather than a brain — the bilobed silhouette is the whole of
- * what makes the shape legible, and it only appears if the hemispheres are
- * separate objects with a fissure between them.
- *
- * The underside is cut flat, because an ellipse bottom reads as an egg. Nodes
- * are turned back at the boundary, so the shape holds without anything being
- * pinned to it.
- */
-function inside(x: number, y: number): boolean {
-  if (y > H * 0.88) return false;
-
-  // The medial fissure. Without it the lobes fuse into one lump at the waist,
-  // which is exactly the ellipse this replaced.
-  const fromMid = Math.abs(x - W / 2);
-  if (fromMid < 26 && y < H * 0.66) return false;
-
-  for (const cx of [W * 0.335, W * 0.665]) {
-    const nx = (x - cx) / (W * 0.315);
-    const ny = (y - H * 0.46) / (H * 0.44);
-    if (nx * nx + ny * ny <= 1) return true;
-  }
-  return false;
-}
+const EDGE_POOL = 400;
+/** Inner nodes wired back to the middle, so the core is part of the graph. */
+const SPOKES = 26;
 
 /**
  * The starting layout.
  *
  * Deterministic on purpose. A hero that is subtly different on every load is
- * charming once and unsettling afterwards, so the pseudo-random source is seeded
- * rather than `Math.random`.
+ * charming once and unsettling afterwards, so the pseudo-random source is
+ * seeded rather than `Math.random`.
  */
 function makeNodes(): Node[] {
   const nodes: Node[] = [];
@@ -118,48 +109,48 @@ function makeNodes(): Node[] {
     return seed / 4294967296;
   };
 
-  let placedGlyphs = 0;
-  let guard = 0;
-  while (nodes.length < NODE_COUNT && guard < 40000) {
-    guard += 1;
-    const x = rnd() * W;
-    const y = rnd() * H;
-    if (!inside(x, y)) continue;
+  /**
+   * Placed on a golden-angle spiral, not at random.
+   *
+   * Random angles clump — the first pass left a visible hole right of centre and
+   * a crowded left, which reads as a rendering fault rather than as a field.
+   * Phyllotaxis (the arrangement sunflower seeds use) covers a disc about as
+   * evenly as anything can, and `sqrt` on the radius spreads them over the
+   * disc's *area* so the rim is not thinner than the middle.
+   *
+   * A little jitter on top, or the regularity itself becomes the thing you see.
+   */
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
-    /**
-     * Kept apart.
-     *
-     * Pure rejection sampling clumps — the first pass had a crowded left lobe
-     * and a sparse right one, which reads as a rendering fault rather than as a
-     * shape. A minimum separation spreads them without needing a relaxation
-     * pass, and it is relaxed as the field fills so the loop always terminates.
-     */
-    const spacing = nodes.length < NODE_COUNT * 0.8 ? 52 : 28;
-    if (nodes.some((o) => Math.hypot(o.x - x, o.y - y) < spacing)) continue;
+  for (let i = 0; i < NODE_COUNT; i += 1) {
+    const rad = INNER + Math.sqrt((i + 0.5) / NODE_COUNT) * (OUTER - INNER)
+      + (rnd() - 0.5) * 0.05;
 
-    // Glyphs spread through the set rather than clustered at the front.
-    const takeGlyph = nodes.length % 9 === 4 && placedGlyphs < GLYPH_COUNT;
     nodes.push({
-      x, y,
-      vx: (rnd() - 0.5) * 0.36,
-      vy: (rnd() - 0.5) * 0.36,
-      r: 2.6 + rnd() * 4.4,
+      a: i * GOLDEN + (rnd() - 0.5) * 0.22,
+      rad,
+      // Inner orbits sweep faster, the way an accretion disc does. A constant
+      // angular velocity turns the whole field as one rigid object.
+      va: (0.00035 + rnd() * 0.0004) * (rnd() > 0.5 ? 1 : -1),
+      vr: (rnd() - 0.5) * 0.0009,
+      r: 2.4 + rnd() * 5.2,
       phase: rnd() * Math.PI * 2,
-      glyph: takeGlyph ? placedGlyphs : -1,
+      glyph: i % 21 === 7 && nodes.filter((n) => n.glyph >= 0).length < GLYPH_COUNT
+        ? nodes.filter((n) => n.glyph >= 0).length
+        : -1,
     });
-    if (takeGlyph) placedGlyphs += 1;
   }
   return nodes;
 }
 
 /** Tempo and density, from what is actually happening. */
 function energy(state: OrbState, running: number): { speed: number; reach: number; signals: number } {
-  if (state === 'offline') return { speed: 0, reach: 112, signals: 0 };
-  if (state === 'failed') return { speed: 0.32, reach: 104, signals: 1 };
-  if (state === 'awaiting') return { speed: 0.55, reach: 130, signals: 3 };
+  if (state === 'offline') return { speed: 0, reach: 96, signals: 0 };
+  if (state === 'failed') return { speed: 0.3, reach: 92, signals: 1 };
+  if (state === 'awaiting') return { speed: 0.6, reach: 118, signals: 3 };
 
   const load = Math.min(running, 6) / 6;
-  return { speed: 0.7 + load * 1.3, reach: 124 + load * 36, signals: 2 + Math.round(load * 8) };
+  return { speed: 0.8 + load * 1.6, reach: 112 + load * 34, signals: 3 + Math.round(load * 9) };
 }
 
 export function Brain({ state, running = 0 }: BrainProps): ReactElement {
@@ -167,6 +158,8 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
   const dotRefs = useRef<(SVGCircleElement | null)[]>([]);
   const glyphRefs = useRef<(SVGGElement | null)[]>([]);
   const edgeRefs = useRef<(SVGPathElement | null)[]>([]);
+  const coreRef = useRef<SVGGElement | null>(null);
+  const ringRefs = useRef<(SVGCircleElement | null)[]>([]);
   /** Read inside the loop, which starts once and must not close over stale props. */
   const energyRef = useRef(energy(state, running));
   energyRef.current = energy(state, running);
@@ -174,6 +167,8 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
   useEffect(() => {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const nodes = nodesRef.current;
+    const xs = new Float32Array(nodes.length);
+    const ys = new Float32Array(nodes.length);
     let frame = 0;
     let t = 0;
 
@@ -185,43 +180,40 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
         const n = nodes[i]!;
 
         if (!reduced && speed > 0) {
-          n.x += n.vx * speed;
-          n.y += n.vy * speed;
-
-          // Turned back at the boundary rather than wrapped: a node crossing the
-          // silhouette and reappearing on the far side breaks the shape.
-          if (!inside(n.x, n.y)) {
-            n.vx = -n.vx;
-            n.vy = -n.vy;
-            n.x += n.vx * speed * 2;
-            n.y += n.vy * speed * 2;
+          // Divided by radius: inner nodes sweep faster than outer ones, which
+          // is what keeps the field from turning as one rigid disc.
+          n.a += (n.va * speed) / Math.max(n.rad, 0.18);
+          n.rad += n.vr * speed;
+          if (n.rad < INNER || n.rad > OUTER) {
+            n.vr = -n.vr;
+            n.rad = Math.min(OUTER, Math.max(INNER, n.rad));
           }
-          // A slow wander, so paths curve rather than bouncing forever in a box.
-          n.vx += Math.sin(t * 0.004 + n.phase) * 0.006;
-          n.vy += Math.cos(t * 0.005 + n.phase) * 0.006;
-          const v = Math.hypot(n.vx, n.vy);
-          if (v > 0.5) { n.vx = (n.vx / v) * 0.5; n.vy = (n.vy / v) * 0.5; }
         }
 
-        // The pulse. Each node breathes on its own phase; together they read as
-        // one slow respiration rather than a strobe.
-        const breath = 1 + Math.sin(t * 0.02 + n.phase) * 0.24;
+        const x = CX + Math.cos(n.a) * n.rad * XR;
+        const y = CY + Math.sin(n.a) * n.rad * YR;
+        xs[i] = x;
+        ys[i] = y;
+
+        // Each node breathes on its own phase; together they read as one slow
+        // respiration rather than a strobe.
+        const breath = 1 + Math.sin(t * 0.021 + n.phase) * 0.26;
 
         if (n.glyph >= 0) {
           const g = glyphRefs.current[n.glyph];
           if (g) {
             // Floored: a glyph scaled off a small node's radius becomes an
             // illegible scratch, and these are the immersion.
-            const s = (Math.max(n.r, 5.6) * 3.1 * breath) / 12;
+            const s = (Math.max(n.r, 6.2) * 3.4 * breath) / 12;
             g.setAttribute('transform',
-              `translate(${n.x.toFixed(1)} ${n.y.toFixed(1)}) scale(${s.toFixed(3)}) translate(-12 -12)`);
-            g.setAttribute('opacity', (0.55 + Math.sin(t * 0.02 + n.phase) * 0.3).toFixed(3));
+              `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s.toFixed(3)}) translate(-12 -12)`);
+            g.setAttribute('opacity', (0.55 + Math.sin(t * 0.021 + n.phase) * 0.3).toFixed(3));
           }
         } else {
           const dot = dotRefs.current[i];
           if (dot) {
-            dot.setAttribute('cx', n.x.toFixed(1));
-            dot.setAttribute('cy', n.y.toFixed(1));
+            dot.setAttribute('cx', x.toFixed(1));
+            dot.setAttribute('cy', y.toFixed(1));
             dot.setAttribute('r', (n.r * breath).toFixed(2));
           }
         }
@@ -230,49 +222,63 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
       /**
        * Edges from proximity, recomputed every frame.
        *
-       * This is what makes connections form and dissolve on their own: nothing
-       * decides to add or remove one, they are a function of where the nodes
-       * currently are. Opacity falls off with distance, so a link fades in as it
-       * forms rather than snapping into being.
+       * Nothing decides to add or remove a connection — they are a function of
+       * where the nodes currently are, so they form and dissolve as the field
+       * turns. Opacity falls off with distance, so a link fades in as it forms
+       * rather than snapping into being.
        */
       let e = 0;
+
+      // The spokes first, so the core is wired into the graph rather than
+      // floating in a hole in the middle of it.
+      for (let i = 0; i < nodes.length && e < SPOKES; i += 1) {
+        if (nodes[i]!.rad > 0.42) continue;
+        const path = edgeRefs.current[e];
+        if (path) {
+          path.setAttribute('d', `M${CX} ${CY}L${xs[i]!.toFixed(1)} ${ys[i]!.toFixed(1)}`);
+          path.setAttribute('opacity', (0.34 * (1 - nodes[i]!.rad / 0.42)).toFixed(3));
+          path.setAttribute('data-live', 'false');
+        }
+        e += 1;
+      }
+
       for (let i = 0; i < nodes.length && e < EDGE_POOL; i += 1) {
         for (let j = i + 1; j < nodes.length && e < EDGE_POOL; j += 1) {
-          const a = nodes[i]!;
-          const b = nodes[j]!;
-          const dx = a.x - b.x;
-          const dy = a.y - b.y;
+          const dx = xs[i]! - xs[j]!;
+          const dy = ys[i]! - ys[j]!;
           const dist = Math.hypot(dx, dy);
           if (dist > reach) continue;
-
-          /**
-           * Nothing crosses the fissure except low down.
-           *
-           * The gap between the lobes is in the node layout, but edges were
-           * sewing straight across it and the silhouette went back to being one
-           * blob. Low crossings stay — that is the corpus callosum, and without
-           * any the two halves drift apart into separate constellations.
-           */
-          if ((a.x - W / 2) * (b.x - W / 2) < 0 && (a.y + b.y) / 2 < H * 0.62) continue;
 
           const path = edgeRefs.current[e];
           if (path) {
             // Bowed off the midpoint: straight lines read as a circuit diagram,
             // arcs read as tissue.
-            const mx = (a.x + b.x) / 2 + dy * 0.07;
-            const my = (a.y + b.y) / 2 - dx * 0.07;
+            const mx = (xs[i]! + xs[j]!) / 2 + dy * 0.06;
+            const my = (ys[i]! + ys[j]!) / 2 - dx * 0.06;
             path.setAttribute('d',
-              `M${a.x.toFixed(1)} ${a.y.toFixed(1)}Q${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`);
-            path.setAttribute('opacity', (0.16 + 0.7 * (1 - dist / reach)).toFixed(3));
+              `M${xs[i]!.toFixed(1)} ${ys[i]!.toFixed(1)}Q${mx.toFixed(1)} ${my.toFixed(1)} ${xs[j]!.toFixed(1)} ${ys[j]!.toFixed(1)}`);
+            path.setAttribute('opacity', (0.14 + 0.66 * (1 - dist / reach)).toFixed(3));
             // A few carry a travelling signal. Chosen by slot, so the set moves
             // as the graph rewires rather than staying on fixed pairs.
-            path.setAttribute('data-live', e % 11 === 0 && e / 11 < signals ? 'true' : 'false');
+            path.setAttribute('data-live', e % 13 === 0 && e / 13 < signals ? 'true' : 'false');
           }
           e += 1;
         }
       }
       // Whatever the pool did not need this frame is hidden, not removed.
       for (; e < EDGE_POOL; e += 1) edgeRefs.current[e]?.setAttribute('opacity', '0');
+
+      // The core: rings turning against each other, and a nucleus that breathes.
+      const pulse = 1 + Math.sin(t * 0.024) * 0.13;
+      coreRef.current?.setAttribute('transform',
+        `translate(${CX} ${CY}) scale(${pulse.toFixed(3)}) translate(${-CX} ${-CY})`);
+      for (let i = 0; i < ringRefs.current.length; i += 1) {
+        const ring = ringRefs.current[i];
+        if (!ring) continue;
+        const dir = i % 2 === 0 ? 1 : -1;
+        ring.setAttribute('transform',
+          `rotate(${((t * (0.12 + i * 0.05) * dir) % 360).toFixed(2)} ${CX} ${CY})`);
+      }
 
       if (!reduced) frame = requestAnimationFrame(draw);
     };
@@ -288,11 +294,28 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
       {/* Behind the graph rather than on it: the wash is the light it sits in. */}
       <div className="brain__wash" />
 
-      <svg className="brain__svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+      <svg className="brain__svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice">
         <g className="brain__edges">
           {Array.from({ length: EDGE_POOL }, (_, i) => (
             <path key={i} ref={(el) => { edgeRefs.current[i] = el; }} className="brain__edge" opacity="0" />
           ))}
+        </g>
+
+        {/* The core, under the nodes so a passing node reads as being in front
+            of it rather than punched out of it. */}
+        <g ref={coreRef} className="brain__core">
+          {[196, 156, 118, 84, 56].map((r, i) => (
+            <circle
+              key={r}
+              ref={(el) => { ringRefs.current[i] = el; }}
+              className="brain__ring"
+              cx={CX} cy={CY} r={r}
+              pathLength={100}
+              data-ring={i}
+            />
+          ))}
+          <circle className="brain__halo" cx={CX} cy={CY} r={62} />
+          <circle className="brain__nucleus" cx={CX} cy={CY} r={26} />
         </g>
 
         <g className="brain__nodes">
@@ -301,8 +324,8 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
               key={i}
               ref={(el) => { dotRefs.current[i] = el; }}
               className="brain__node"
-              cx={n.x} cy={n.y} r={n.r}
-              data-hub={n.r > 5.4 ? 'true' : undefined}
+              r={n.r}
+              data-hub={n.r > 5.8 ? 'true' : undefined}
             />
           )))}
         </g>

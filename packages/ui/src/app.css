@@ -32,18 +32,13 @@
 /* ── home ──────────────────────────────────────────────────────── */
 
 .home { display: flex; flex-direction: column; gap: var(--sp-6); animation: clp-rise var(--dur-3) var(--ease-out); }
-.home__head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--sp-4); }
 .home__sub { color: var(--text-2); font-size: 14px; margin-top: 4px; }
 
-.home__stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-4); }
 /* A stat is a link to the thing it counts, so it gets a button's affordances
    without a button's chrome.
    `display:flex` matters: a <button> centres its content, so a card with no
    hint line floated its label and value below the ones that had one — four
    tiles that were meant to read as a row, sitting at three different heights. */
-.home__stat { display: flex; padding: 18px 20px; text-align: left; cursor: pointer; font: inherit; color: inherit; }
-.home__stat .clp-stat { flex: 1; }
-.home__stat-hint { font-size: 12px; color: var(--text-3); }
 
 .home__frame-head { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .home__motif { color: var(--accent-text); display: inline-flex; }
@@ -69,13 +64,10 @@
      destination. */
   .clp-sidenav__item span:not(.clp-badge), .clp-sidenav__label, .brand-word { display: none; }
   .clp-sidenav__item { justify-content: center; }
-  .home__stats { grid-template-columns: repeat(2, 1fr); }
 }
 
 @media (max-width: 760px) {
   .app-content { padding: 20px 16px; }
-  .home__stats { grid-template-columns: 1fr; }
-  .home__head { flex-direction: column; align-items: stretch; }
 }
 
 /* Ambient motion is a courtesy, not information (Design §12).
