@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react';
+import { go } from '../nav.js';
 import { api, type TaskRow } from '../api.js';
 import { Loading, Empty, Failed, useResource, badgeTone, relative } from './shared.js';
 
@@ -27,7 +28,7 @@ export function TasksView(): ReactElement {
   if (error) return <Failed reason={error} />;
   if (!data || data.tasks.length === 0) {
     return (
-      <Empty title="No tasks yet">
+      <Empty title="No tasks yet" action={{ label: 'Say something to her', onSelect: () => go('chat') }}>
         Every message, scheduled job and trigger becomes a task here — with what it
         cost and exactly what it did. Send Cleopatra something to see the first one.
       </Empty>

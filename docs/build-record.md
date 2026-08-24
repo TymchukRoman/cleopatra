@@ -46,8 +46,11 @@ Each needs an account, a file, or elapsed time — not code.
   unconfigured by choice.
 - **Phase 0's endurance gate is elapsed time.** Sleep is disabled (`cleo doctor`
   confirms); `scripts/soak.mjs --report` says how far along the week is.
-- **Calendar needs a Google OAuth project.** Written and tested; reports
-  `unconfigured` and degrades cleanly.
+- **Calendar needs a Google OAuth project.** Written, tested, and — since the
+  D-49 audit — actually reachable: `calendar_read` and `calendar_add` are
+  registered to `host-work`, and the capability is probed. Until an OAuth project
+  exists it reports `unconfigured` and the tools answer `available: false`. Doing
+  the OAuth dance now unblocks something, which it previously would not have.
 - **Inbound transcription needs a whisper.cpp model on disk.** Same shape.
   Outbound voice works.
 - **OmniRoute reaches no provider.** Measured, not guessed — it reports

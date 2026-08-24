@@ -1317,3 +1317,40 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 }
 .onboarding__go:hover { text-decoration: underline; }
 .onboarding__note { margin: 0; color: var(--text-3); font-size: .7rem; line-height: 1.45; }
+
+/* ── The baton ──────────────────────────────────────────────────────────────
+   Who is holding it. The evaluator→planner→coder→tester handoff is the most
+   interesting thing she does and used to render as the word "running".      */
+
+.baton {
+  list-style: none; margin: 0 0 var(--sp-3); padding: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1);
+}
+.baton__step {
+  display: flex; align-items: center; gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-full);
+  font-size: .78rem;
+  color: var(--text-3);
+}
+/* The connector, so it reads as a sequence rather than as a row of tags. */
+.baton__step + .baton__step::before {
+  content: ''; width: var(--sp-3); height: 1px; background: var(--border-2);
+  margin-inline-start: calc(var(--sp-2) * -1 - var(--sp-1));
+  margin-inline-end: var(--sp-1);
+}
+.baton__step[data-state='done'] { color: var(--text-2); border-color: var(--border-2); }
+.baton__step[data-state='done'] .baton__mark { color: var(--ok); }
+.baton__step[data-state='failed'] { color: var(--danger); border-color: var(--danger); }
+.baton__step[data-state='running'] {
+  color: var(--accent-text);
+  border-color: var(--border-gold);
+  background: var(--gold-wash);
+}
+.baton__step[data-state='running'] .baton__mark { animation: clp-shimmer var(--dur-4) infinite; }
+.baton__mark { font-size: .7rem; line-height: 1; }
+
+/* An empty state with something to press. The copy was already an invitation;
+   what was missing was the thing that accepts it. */
+.clp-empty__action { margin-block-start: var(--sp-3); }

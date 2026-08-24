@@ -1452,4 +1452,66 @@ keep things and get things done — not a tool you point at a repository.
   **automate, monitor, reach** — are the test: a feature that is none of them
   needs a reason.
 
+**Amended — what an audit against the three nouns found.**
+
+Measuring the built product against *automate, monitor, reach* turned up four
+gaps that had nothing in common except being invisible from inside the code:
+
+1. **The calendar was built and unreachable.** `Calendar` and `GoogleCalendar`
+   were complete — OAuth refresh, split scopes, event sanitisation, a Revert on
+   every write — and imported by exactly one file, `cli/verify.ts`. No MCP tool
+   wrapped them, so no profile declared one. The OAuth project the docs asked the
+   owner to create would have unblocked nothing. *A subsystem nothing constructs
+   does not exist* is written at the top of `gateway.ts`; it needs to be checked
+   against the tool registry too, not only against the constructor list.
+
+2. **Cleopatra could not create an automation.** The owner could type a cron
+   expression into a form; she could not schedule anything. So the *automate*
+   pillar required the owner to translate their own sentence into `0 8 * * *`
+   and paste it into a second screen — which is the work a workspace exists to
+   remove.
+
+3. **Monitoring had one shape.** Hash the page, say it changed. That fires on
+   adverts and datestamps, and the watches people actually want — a threshold, a
+   phrase, a feed — could not be expressed.
+
+4. **There was no search.** Every screen was reverse-chronological-or-nothing.
+
+**The rules these produced, which are the durable part:**
+
+- **A capability is reachable or it does not exist.** Built, tested and
+  unregistered is the same as absent, and is harder to notice.
+- **Where a notification's words come from is a design decision, not a detail.**
+  A watch notification is built from typed fields and the owner's own phrase; the
+  page decides whether a message is sent and never a character of what it says
+  (Concerns §2). No model runs in the watcher, which is what makes that checkable
+  rather than hoped for.
+- **Silence has to be distinguishable from breakage.** A watch that has looked
+  forty times and found nothing, and one that has been failing since Tuesday,
+  look identical from outside — and the owner's confidence in the first grows at
+  exactly the rate the second decays. Every poll is recorded, including the
+  boring ones, and the same rule now applies to scheduled jobs.
+- **Recorded is not the same as shown.** `total_cost_usd` was parsed and
+  displayed to nobody; the router's reason for choosing a model was discarded a
+  millisecond after it was made. D-08 forbids gating on cost, not showing it.
+- **A refusal a model receives must be a sentence.** Handed an exception, a model
+  retries with a slightly different name until something sticks; handed "the
+  floor is every fifteen minutes", it changes the schedule.
+
+**What was deliberately *not* built, and why:**
+
+- **Credentialed HTTP endpoints.** `http_request` calls endpoints the owner
+  registered and attaches no credential. A response body is untrusted content
+  whoever serves it, and the profile table's rule is that credentials are
+  unavailable to anything reading untrusted content. An API needing a key is
+  served by a generated tool (D-43), which runs sandboxed and holds its own.
+- **Generated tools in `host-work`.** The obvious repair for "she cannot reach a
+  tool I made in ordinary conversation" is to widen the grant, which
+  `ToolRegistry.grant()` refuses and correctly: a generated tool is sandboxed
+  code execution and `host-work` executes on the owner's machine. The profile
+  moves to the tool instead — a message naming a created tool routes to
+  `code-work`, which already has it. That direction is safe by construction:
+  `code-work` is containerised and holds no credentials, so being talked into it
+  is a demotion.
+
 ---

@@ -57,13 +57,32 @@ export function Loading({ rows = 4 }: { rows?: number }): ReactElement {
   );
 }
 
-export function Empty({ title, children }: { title: string; children: ReactNode }): ReactElement {
+/**
+ * An empty state with the thing that fills it (D-49).
+ *
+ * The copy was already written as an invitation rather than an apology, which
+ * is most of the work — but an invitation with nothing to press still leaves the
+ * reader to go and find the right screen. `action` is optional because a few of
+ * these describe a state with no single next step ("the clock is not running" is
+ * a bug report, not an offer).
+ */
+export function Empty({ title, children, action }: {
+  title: string;
+  children: ReactNode;
+  action?: { label: string; onSelect: () => void };
+}): ReactElement {
   return (
     <div className="clp-empty">
       {/* The sun over the Nile — a motif, decorative, never a control. */}
       <div className="clp-empty__icon"><Sun size={18} /></div>
       <div className="clp-empty__title">{title}</div>
       <div className="clp-empty__desc">{children}</div>
+      {action && (
+        <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm clp-empty__action"
+                onClick={action.onSelect}>
+          {action.label}
+        </button>
+      )}
     </div>
   );
 }

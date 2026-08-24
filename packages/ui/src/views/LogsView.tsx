@@ -1,4 +1,5 @@
 import { type ReactElement } from 'react';
+import { go } from '../nav.js';
 import { api, type AuditEntry } from '../api.js';
 import { Loading, Empty, Failed, useResource, detailLine, relative } from './shared.js';
 
@@ -9,7 +10,8 @@ export function LogsView(): ReactElement {
   if (error) return <Failed reason={error} />;
   if (!data || data.entries.length === 0) {
     return (
-      <Empty title="Nothing in the ledger yet">
+      <Empty title="Nothing in the ledger yet"
+             action={{ label: 'See what is scheduled', onSelect: () => go('jobs') }}>
         Every consequential action lands here, append-only. It is how you answer
         “what exactly did it do overnight, and why?” at breakfast.
       </Empty>
