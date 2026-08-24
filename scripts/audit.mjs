@@ -28,6 +28,8 @@ import { join } from 'node:path';
 const PORT = Number(process.argv[2] ?? 8787);
 const BASE = `http://127.0.0.1:${PORT}`;
 const SRC = join(process.cwd(), 'packages', 'gateway', 'src');
+const UI = join(process.cwd(), 'packages', 'ui', 'src');
+const readUi = (p) => { try { return readFileSync(join(UI, p), 'utf8'); } catch { return ''; } };
 
 const read = (p) => { try { return readFileSync(join(SRC, p), 'utf8'); } catch { return ''; } };
 
@@ -117,6 +119,8 @@ for (const [name, path] of [
   ['Proposals', '/api/proposals'], ['Undo', '/api/reverts'], ['Tasks', '/api/tasks'],
   ['Audit', '/api/audit'], ['Steer', '/api/tasks/:id/steer'],
   ['Links', '/api/links'], ['Tools', '/api/tools'], ['Projects', '/api/projects'],
+  ['Repos', '/api/repos'], ['Conversations', '/api/conversations'],
+  ['Activities', '/api/activities'], ['Backup', '/api/backup'],
 ]) {
   const mounted = GATEWAY_SRC.includes(`'${path}'`);
   const res = mounted ? await probe(path.replace(/:id.*/, 'probe')) : { status: 0 };
@@ -213,12 +217,12 @@ wired('Tools', 'Sandboxed tool runs', 'tools-creator/execute.ts', 'tar in, base6
 wired('Tools', 'Tools are MCP tools', 'tools-creator/registry.ts', 'granted to code-work only',
   'new GeneratedTools\(');
 
-wired('Projects', 'Registered repositories', 'projects/projects.ts', 'explicit, confined, git only',
-  'new ProjectBook\(');
-wired('Projects', 'Project tools', 'projects/project-tools.ts', 'same tier engine as host_exec',
-  'registerProjectTools\(');
-wired('Projects', 'Agent roles', 'agents/roles.ts', 'planner, coder, reviewer, tester');
-wired('Projects', 'Multi-agent workflow', 'agents/workflow.ts', 'bounded handoffs, reported',
+wired('Repos', 'Registered repositories', 'repos/repos.ts', 'explicit, confined, git or git init',
+  'new RepoBook\(');
+wired('Repos', 'Repo tools', 'repos/repo-tools.ts', 'same tier engine as host_exec',
+  'registerRepoTools\(');
+wired('Repos', 'Agent roles', 'agents/roles.ts', 'planner, coder, reviewer, tester');
+wired('Repos', 'Multi-agent workflow', 'agents/workflow.ts', 'bounded handoffs, reported',
   'new Workflow\(');
 
 wired('Storage', 'SQLite store', 'store/store.ts', 'single writer, migrations, audit ledger');
@@ -242,6 +246,72 @@ const anyGrant = /consumeGrant\(/.test(read('mcp/register.ts'));
 add('Approvals', 'Approving carries it out', anyGrant ? 'WORKS' : 'UNWIRED',
   anyGrant ? 'a one-shot grant on the exact payload is redeemed on retry'
     : 'approving marks the record and the command is refused again on retry.');
+
+/**
+ * ---- declared but never reached ------------------------------------------
+ *
+ * Everything above this line is a hand-written checklist, and a hand-written
+ * checklist has exactly the failure mode you would expect: it audits what
+ * somebody remembered to add to it.
+ *
+ * That is not hypothetical. `cleo-browser` shipped as a Dockerfile, an agent, a
+ * container profile and a `network: 'broad'` entry, and nothing anywhere ran it.
+ * The audit reported "0 built but unwired" the whole time, because it had no
+ * line for the browser at all. A checklist cannot catch the thing nobody
+ * thought to list.
+ *
+ * So these three sweeps are *derived*. Each takes a table the product already
+ * declares — sandbox images, run profiles' tool lists, navigation destinations —
+ * and asks whether anything reaches every entry. Adding a new image, tool or
+ * screen puts it under audit automatically, including when the person adding it
+ * forgets this file exists.
+ */
+
+/** Every sandbox image the spec declares must be run by something. */
+const IMAGE_NAMES = [...read('sandbox/spec.ts').matchAll(/'(cleo-[a-z]+)':\s*\{/g)].map((m) => m[1]);
+for (const image of IMAGE_NAMES) {
+  const used = calls(`image: '${image}'`);
+  add('Sandbox', `${image} is used`, used ? 'WORKS' : 'UNWIRED',
+    used ? 'something in the running app runs this image'
+      : `the image and its agent exist, but nothing in the running app runs it.`);
+}
+
+/** Every tool a profile offers must actually be defined. */
+const PROFILE_TOOLS = new Set(
+  [...read('mcp/tools.ts').matchAll(/tools:\s*\[([^\]]*)\]/gs)]
+    .flatMap((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((t) => t[1])),
+);
+const undefinedTools = [...PROFILE_TOOLS].filter((tool) => !calls(`name: '${tool}'`));
+add('Tools', 'Every offered tool exists', undefinedTools.length === 0 ? 'WORKS' : 'UNWIRED',
+  undefinedTools.length === 0
+    ? `${PROFILE_TOOLS.size} tools offered by the profile table, all registered`
+    : `offered but never defined: ${undefinedTools.join(', ')}`);
+
+/**
+ * Every navigation destination must render something.
+ *
+ * The other half of the same failure: a screen in the rail that renders nothing
+ * is a dead link, and the one thing nobody clicks is the one nobody notices is
+ * dead.
+ */
+const SHELL = readUi('Shell.tsx');
+const DESTINATIONS = [...readUi('nav.ts').matchAll(/\{ id: '([a-z]+)'/g)].map((m) => m[1]);
+const deadLinks = DESTINATIONS.filter((id) => !SHELL.includes(`view === '${id}'`));
+add('UI', 'Every destination renders', deadLinks.length === 0 ? 'WORKS' : 'UNWIRED',
+  deadLinks.length === 0
+    ? `${DESTINATIONS.length} destinations, all wired to a view`
+    : `in the rail but rendering nothing: ${deadLinks.join(', ')}`);
+
+wired('Projects', 'Project workspaces', 'projects/projects.ts', 'repos, links, facts and chats in one place',
+  'new ProjectBook\(');
+wired('Continuity', 'Conversations kept', 'chat/chat.ts', 'transcript is the record, not the model’s memory',
+  'chats.record\(');
+wired('Continuity', 'Activity ledger', 'activity/activity.ts', 'work outlives the request that started it',
+  'activities.run\(');
+wired('Continuity', 'Live feed', 'activity/activity.ts', 'SSE, replayed on connect',
+  "'/api/activities/stream'");
+wired('Web', 'Browser', 'mcp/fetch-tool.ts', 'browse_page renders JavaScript, never authenticated',
+  "name: 'browse_page'");
 
 // ---- report ---------------------------------------------------------------
 

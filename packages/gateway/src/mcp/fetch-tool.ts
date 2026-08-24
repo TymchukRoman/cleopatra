@@ -70,25 +70,56 @@ export function parseSearchOutput(stdout: string): SearchExtractShape {
   return crossBoundary(SearchExtract, parseJson(stdout));
 }
 
-/** Runs the fetch agent in `cleo-fetch` and validates what comes back. */
+/** Runs the fetch and browse agents in their containers, and validates what comes back. */
 export class WebFetch {
   constructor(private readonly runtime: SandboxRuntime) {}
 
-  async page(url: string, taskId: string): Promise<FetchedPage> {
-    // Parsed rather than pattern-matched: `javascript:` and `file:` are not URLs
-    // this tool has any business opening, and a regex over the string would miss
-    // the encodings that make that interesting.
+  /**
+   * Parsed rather than pattern-matched.
+   *
+   * `javascript:` and `file:` are not URLs these tools have any business
+   * opening, and a regex over the string would miss the encodings that make
+   * that interesting.
+   */
+  private static openable(url: string): URL {
     let parsed: URL;
     try { parsed = new URL(url); } catch { throw new FetchFailed(`not a URL: ${url}`); }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new FetchFailed(`${parsed.protocol} is not a scheme Cleopatra will open`);
     }
+    return parsed;
+  }
 
+  async page(url: string, taskId: string): Promise<FetchedPage> {
     const result = await this.runtime.run({
       image: 'cleo-fetch',
       taskId,
-      env: { CLEO_FETCH_URL: parsed.toString() },
+      env: { CLEO_FETCH_URL: WebFetch.openable(url).toString() },
       timeoutMs: 45_000,
+    });
+    return parseFetchOutput(result.stdout);
+  }
+
+  /**
+   * The same page, with its JavaScript run (roadmap 5.10, D-24).
+   *
+   * A separate method rather than a flag on `page`, because it is a different
+   * container with a different threat profile — a whole Chromium against a
+   * hostile page — and a boolean parameter is how that distinction gets lost.
+   *
+   * The environment carries the URL and nothing else. There is no path by which
+   * a credential, a cookie or a storage state reaches this container: the
+   * browser is never authenticated, and that is a property of what is passed in
+   * rather than a promise made about what the agent does with it.
+   */
+  async browse(url: string, taskId: string): Promise<FetchedPage> {
+    const result = await this.runtime.run({
+      image: 'cleo-browser',
+      taskId,
+      env: { CLEO_FETCH_URL: WebFetch.openable(url).toString() },
+      // A browser start plus a render is slower than an HTTP GET by enough that
+      // the fetch timeout would cut off pages that were about to succeed.
+      timeoutMs: 90_000,
     });
     return parseFetchOutput(result.stdout);
   }

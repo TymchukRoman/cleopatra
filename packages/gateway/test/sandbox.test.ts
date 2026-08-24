@@ -77,3 +77,42 @@ describe('container spec — the security properties (Concerns §5)', () => {
     expect(spec().HostConfig?.AutoRemove).toBe(false);
   });
 });
+
+/**
+ * The browser needs scratch space, and must not get it by giving up the
+ * read-only root.
+ *
+ * Found by running it: Chromium cannot start at all without a writable `/tmp`,
+ * and the container died with `EROFS ... mkdtemp` before it had rendered
+ * anything. The wrong fix — and the tempting one — is `ReadonlyRootfs: false`,
+ * which would hand the largest untrusted surface in the product a writable
+ * filesystem. A tmpfs is writable, in memory, gone when the container is, and
+ * carries `noexec` so nothing a hostile page drops there can be run.
+ */
+describe('cleo-browser tmpfs', () => {
+  const browser = () => buildContainerSpec('cleo-browser', {
+    taskId: 't1', scratchVolume: 'vol-1',
+  });
+
+  it('keeps the read-only root', () => {
+    expect(browser().HostConfig?.ReadonlyRootfs).toBe(true);
+  });
+
+  it('gives it a /tmp that is writable, non-executable and bounded', () => {
+    const tmpfs = browser().HostConfig?.Tmpfs ?? {};
+    expect(Object.keys(tmpfs)).toEqual(['/tmp']);
+    expect(tmpfs['/tmp']).toMatch(/noexec/);
+    expect(tmpfs['/tmp']).toMatch(/nosuid/);
+    // Unbounded, a hostile page fills the host's RAM with a tmpfs write.
+    expect(tmpfs['/tmp']).toMatch(/size=\d+m/);
+  });
+
+  it('gives no tmpfs to the images that do not need one', () => {
+    // Every writable path is a decision. The two small images run fine without
+    // it, and adding it "for consistency" would widen them for nothing.
+    for (const image of ['cleo-fetch', 'cleo-exec'] as const) {
+      const spec = buildContainerSpec(image, { taskId: 't1', scratchVolume: 'vol-1' });
+      expect(spec.HostConfig?.Tmpfs ?? {}).toEqual({});
+    }
+  });
+});

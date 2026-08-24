@@ -39,7 +39,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
     hostExec: false,
     runsIn: 'container',
     credentials: [],
-    tools: ['fetch_page', 'web_search', 'notify_owner', 'recall'],
+    tools: ['fetch_page', 'browse_page', 'web_search', 'notify_owner', 'recall'],
     network: 'broad',
   },
 

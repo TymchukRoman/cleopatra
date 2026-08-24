@@ -24,12 +24,24 @@ export interface ImageProfile {
   pidsLimit: number;
   /** Container-side path of the single writable volume. */
   scratchPath: string;
+  /**
+   * Size in MB of an in-memory `/tmp`, when the image needs one.
+   *
+   * Only `cleo-browser` does, and it needs it absolutely: Chromium cannot start
+   * without a writable temp directory and dies with `EROFS ... mkdtemp` before
+   * rendering anything. The tempting fix is turning off `ReadonlyRootfs`, which
+   * would hand a writable filesystem to the largest untrusted surface in the
+   * product. A tmpfs is writable, in memory, gone when the container is, mounted
+   * `noexec` so nothing a hostile page drops there can be run, and bounded so it
+   * cannot be used to eat the host's RAM.
+   */
+  tmpfsMb?: number;
 }
 
 export const IMAGES: Record<ImageName, ImageProfile> = {
   'cleo-fetch': { network: 'broad', memoryMb: 512, cpus: 1, pidsLimit: 128, scratchPath: '/scratch' },
   'cleo-exec': { network: 'allowlist', memoryMb: 1024, cpus: 2, pidsLimit: 256, scratchPath: '/scratch' },
-  'cleo-browser': { network: 'broad', memoryMb: 2048, cpus: 2, pidsLimit: 512, scratchPath: '/scratch' },
+  'cleo-browser': { network: 'broad', memoryMb: 2048, cpus: 2, pidsLimit: 512, scratchPath: '/scratch', tmpfsMb: 256 },
 };
 
 export interface SpecOptions {
@@ -91,6 +103,11 @@ export function buildContainerSpec(image: ImageName, options: SpecOptions): Dock
        */
       AutoRemove: false,
       ReadonlyRootfs: true,
+      // Empty for every image that does not ask for one: each writable path is
+      // a decision, not a default.
+      Tmpfs: profile.tmpfsMb
+        ? { '/tmp': `rw,noexec,nosuid,size=${profile.tmpfsMb}m` }
+        : {},
       // Exactly one writable path, and it is a named volume rather than a bind:
       // no host directory is reachable from inside at all.
       Binds: [`${options.scratchVolume}:${profile.scratchPath}`],
