@@ -23,6 +23,12 @@ import { Empty, Loading, Failed, useResource } from './views.js';
  * reserved for one premium moment per view — and a cartouche is, literally, a
  * frame drawn around a name to mark it as sovereign. The one object in the
  * product that most deserves the treatment is the one the system designed it for.
+ *
+ * It renders the card's **parts** rather than the chat channels' flat string.
+ * That string carries Telegram's markdown, so this page was showing literal
+ * triple-backticks around the payload and a second copy of the title it already
+ * had above. The payload itself is unchanged and unabridged — the formatting
+ * moved, not the content.
  */
 
 export function Approvals(): ReactElement {
@@ -57,9 +63,19 @@ export function Approvals(): ReactElement {
       {data.approvals.map((c: CartoucheData) => (
         <section className="clp-frame cartouche" key={c.id} aria-labelledby={`c-${c.id}`}>
           <div className="clp-frame__inner">
-            <h2 className="cartouche__title clp-caps" id={`c-${c.id}`}>Approval needed</h2>
+            <h2 className="cartouche__title clp-caps" id={`c-${c.id}`}>{c.title}</h2>
+
+            <p className="cartouche__lede">
+              Cleopatra wants to run <span className="clp-num">{c.tool}</span>. Exactly this:
+            </p>
             {/* The exact payload, monospaced so it is read precisely. */}
-            <pre className="clp-code cartouche__payload">{c.text}</pre>
+            <pre className="clp-code cartouche__payload">{c.payload}</pre>
+
+            <p className="cartouche__why"><span className="clp-caps">Why</span> {c.rationale}</p>
+            {/* Stated, not counted down. A ticking clock on an approval is the
+                pressure styling Design §12 forbids; a sentence is not. */}
+            <p className="cartouche__expiry">{c.expiry}</p>
+
             <div className="cartouche__actions">
               {c.buttons.map((b) => (
                 <button

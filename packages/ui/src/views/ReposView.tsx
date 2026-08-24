@@ -24,6 +24,23 @@ const ROLE_TITLE: Record<string, string> = {
   planner: 'Planner', coder: 'Coder', reviewer: 'Reviewer', tester: 'Tester',
 };
 
+/**
+ * The first sentence of what a role said.
+ *
+ * Enough to follow the run without opening five disclosures, and bounded so one
+ * verbose step cannot push the rest of the plan off the screen. The handoff
+ * markers are stripped: `NEXT_ROLE: coder` is machinery, and the next row
+ * already says who took it.
+ */
+function firstLine(output: string): string {
+  const meaningful = output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/^(NEXT_ROLE:|WORKFLOW_COMPLETE)/.test(line));
+  const first = meaningful[0] ?? '';
+  return first.length > 160 ? `${first.slice(0, 159)}…` : first;
+}
+
 function WorkflowRun({ run }: { run: WorkflowRecord }): ReactElement {
   return (
     <div className="workflow">
@@ -38,10 +55,19 @@ function WorkflowRun({ run }: { run: WorkflowRecord }): ReactElement {
           <li key={`${step.role}-${i}`} data-state={step.state}>
             <span className="workflow-role">{ROLE_TITLE[step.role] ?? step.role}</span>
             {step.output && (
-              <details>
-                <summary>what they said</summary>
-                <pre className="clp-code">{step.output}</pre>
-              </details>
+              <>
+                {/* The first line inline. "The plan is the interface" was not
+                    true while every step was a closed disclosure reading "what
+                    they said" — the shape of the run was visible and none of
+                    its substance was. */}
+                <span className="workflow-said">{firstLine(step.output)}</span>
+                {step.output.trim().length > firstLine(step.output).length && (
+                  <details>
+                    <summary>all of it</summary>
+                    <pre className="clp-code">{step.output}</pre>
+                  </details>
+                )}
+              </>
             )}
           </li>
         ))}

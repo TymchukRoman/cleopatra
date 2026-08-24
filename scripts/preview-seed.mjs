@@ -23,14 +23,6 @@ const repoRoot = mkdtempSync(join(tmpdir(), 'cleo-seed-repo-'));
 execFileSync('git', ['init', '--initial-branch=main'], { cwd: repoRoot, windowsHide: true });
 writeFileSync(join(repoRoot, 'export.js'), 'export function toXlsx(rows) { return rows; }\n');
 
-await Gateway.start({ stateDir, port });
-
-await fetch(`http://127.0.0.1:${port}/api/setup/password`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}` },
-  body: JSON.stringify({ password: 'preview-password' }),
-});
-
 // Written straight into the store: the point is the shape of the screens, and
 // driving twenty HTTP calls to get there would mostly test the HTTP calls.
 const store = Store.open(join(stateDir, 'cleopatra.sqlite'));
@@ -160,7 +152,57 @@ store.putGeneratedTool({
   produces: 'file', createdAt: now(),
 });
 
+// A tier-3 approval, so the cartouche can be looked at. Persisted since the
+// approvals table exists, which is the whole reason this is seedable at all.
+store.putApproval({
+  id: randomUUID(), taskId: randomUUID(), claudeSessionId: randomUUID(),
+  tool: 'host_exec',
+  payload: { command: 'npm install -g @vercel/cli' },
+  rationale: 'You asked me to deploy the preview, and the Vercel CLI is not installed.',
+  status: 'pending', wakingElapsedMs: 42 * 60 * 1000, decidedReason: null, createdAt: now(),
+});
+store.putApproval({
+  id: randomUUID(), taskId: randomUUID(), claudeSessionId: randomUUID(),
+  tool: 'repo_exec',
+  payload: { repoId, repo: 'novella-web', command: 'git push --force origin main' },
+  rationale: 'The reviewer asked for a rebase and the branch has diverged.',
+  status: 'pending', wakingElapsedMs: 5 * 60 * 1000, decidedReason: null, createdAt: now(),
+});
+
+// A finished multi-agent run, so Repos has something to show.
+store.putWorkflow({
+  id: randomUUID(), repoId, task: 'Add a CSV export alongside the XLSX one',
+  state: 'done', stoppedBy: null, createdAt: now(),
+  steps: [
+    { role: 'planner', instruction: 'Add a CSV export', state: 'done',
+      output: 'export.js already has toXlsx. Add toCsv beside it and re-use the row shape.' },
+    { role: 'coder', instruction: '...', state: 'done',
+      output: 'Added toCsv to export.js. Joins on newlines; no quoting yet.' },
+    { role: 'reviewer', instruction: '...', state: 'done',
+      output: 'Needs quoting for fields containing commas. Sending back.' },
+    { role: 'coder', instruction: '...', state: 'done', output: 'Quoting added.' },
+    { role: 'tester', instruction: '...', state: 'done',
+      output: 'Ran the suite. 41 passing. WORKFLOW_COMPLETE' },
+  ],
+});
+
 store.close();
+
+/**
+ * The gateway starts *after* the seed, not before.
+ *
+ * Books that cache at construction — the approval book reads pending rows once,
+ * at boot — cannot see a write made through a second handle afterwards. Seeding
+ * first also exercises the thing that made approvals seedable at all: they are
+ * restored from disk rather than living in a Map.
+ */
+await Gateway.start({ stateDir, port });
+
+await fetch(`http://127.0.0.1:${port}/api/setup/password`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}` },
+  body: JSON.stringify({ password: 'preview-password' }),
+});
 
 console.log(`seeded preview on http://127.0.0.1:${port}  password: preview-password`);
 console.log(`state: ${stateDir}`);

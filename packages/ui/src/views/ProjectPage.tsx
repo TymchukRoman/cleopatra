@@ -139,6 +139,10 @@ export function ProjectPage({ id }: { id: string }): ReactElement {
       </header>
 
       <div className="project-page__grid">
+        {/* Two columns of stacked cards. As a plain grid every card sat in a row
+            of its own height, so the short Repositories card left a hole beside
+            the tall Links one. */}
+        <div className="project-page__col">
         <section className="clp-card">
           <h3 className="clp-caps section-title">Repositories</h3>
           {data.repos.length === 0 && (
@@ -175,6 +179,10 @@ export function ProjectPage({ id }: { id: string }): ReactElement {
           )}
         </section>
 
+        <Facts projectId={id} facts={data.facts} onChanged={reload} />
+        </div>
+
+        <div className="project-page__col">
         <section className="clp-card">
           <h3 className="clp-caps section-title">Links</h3>
           <form className="link-add" onSubmit={(e) => void addLink(e)}>
@@ -211,8 +219,6 @@ export function ProjectPage({ id }: { id: string }): ReactElement {
           </ul>
         </section>
 
-        <Facts projectId={id} facts={data.facts} onChanged={reload} />
-
         <section className="clp-card">
           <h3 className="clp-caps section-title">Conversations</h3>
           {data.conversations.length === 0 && (
@@ -231,6 +237,7 @@ export function ProjectPage({ id }: { id: string }): ReactElement {
             ))}
           </ul>
         </section>
+        </div>
       </div>
     </div>
   );

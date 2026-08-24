@@ -7,6 +7,9 @@
  * through a browser extension is slow and unrepeatable. This drives the same
  * Playwright the axe suite uses.
  *
+ * A view name may be one of the interaction states below, which click something
+ * first — a collapsed row reviews the collapsed row and nothing else.
+ *
  * Usage: node scripts/shoot.mjs <port> [outDir] [view ...]
  */
 import { chromium } from 'playwright';
@@ -21,6 +24,19 @@ const VIEWS = only.length > 0 ? only : [
   'home', 'chat', 'approvals', 'projects', 'repos', 'tools',
   'tasks', 'jobs', 'memory', 'links', 'logs', 'settings',
 ];
+
+/**
+ * States that need a click to exist.
+ *
+ * Screenshotting only what a fresh navigation shows reviews the collapsed row
+ * and calls it the component.
+ */
+const INTERACTIONS = {
+  'repos-open': { view: 'repos', click: '.tool-name' },
+  'tools-open': { view: 'tools', click: '.tool-name' },
+  'project-page': { view: 'projects', click: '.project-card' },
+  palette: { view: 'home', key: 'Control+k' },
+};
 
 mkdirSync(outDir, { recursive: true });
 
@@ -39,13 +55,22 @@ for (const theme of ['light', 'dark']) {
   }, theme);
 
   for (const view of VIEWS) {
-    await page.goto(`http://127.0.0.1:${port}/#/${view}`);
+    const step = INTERACTIONS[view];
+    await page.goto(`http://127.0.0.1:${port}/#/${step ? step.view : view}`);
     // Long enough for the data to arrive; screenshotting a skeleton reviews the
     // loading state and calls it the page.
     await page.waitForTimeout(700);
+
+    if (step?.click) await page.locator(step.click).first().click().catch(() => {});
+    if (step?.key) await page.keyboard.press(step.key);
+    if (step) await page.waitForTimeout(500);
+
     const path = join(outDir, `${view}-${theme}.png`);
     await page.screenshot({ path, scale: 'css' });
     console.log(path);
+
+    // Leave no overlay behind, or the next shot reviews this one's modal.
+    if (step?.key) await page.keyboard.press('Escape');
   }
 }
 

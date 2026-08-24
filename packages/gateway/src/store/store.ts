@@ -358,6 +358,30 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_activities_recent ON activities(updated_at DESC);
     `,
   },
+  {
+    version: 8,
+    sql: `
+      -- Tier-3 approvals (D-11, D-32). These lived in a Map and nothing read
+      -- them back, so a decision raised at 22:00 was gone the moment the service
+      -- bounced — and D-32's own reasoning is that a restart is a weekly event
+      -- on this machine. The task was then stuck in awaiting_approval with
+      -- nothing left alive that could resolve it.
+      CREATE TABLE approvals (
+        id                TEXT PRIMARY KEY,
+        task_id           TEXT NOT NULL,
+        claude_session_id TEXT,
+        tool              TEXT NOT NULL,
+        payload           TEXT NOT NULL,
+        rationale         TEXT NOT NULL,
+        status            TEXT NOT NULL,
+        waking_elapsed_ms INTEGER NOT NULL DEFAULT 0,
+        decided_reason    TEXT,
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL
+      );
+      CREATE INDEX idx_approvals_status ON approvals(status, created_at);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -869,6 +893,44 @@ export class Store {
       role: String(r['role']), text: String(r['text']),
       meta: r['meta'] === null ? null : safeParse(String(r['meta'])),
       at: String(r['at']),
+    }));
+  }
+
+  // ---- approvals ------------------------------------------------------------
+
+  putApproval(a: {
+    id: string; taskId: string; claudeSessionId: string | null; tool: string;
+    payload: unknown; rationale: string; status: string; wakingElapsedMs: number;
+    decidedReason: string | null; createdAt: string;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO approvals (id, task_id, claude_session_id, tool, payload, rationale,
+                             status, waking_elapsed_ms, decided_reason, created_at, updated_at)
+      VALUES (@id, @taskId, @claudeSessionId, @tool, @payload, @rationale,
+              @status, @wakingElapsedMs, @decidedReason, @createdAt, @updatedAt)
+      ON CONFLICT(id) DO UPDATE SET
+        status = excluded.status, waking_elapsed_ms = excluded.waking_elapsed_ms,
+        decided_reason = excluded.decided_reason, updated_at = excluded.updated_at
+    `).run({ ...a, payload: JSON.stringify(a.payload), updatedAt: now() });
+  }
+
+  listApprovals(): {
+    id: string; taskId: string; claudeSessionId: string | null; tool: string;
+    payload: unknown; rationale: string; status: string; wakingElapsedMs: number;
+    decidedReason: string | null; createdAt: string;
+  }[] {
+    const rows = this.db.prepare('SELECT * FROM approvals ORDER BY created_at').all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: String(r['id']),
+      taskId: String(r['task_id']),
+      claudeSessionId: (r['claude_session_id'] as string | null) ?? null,
+      tool: String(r['tool']),
+      payload: safeParse(String(r['payload'])),
+      rationale: String(r['rationale']),
+      status: String(r['status']),
+      wakingElapsedMs: Number(r['waking_elapsed_ms'] ?? 0),
+      decidedReason: (r['decided_reason'] as string | null) ?? null,
+      createdAt: String(r['created_at']),
     }));
   }
 

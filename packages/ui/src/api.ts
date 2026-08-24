@@ -43,8 +43,12 @@ export interface SecretInfo { name: string; setAt: string }
 
 export interface Cartouche {
   id: string;
+  title: string;
   tool: string;
-  text: string;
+  /** The exact payload, formatted for reading. Never a summary (D-11). */
+  payload: string;
+  rationale: string;
+  expiry: string;
   buttons: { label: string; action: 'approve' | 'deny'; value: string }[];
   createdAt: string;
 }

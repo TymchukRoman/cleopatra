@@ -102,9 +102,25 @@
 .tool-name:hover { text-decoration: underline; }
 .tool-desc { flex: 1; min-width: 0; color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.tool-run { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 var(--sp-4) var(--sp-4); }
+/* A form wants a measure like any other reading. A file picker and a one-word
+   field stretched across 1080px is a form that looks like a banner. */
+.tool-run { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) var(--sp-5) var(--sp-5); max-width: 560px; }
 .tool-field { display: flex; flex-direction: column; gap: var(--sp-2); }
 .tool-field > span { font-size: 12px; color: var(--text-2); }
+/* Sized to itself. A full-width submit reads as a section, not a control. */
+.tool-run > .clp-btn { align-self: flex-start; }
+/* The native file control inside our field looked like a foreign object with
+   two borders. Its own button, our chrome. */
+.tool-field input[type='file'] { padding: var(--sp-2) var(--sp-3); font-size: 13px; color: var(--text-2); }
+.tool-field input[type='file']::file-selector-button {
+  margin-right: var(--sp-3); padding: 4px 12px;
+  font: var(--fw-med) 12px/1.6 var(--font-ui);
+  color: var(--text-1); background: var(--surface-2);
+  border: 1px solid var(--border-2); border-radius: var(--r-sm); cursor: pointer;
+}
+/* The code disclosure sat outside the form's padding, hard against the card. */
+.tool > details { padding: 0 var(--sp-5) var(--sp-5); }
+.tool > details > summary { cursor: pointer; }
 .tool-result { display: flex; flex-direction: column; gap: var(--sp-2); font-size: 13px; }
 
 /* ── projects and multi-agent runs ─────────────────────────────── */
@@ -118,7 +134,14 @@
 .workflow-stopped { font-family: var(--font-data); font-size: 11px; color: var(--text-3); }
 
 .workflow-steps { list-style: none; margin: 0; padding: 0; }
-.workflow-steps li { padding: var(--sp-2) 0; border-bottom: 1px solid var(--border-1); }
+.workflow-steps li { padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-1); }
+.workflow-steps li:last-child { border-bottom: 0; }
+/* The first line of what each role said, inline. The plan is the interface —
+   and a plan whose every step is a closed disclosure saying "what they said"
+   is five clicks away from telling you anything. */
+.workflow-said { display: block; font-size: 13px; color: var(--text-2); line-height: 1.6; margin-top: 2px; max-width: 78ch; }
+.workflow-steps details { margin-top: var(--sp-2); }
+.workflow-steps summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
 .workflow-steps li[data-state='failed'] .workflow-role { color: var(--danger); }
 /* Who did this, at a glance — the role is the point of the row. */
 .workflow-role { font-family: var(--font-display); font-size: 12px; letter-spacing: var(--ls-wide); color: var(--accent-text); }
@@ -309,11 +332,17 @@
 .project-page__head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
 .project-page__head h2 { font-family: var(--font-display); font-size: 26px; }
 .project-page__head .clp-btn--primary { margin-top: var(--sp-2); }
+/* Two columns of stacked cards rather than a two-column grid. A grid puts every
+   card in a row of its own height, so a short Repositories card left a hole the
+   height of the tall Links card beside it. */
 .project-page__grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-4); align-items: start; }
+.project-page__col { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .project-page__grid .clp-card { padding: var(--sp-5); }
 
 .repo-list, .conversation-list, .fact-list { list-style: none; margin: 0 0 var(--sp-3); padding: 0; }
 .repo-list li, .conversation-list li { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border-1); }
+/* No trailing rule under the last row — it reads as a divider before nothing. */
+.repo-list li:last-child, .conversation-list li:last-child, .fact-list li:last-child { border-bottom: 0; }
 .repo-list li .clp-num, .conversation-list li .clp-num { font-size: 11px; color: var(--text-3); }
 .conversation-list li button { flex: 1; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); cursor: pointer; }
 
@@ -333,9 +362,22 @@
 .chat-list { display: flex; flex-direction: column; gap: var(--sp-3); min-height: 0; border-right: 1px solid var(--border-1); padding-right: var(--sp-4); }
 .chat-list__scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .chat-list__item { display: flex; align-items: center; gap: var(--sp-2); width: 100%; text-align: left; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-sm); background: none; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; }
+/* The delete only appears on the row you are pointing at. A column of × down
+   the side of every conversation is a column of ways to lose one. */
+.chat-list__item .link-remove { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.chat-list__item:hover .link-remove,
+.chat-list__item .link-remove:focus-visible { opacity: 1; }
 .chat-list__item:hover { background: var(--hover-wash); }
 .chat-list__item.is-active { background: var(--gold-wash); color: var(--text-1); }
-.chat-list__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The row got the button resets and the title inside it did not, so every
+   conversation rendered inside a default browser button — a grey bevelled box
+   around the text, in a sidebar of plain rows. */
+.chat-list__title {
+  flex: 1; min-width: 0;
+  background: none; border: 0; padding: 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .chat-list__none { font-size: 13px; color: var(--text-3); padding: var(--sp-3); }
 .chat-thinking { display: flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-3); padding: var(--sp-2) 0; }
 
@@ -386,3 +428,12 @@
    is the record rather than a reference to one. */
 .ledger--wide { max-width: 1120px; }
 .log-detail { max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── the cartouche ─────────────────────────────────────────────── */
+
+.cartouche__lede { font-size: 14px; color: var(--text-1); margin: 0 0 var(--sp-3); }
+.cartouche__payload { margin-bottom: var(--sp-4); }
+.cartouche__why { font-size: 13px; color: var(--text-2); line-height: 1.6; margin: 0 0 var(--sp-2); max-width: 78ch; }
+.cartouche__why .clp-caps { color: var(--text-3); margin-right: var(--sp-2); }
+/* Quiet. It is a fact about the card, not a countdown — Design §12. */
+.cartouche__expiry { font-size: 12px; color: var(--text-3); margin: 0 0 var(--sp-5); max-width: 78ch; }

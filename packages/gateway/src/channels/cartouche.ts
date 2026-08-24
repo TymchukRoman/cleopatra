@@ -50,6 +50,43 @@ function formatExpiry(approval: Approval, ttlWakingMs: number): string {
   return `Auto-denies after about ${hours} more waking hours — the clock pauses during quiet hours.`;
 }
 
+/**
+ * The same card, in parts, for a surface that is not a chat.
+ *
+ * The dashboard was being handed `renderCartouche`'s flat string and putting it
+ * in a `<pre>` — so it displayed Telegram's literal backticks and a second copy
+ * of the title the card already had above it. A chat message has to carry its
+ * own heading and fence its own code because it competes in a feed; a card on a
+ * screen does not.
+ *
+ * This is **not** a summary. Every field of the payload survives verbatim —
+ * that is the whole of D-11 — and only the formatting moves from the string to
+ * the component.
+ */
+export interface CartoucheParts {
+  title: string;
+  tool: string;
+  /** The exact payload, formatted for reading. Nothing dropped, nothing added. */
+  payload: string;
+  rationale: string;
+  expiry: string;
+  buttons: CartoucheButton[];
+}
+
+export function cartoucheParts(approval: Approval, ttlWakingMs: number): CartoucheParts {
+  return {
+    title: 'Approval needed',
+    tool: approval.tool,
+    payload: formatPayload(approval.payload),
+    rationale: approval.rationale,
+    expiry: formatExpiry(approval, ttlWakingMs),
+    buttons: [
+      { label: 'Approve', action: 'approve', value: `approve:${approval.id}` },
+      { label: 'Deny', action: 'deny', value: `deny:${approval.id}` },
+    ],
+  };
+}
+
 export function renderCartouche(approval: Approval, ttlWakingMs: number): RenderedCartouche {
   const text = [
     '⬥ APPROVAL NEEDED',

@@ -41,6 +41,21 @@ function useHashRoute(): { view: ViewId; id: string | null } {
   return route;
 }
 
+/**
+ * An overlay must not survive a navigation.
+ *
+ * The palette closes itself when you choose something or press Escape, but the
+ * hash can change by other routes — the back button, a link from a project page.
+ * An overlay still covering a screen you have already left is a screen you
+ * cannot use, and the only way out is a keystroke nobody thinks to try.
+ */
+function useClosedOnNavigation(close: () => void): void {
+  useEffect(() => {
+    window.addEventListener('hashchange', close);
+    return () => window.removeEventListener('hashchange', close);
+  }, [close]);
+}
+
 function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -61,6 +76,7 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
         className="palette"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label="Go to"
       >
         <div className="palette__field">
@@ -133,6 +149,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
   }, [onSignedOut]);
 
   useEffect(() => { void load(); }, [load]);
+  useClosedOnNavigation(useCallback(() => setPaletteOpen(false), []));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

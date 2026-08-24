@@ -7,7 +7,7 @@ import fastifyWebsocket from '@fastify/websocket';
 import { WORKSPACE_DIR } from './runner/run.js';
 import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from './tiers/approvals.js';
 import { RevertBook } from './tiers/revert.js';
-import { renderCartouche, renderResolved } from './channels/cartouche.js';
+import { renderCartouche, renderResolved, cartoucheParts } from './channels/cartouche.js';
 import { randomUUID } from 'node:crypto';
 import { RunGrants, UnknownRunToken } from './mcp/bridge.js';
 import { registerTools } from './mcp/register.js';
@@ -1128,10 +1128,12 @@ export class Gateway {
      */
     app.get('/api/approvals', async () => {
       return {
+        // The dashboard gets the parts, not the chat channels' flat markdown —
+        // it was rendering Telegram's backticks as literal characters and a
+        // second copy of its own title. Same exact payload either way (D-11).
         approvals: approvals.pending().map((a) => ({
           id: a.id,
-          tool: a.tool,
-          ...renderCartouche(a, DEFAULT_APPROVAL_TTL_MS),
+          ...cartoucheParts(a, DEFAULT_APPROVAL_TTL_MS),
           createdAt: a.createdAt,
         })),
       };
