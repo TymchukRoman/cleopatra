@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { confineToRoot } from '../fs/confine.js';
+import { readDocument } from './documents.js';
 import { ToolRegistry, PROFILES, type ProfileName } from './tools.js';
 import { HostExec } from '../tiers/host-exec.js';
 import { WebFetch, FetchFailed, type FetchedPage } from './fetch-tool.js';
@@ -47,6 +48,14 @@ export interface RegisterOptions {
  * meant to inform, and cheap models cannot take it at all.
  */
 const PAGE_TEXT_LIMIT = 40_000;
+
+/**
+ * The same ceiling for a document, and for the same reason.
+ *
+ * A 200-page PDF is not a thing a model can hold and answer about in one turn;
+ * it is a thing that fills the context and leaves no room for the question.
+ */
+const DOCUMENT_TEXT_LIMIT = 40_000;
 
 /**
  * Confines a path to the workspace.
@@ -97,6 +106,50 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
       const target = insideWorkspace(workspace, path);
       if (!existsSync(target)) return { exists: false, content: null };
       return { exists: true, content: readFileSync(target, 'utf8').slice(0, 200_000) };
+    },
+  });
+
+  registry.define({
+    name: 'read_document',
+    description:
+      'Read a PDF, Word document, CSV, JSON or text file from the workspace and ' +
+      'get its text. Use this rather than workspace_read for anything that is ' +
+      'not plain text. Scanned PDFs have no text to read, and it will say so.',
+    tier: 1,
+    input: z.object({
+      path: z.string().min(1).max(400),
+      /** Long documents crowd out the conversation they were meant to inform. */
+      maxChars: z.number().int().min(500).max(DOCUMENT_TEXT_LIMIT).optional(),
+    }),
+    run: async ({ path, maxChars }) => {
+      const target = insideWorkspace(workspace, path);
+      if (!existsSync(target)) return { exists: false, text: null };
+
+      const document = readDocument(readFileSync(target), path);
+      const limit = maxChars ?? DOCUMENT_TEXT_LIMIT;
+      const clipped = document.text.length > limit;
+
+      return {
+        exists: true,
+        kind: document.kind,
+        ...(document.note ? { note: document.note } : {}),
+        truncated: clipped,
+        ...(clipped
+          ? { clippedNote: `Showing the first ${limit} of ${document.text.length} characters.` }
+          : {}),
+        /**
+         * Delimited and labelled, like a fetched page.
+         *
+         * A file in the workspace may have been downloaded from anywhere, so
+         * its contents are no more trustworthy than a web page's. This is not a
+         * new exposure — `workspace_read` has always handed `host-work` the
+         * contents of arbitrary files — but the labelling costs nothing and the
+         * absence of it was an oversight rather than a decision.
+         */
+        text: clipped
+          ? `<document-content path="${path}">\n${document.text.slice(0, limit)}\n</document-content>`
+          : `<document-content path="${path}">\n${document.text}\n</document-content>`,
+      };
     },
   });
 

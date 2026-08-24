@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { RunGrants, UnknownRunToken } from './mcp/bridge.js';
 import { registerTools } from './mcp/register.js';
 import { registerCalendarTools } from './mcp/calendar-tools.js';
+import { EndpointBook, InvalidEndpoint, registerEndpointTools } from './mcp/endpoints.js';
 import { Calendar } from './mcp/calendar.js';
 import { GoogleCalendar } from './mcp/google-calendar.js';
 import { makeMessageHandler, startAdapters } from './channels/pipeline.js';
@@ -51,6 +52,7 @@ import { normaliseTags } from './links/tags.js';
 import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { Watcher, isWatchable } from './jobs/watcher.js';
+import { WatchSpec, describeWatch } from './jobs/watch-spec.js';
 import { JobBook, InvalidSchedule, TooManyJobs, describeSchedule } from './jobs/job-book.js';
 import { registerAutomationTools } from './jobs/automation-tools.js';
 import { ProjectBook } from './projects/projects.js';
@@ -118,6 +120,23 @@ const MCP_SERVER_ENTRYPOINT = resolve(CONFIG_DIR, 'dist', 'mcp', 'server.js');
  * `cleopatra-decisions.md` had recorded as open since the roadmap.
  */
 
+/**
+ * The first http(s) URL in a piece of text, if there is one.
+ *
+ * Parsed rather than pattern-matched, the same rule `WebFetch` and the palette
+ * both follow: `file:` and `javascript:` are not schemes anything here opens,
+ * and a regex over the string misses the encodings that make that interesting.
+ */
+function firstUrl(text: string): string | null {
+  for (const word of text.split(/\s+/)) {
+    try {
+      const url = new URL(word);
+      if (url.protocol === 'http:' || url.protocol === 'https:') return url.toString();
+    } catch { /* not this one */ }
+  }
+  return null;
+}
+
 export interface GatewayOptions {
   stateDir: string;
   port?: number;
@@ -160,6 +179,8 @@ interface AppDeps {
   governor: QuotaGovernor;
   /** The owner's own automations (D-49). */
   jobBook: JobBook;
+  /** HTTP endpoints the owner registered, callable by name (D-49). */
+  endpointBook: EndpointBook;
 }
 
 export class Gateway {
@@ -319,6 +340,16 @@ export class Gateway {
     // The calendar, as tools rather than as a class nothing calls (D-22).
     registerCalendarTools({ registry: toolRegistry, calendar, reverts });
 
+    // Endpoints the owner registered (D-49). By name, never by URL.
+    const endpointBook = new EndpointBook(store);
+    registerEndpointTools({
+      registry: toolRegistry,
+      endpoints: endpointBook,
+      approvals,
+      store,
+      onApprovalRaised: (id) => { void approvalFlow?.deliver(id); },
+    });
+
     const repos = new RepoBook(store);
     registerRepoTools({
       registry: toolRegistry, repos, reverts, approvals, store,
@@ -443,7 +474,7 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
       generatedTools, toolGenerator: new ToolGenerator(agent),
-      repos, activities, chats, projects, sync, engines, governor, jobBook,
+      repos, activities, chats, projects, sync, engines, governor, jobBook, endpointBook,
       workflow: new Workflow({ agent, repos, notifier, store, log }),
     }, actualPortRef);
 
@@ -1137,7 +1168,9 @@ export class Gateway {
      * indistinguishable from one that failed.
      */
     app.post('/api/trackers', async (req, reply) => {
-      const body = req.body as { kind?: unknown; what?: unknown; dueAt?: unknown } | undefined;
+      const body = req.body as {
+        kind?: unknown; what?: unknown; dueAt?: unknown; watchFor?: unknown;
+      } | undefined;
       const kind = String(body?.kind ?? '');
       const what = typeof body?.what === 'string' ? body.what.trim() : '';
 
@@ -1171,13 +1204,72 @@ export class Gateway {
         });
       }
 
+      /**
+       * What the watch is watching (D-49).
+       *
+       * Optional, and an unreadable one is refused rather than quietly demoted
+       * to a whole-page hash. The owner asked to be told when a price drops; a
+       * watch that silently became "tell me when anything changes" would fire
+       * constantly and look like it was working.
+       */
+      let spec: WatchSpec | undefined;
+      if (kind === 'watch' && body?.watchFor !== undefined) {
+        const parsed = WatchSpec.safeParse(body.watchFor);
+        if (!parsed.success) {
+          return reply.code(400).send({ error: 'I could not read what you want watched for.' });
+        }
+        spec = parsed.data;
+      }
+
       const tracker = trackers.add({
         kind: kind as 'reminder' | 'follow-up' | 'watch',
         what,
         ...(dueAt ? { dueAt } : {}),
+        ...(spec ? { spec } : {}),
       });
       store.appendAudit({ taskId: null, action: 'tracker.add', detail: { kind, what } });
       return { tracker };
+    });
+
+    /**
+     * The watches, with their history (D-49).
+     *
+     * Watches lived inside the trackers list with no view of their own, so there
+     * was no way to see what was being watched, when each last looked, or what
+     * it had found. A monitor nobody can inspect is a monitor nobody trusts.
+     */
+    app.get('/api/watches', async () => ({
+      watches: trackers.watches().map((w) => ({
+        id: w.id,
+        url: w.what,
+        watchingFor: describeWatch(w.spec),
+        mode: w.spec.mode,
+        lastCheckedAt: w.lastCheckedAt?.toISOString() ?? null,
+        consecutiveFailures: w.consecutiveFailures,
+        lastError: w.lastError,
+        createdAt: w.createdAt.toISOString(),
+        checks: w.checks,
+        fired: w.fired,
+        failed: w.failed,
+        /**
+         * Stale, broken or fine — computed here so every surface agrees.
+         *
+         * "Broken" is the one that matters: a watch that has been failing for
+         * hours is silent in exactly the way a healthy watch is, and that is the
+         * worst failure a monitor can have.
+         */
+        health: w.consecutiveFailures >= 3 ? 'broken'
+          : w.lastCheckedAt === null ? 'new'
+          : 'ok',
+      })),
+    }));
+
+    app.get('/api/watches/:id/history', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!trackers.all().some((t) => t.id === id)) {
+        return reply.code(404).send({ error: 'No such watch.' });
+      }
+      return { history: trackers.history(id, 100) };
     });
 
     app.delete('/api/trackers/:id', async (req, reply) => {
@@ -1187,6 +1279,88 @@ export class Gateway {
       }
       trackers.satisfy(id);
       return { ok: true };
+    });
+
+    /**
+     * Endpoints the owner registers (D-49).
+     *
+     * Written here rather than in a config file, because the whole design is
+     * that the callable set is one a person chose — and a file is a thing you
+     * edit once and forget you edited.
+     */
+    app.get('/api/endpoints', async () => ({ endpoints: deps.endpointBook.list() }));
+
+    app.post('/api/endpoints', async (req, reply) => {
+      const body = req.body as {
+        name?: unknown; url?: unknown; method?: unknown; description?: unknown;
+      } | undefined;
+
+      try {
+        const endpoint = deps.endpointBook.add({
+          name: String(body?.name ?? ''),
+          url: String(body?.url ?? ''),
+          method: String(body?.method ?? 'GET'),
+          description: String(body?.description ?? ''),
+        });
+        store.appendAudit({
+          taskId: null, action: 'endpoint.registered',
+          detail: { name: endpoint.name, method: endpoint.method },
+        });
+        return { endpoint };
+      } catch (err) {
+        if (err instanceof InvalidEndpoint) return reply.code(400).send({ error: err.message });
+        throw err;
+      }
+    });
+
+    app.delete('/api/endpoints/:name', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      if (!deps.endpointBook.remove(name)) {
+        return reply.code(404).send({ error: 'No endpoint by that name.' });
+      }
+      return { ok: true };
+    });
+
+    /**
+     * Capture: one POST that files something without navigating (D-49).
+     *
+     * The *reach* pillar was one-directional — Telegram and Discord carried
+     * notifications out, and nothing came in but chat. This is the inbound half,
+     * and it is deliberately the smallest possible surface: a URL becomes a
+     * link, anything else becomes a note. It is what a phone share-sheet, a
+     * browser bookmarklet or a keyboard macro can reach without a client.
+     *
+     * It is behind the same session cookie as every other route. An unauthenticated
+     * capture endpoint is an unauthenticated write to the owner's own record.
+     */
+    app.post('/api/capture', async (req, reply) => {
+      const body = req.body as { text?: unknown } | undefined;
+      const text = typeof body?.text === 'string' ? body.text.trim() : '';
+      if (!text) return reply.code(400).send({ error: 'Nothing to capture.' });
+
+      const url = firstUrl(text);
+      if (url) {
+        /**
+         * Filed in the background, like the links route: it fetches a page in a
+         * container and asks a local model about it. A share sheet that spins
+         * for ten seconds is one nobody uses twice.
+         */
+        void links.add({ url }).catch((err: unknown) => {
+          log.warn({ err }, 'capture: filing the link failed');
+        });
+        return { captured: 'link', url };
+      }
+
+      /**
+       * A note goes to the tracker list as a reminder with no time.
+       *
+       * Not to memory: memory is a proposal the owner approves as a diff (D-06),
+       * and a captured thought is not a claim about the owner — it is a thing to
+       * come back to.
+       */
+      const tracker = trackers.add({ kind: 'reminder', what: text.slice(0, 400) });
+      store.appendAudit({ taskId: null, action: 'capture.note', detail: { id: tracker.id } });
+      return { captured: 'note', id: tracker.id };
     });
 
     /**

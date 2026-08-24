@@ -51,7 +51,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
     runsIn: 'host',
     credentials: ['calendar.oauth'],
     tools: [
-      'host_exec', 'workspace_read', 'workspace_write', 'workspace_list', 'launch_app',
+      'host_exec', 'workspace_read', 'workspace_write', 'workspace_list', 'read_document', 'launch_app',
       'notify_owner', 'remember', 'recall', 'remind_me', 'watch_for',
       // Registered repositories (D-44). Reachable only from host-work, which is
       // the profile that already executes on this machine — adding them changes
@@ -69,6 +69,9 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // page that could create a recurring job would have written itself a
       // scheduled prompt on the owner's machine, running unattended, forever.
       'list_automations', 'create_automation',
+      // Endpoints the owner registered (D-49). By name, never by URL — see
+      // mcp/endpoints.ts for why that is the whole control.
+      'list_endpoints', 'http_request',
     ],
     network: 'full',
   },
@@ -79,7 +82,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
     hostExec: false,
     runsIn: 'container',
     credentials: [],
-    tools: ['sandbox_exec', 'workspace_read', 'recall'],
+    tools: ['sandbox_exec', 'workspace_read', 'read_document', 'recall'],
     network: 'allowlist',
   },
 

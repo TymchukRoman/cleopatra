@@ -489,6 +489,24 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_watch_checks ON watch_checks(tracker_id, at DESC);
     `,
   },
+  {
+    version: 13,
+    sql: `
+      -- HTTP endpoints the owner registered, callable by name (D-49).
+      --
+      -- The tool takes a name, never a URL, and that is the security design:
+      -- fetch_page can already GET anything, so what is new is a method other
+      -- than GET. Binding writes to a table the owner wrote is what stops an
+      -- unrestricted POST tool from being a confused deputy with a socket.
+      CREATE TABLE endpoints (
+        name        TEXT PRIMARY KEY,
+        url         TEXT NOT NULL,
+        method      TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -1324,6 +1342,39 @@ export class Store {
       consecutiveFailures: Number(r['consecutive_failures'] ?? 0),
       lastError: (r['last_error'] as string | null) ?? null,
     }));
+  }
+
+  // ---- registered endpoints -------------------------------------------------
+
+  putEndpoint(e: {
+    name: string; url: string; method: string; description: string; createdAt: string;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO endpoints (name, url, method, description, created_at)
+      VALUES (@name, @url, @method, @description, @createdAt)
+      ON CONFLICT(name) DO UPDATE SET
+        url = excluded.url, method = excluded.method, description = excluded.description
+    `).run(e);
+  }
+
+  listEndpoints(): {
+    name: string; url: string; method: string; description: string; createdAt: string;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT * FROM endpoints ORDER BY name')
+      .all() as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      name: String(r['name']),
+      url: String(r['url']),
+      method: String(r['method']),
+      description: String(r['description'] ?? ''),
+      createdAt: String(r['created_at']),
+    }));
+  }
+
+  deleteEndpoint(name: string): boolean {
+    return this.db.prepare('DELETE FROM endpoints WHERE name = ?').run(name).changes > 0;
   }
 
   deleteTracker(id: string): boolean {
