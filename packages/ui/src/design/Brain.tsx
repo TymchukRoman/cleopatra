@@ -4,52 +4,52 @@ import type { OrbState } from './Orb.js';
 import { GLYPHS } from './glyphs.js';
 
 /**
- * The brain — the whole of Home (D-45, D-49).
+ * The brain — the whole of Home (D-45 as amended, D-49).
  *
- * Third build, and the first two are worth naming because each was wrong in a
- * way that only showed on screen. The first was hand-placed nodes and authored
- * edges: a *diagram* of a brain. The second made it live — drifting nodes,
- * edges recomputed from proximity — but it was a field with no focus, so the eye
- * had nowhere to land and it read as wallpaper.
+ * Fifth build. Each previous one was wrong in a way only the screen could show:
+ * a static diagram, then a field with no focus, then a flat disc with a core.
+ * This one is **volumetric** — the nodes live in a three-dimensional ellipsoid
+ * that turns, and what you see is a perspective projection of it.
  *
- * This one has a **core**. A bright nucleus at the centre with concentric rings,
- * and everything else orbits it: each node carries an angle and a radius rather
- * than a position, so the whole field turns around the middle. Inner nodes sweep
- * faster than outer ones, the way an accretion disc does, which is what stops
- * the rotation reading as a single rigid object being spun.
+ * ## The 3D is real, not a texture
  *
- * That one change is what turns it from a texture into a thing with a centre.
+ * Every node has an `(x, y, z)` on an ellipsoid shell. The field rotates about
+ * its vertical axis with a slight tilt, and each frame projects through a
+ * pinhole: `scale = FOCAL / (FOCAL + z)`. Near nodes come out larger, brighter
+ * and further from centre; far ones shrink toward the vanishing point and fade.
+ * Edges inherit the depth of their dimmer end, so the far side of the volume
+ * recedes as a whole rather than as a set of independently bright lines.
  *
- * ## Scale
+ * No library. A 3D graph package would bring WebGL, a scene graph and a few
+ * hundred kilobytes to draw what is four lines of arithmetic here — and it would
+ * not inherit the design system's tokens or its two themes, which is most of
+ * what makes this look like Cleopatra rather than like a demo.
  *
- * A hundred and sixty nodes and a pool of four hundred edges, across the full
- * width of the screen. The previous version was legible and small; this is meant
- * to be the room's centrepiece, and density is most of what makes it feel like
- * thought rather than decoration.
+ * Painter's algorithm is deliberately **not** used. Sorting 340 elements by
+ * depth and reordering the DOM every frame costs more than it buys when the
+ * marks are small and translucent; size, opacity and brightness carry the depth
+ * on their own.
  *
- * Egyptian glyphs ride the same orbits as marks rather than dots — ankh, wedjat,
- * djed, was, sun disc, scarab, the feather of Ma'at. Drawn as paths, never typed:
- * a hieroglyph font that may not be installed is a hero that renders as tofu.
+ * ## Denser and brighter in the middle
  *
- * ## Why React never sees a frame
+ * Radius is `u^0.85` rather than `sqrt(u)`. Area-uniform sampling looks
+ * *correct* and reads as flat, because a real mass has more of everything near
+ * its centre. Node size and opacity also fall off with radius, so the core is
+ * where the eye lands from across a room.
  *
- * The elements are created once and the loop writes `cx`, `cy`, `d`, `opacity`
- * and `transform` straight onto the DOM through refs. A hundred and sixty nodes
- * and four hundred edges reconciled at 60fps would be tens of thousands of
- * virtual-DOM diffs a second for a decoration. The edges are a pool, allocated
- * once and reused, because creating and destroying paths as connections come and
- * go would garbage-collect its way through every frame.
+ * ## It answers to the cursor
  *
- * ## It is still showing something
+ * The pointer tilts the volume — the rotation eases toward wherever you are, so
+ * moving the mouse turns the object rather than dragging a parallax layer. A
+ * click sends a ring outward from where you clicked: nodes brighten and swell as
+ * it passes and settle behind it.
  *
- * Orbit speed, connection reach and signal count follow what is actually
- * running: an idle workspace turns slowly and is loosely wired, a busy one is
- * quick and dense. State drives hue, and every state is also written in words
- * beneath the shape (D-19 §4).
+ * ## Colour
  *
- * Under `prefers-reduced-motion` the loop lays out one frame and stops. The
- * states stay distinct by hue and density, because reduced motion must not also
- * mean reduced information.
+ * Gold, with faience, nile and terracotta threaded through it — the design
+ * system's own secondary ramps, which are turquoise, lapis and carnelian, the
+ * three stones an Egyptian goldsmith actually worked in. Using them is more
+ * faithful to D-45's brief than gold alone, not less (D-45 as amended).
  */
 
 export interface BrainProps {
@@ -59,48 +59,43 @@ export interface BrainProps {
 }
 
 interface Node {
-  /** Angle about the core, in radians. */
-  a: number;
-  /** Distance from the core, in viewBox units before the field's stretch. */
-  rad: number;
-  /** Angular velocity, scaled by radius in the loop. */
+  /** Position on the ellipsoid, before rotation. */
+  x: number;
+  y: number;
+  z: number;
+  /** Orbital rates about the vertical axis and in the vertical plane. */
   va: number;
-  /** Radial drift, reversed at the field's edges so nodes breathe in and out. */
-  vr: number;
+  vy: number;
+  /** Distance from centre, 0..1. Drives size, brightness and density. */
+  rad: number;
   r: number;
   phase: number;
-  /** Index into GLYPHS, or -1 for a plain node. */
+  /** Index into GLYPHS, or -1. */
   glyph: number;
+  /** Index into the tone palette. */
+  tone: number;
 }
 
-/** The field, in viewBox units. Wide, because the screen is. */
 const W = 1600;
-const H = 760;
+const H = 860;
 const CX = W / 2;
 const CY = H / 2;
 
-/** The field is an ellipse: nodes are placed in polar and stretched to it. */
-const XR = 760;
-const YR = 350;
+/** Semi-axes of the volume the nodes live in. */
+const XR = 700;
+const YR = 330;
+const ZR = 430;
 
-/** Nothing orbits inside this — the core lives there. */
-const INNER = 0.11;
-const OUTER = 1;
+/** Pinhole distance. Larger is a longer lens: less perspective, less drama. */
+const FOCAL = 900;
 
-const NODE_COUNT = 340;
+const NODE_COUNT = 360;
 const GLYPH_COUNT = 11;
-/** Enough for a dense moment; unused ones are hidden rather than removed. */
 export const EDGE_POOL = 760;
-/** Inner nodes wired back to the middle, so the core is part of the graph. */
-const SPOKES = 40;
+const SPOKES = 44;
+/** Gold, then the three stones. Mostly gold — the others are accents. */
+const TONES = 5;
 
-/**
- * The starting layout.
- *
- * Deterministic on purpose. A hero that is subtly different on every load is
- * charming once and unsettling afterwards, so the pseudo-random source is
- * seeded rather than `Math.random`.
- */
 function makeNodes(): Node[] {
   const nodes: Node[] = [];
   let seed = 20260824;
@@ -109,151 +104,215 @@ function makeNodes(): Node[] {
     return seed / 4294967296;
   };
 
-  /**
-   * Placed on a golden-angle spiral, not at random.
-   *
-   * Random angles clump — the first pass left a visible hole right of centre and
-   * a crowded left, which reads as a rendering fault rather than as a field.
-   * Phyllotaxis (the arrangement sunflower seeds use) covers a disc about as
-   * evenly as anything can, and `sqrt` on the radius spreads them over the
-   * disc's *area* so the rim is not thinner than the middle.
-   *
-   * A little jitter on top, or the regularity itself becomes the thing you see.
-   */
-  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
-
   for (let i = 0; i < NODE_COUNT; i += 1) {
-    const rad = INNER + Math.sqrt((i + 0.5) / NODE_COUNT) * (OUTER - INNER)
-      + (rnd() - 0.5) * 0.05;
+    /**
+     * Denser toward the middle.
+     *
+     * `sqrt(u)` spreads points evenly over a volume, which is *correct* and
+     * reads as flat — a real mass has more of everything near its centre. The
+     * lower exponent pulls the population inward.
+     */
+    const rad = 0.09 + Math.pow(rnd(), 0.85) * 0.91;
+
+    // A direction, sampled so the shell is not banded at the poles.
+    const theta = rnd() * Math.PI * 2;
+    const phi = Math.acos(2 * rnd() - 1);
 
     nodes.push({
-      a: i * GOLDEN + (rnd() - 0.5) * 0.22,
+      x: Math.sin(phi) * Math.cos(theta) * rad,
+      y: Math.cos(phi) * rad,
+      z: Math.sin(phi) * Math.sin(theta) * rad,
+      va: (0.0006 + rnd() * 0.0011) * (rnd() > 0.5 ? 1 : -1),
+      vy: (rnd() - 0.5) * 0.0007,
       rad,
-      // Inner orbits sweep faster, the way an accretion disc does. A constant
-      // angular velocity turns the whole field as one rigid object.
-      va: (0.00035 + rnd() * 0.0004) * (rnd() > 0.5 ? 1 : -1),
-      vr: (rnd() - 0.5) * 0.0009,
-      // Smaller than before, and there are twice as many. What makes the field
-      // read as thought is how many there are, not how big each one is — bigger
-      // dots at this count would be a bag of marbles.
-      r: 1.5 + rnd() * 3.1,
+      // Smaller further out, so the middle carries the mass.
+      r: (1.4 + rnd() * 3.0) * (1.35 - rad * 0.5),
       phase: rnd() * Math.PI * 2,
       glyph: i % 31 === 9 && nodes.filter((n) => n.glyph >= 0).length < GLYPH_COUNT
         ? nodes.filter((n) => n.glyph >= 0).length
         : -1,
+      /**
+       * Mostly gold.
+       *
+       * The stones are accents; an even split across five hues would be a
+       * fruit salad rather than a goldsmith's palette.
+       */
+      tone: rnd() < 0.72 ? (rnd() < 0.5 ? 0 : 1) : 2 + Math.floor(rnd() * (TONES - 2)),
     });
   }
   return nodes;
 }
 
-/** Tempo and density, from what is actually happening. */
 function energy(state: OrbState, running: number): { speed: number; reach: number; signals: number } {
-  if (state === 'offline') return { speed: 0, reach: 56, signals: 0 };
-  if (state === 'failed') return { speed: 0.3, reach: 54, signals: 1 };
-  if (state === 'awaiting') return { speed: 0.6, reach: 68, signals: 4 };
+  if (state === 'offline') return { speed: 0, reach: 52, signals: 0 };
+  if (state === 'failed') return { speed: 0.3, reach: 50, signals: 1 };
+  if (state === 'awaiting') return { speed: 0.6, reach: 64, signals: 4 };
 
-  /**
-   * Working looks and behaves like working.
-   *
-   * Idle turns slowly, is loosely wired and carries a few signals. Under load it
-   * sweeps three times faster, reaches far enough that the field visibly knits
-   * together, and lights up an order of magnitude more paths. All three move at
-   * once because any one of them alone is too subtle to notice from across a
-   * room — which was the note.
-   */
   const load = Math.min(running, 6) / 6;
-  return {
-    speed: 0.7 + load * 2.6,
-    reach: 62 + load * 30,
-    signals: 4 + Math.round(load * 26),
-  };
+  return { speed: 0.7 + load * 2.6, reach: 58 + load * 28, signals: 4 + Math.round(load * 26) };
 }
 
 export function Brain({ state, running = 0 }: BrainProps): ReactElement {
+  const hostRef = useRef<HTMLDivElement | null>(null);
   const nodesRef = useRef<Node[]>(makeNodes());
   const dotRefs = useRef<(SVGCircleElement | null)[]>([]);
   const glyphRefs = useRef<(SVGGElement | null)[]>([]);
   const edgeRefs = useRef<(SVGPathElement | null)[]>([]);
   const coreRef = useRef<SVGGElement | null>(null);
   const ringRefs = useRef<(SVGCircleElement | null)[]>([]);
-  /** Read inside the loop, which starts once and must not close over stale props. */
   const energyRef = useRef(energy(state, running));
   energyRef.current = energy(state, running);
 
+  /** Where the pointer is, in -1..1 over the host. Eased toward in the loop. */
+  const pointerRef = useRef({ x: 0, y: 0, active: false });
+  /** Ripples from clicks: a projected origin and the frame it started on. */
+  const ripplesRef = useRef<{ x: number; y: number; born: number }[]>([]);
+
   useEffect(() => {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const host = hostRef.current;
     const nodes = nodesRef.current;
+
     const xs = new Float32Array(nodes.length);
     const ys = new Float32Array(nodes.length);
+    const ks = new Float32Array(nodes.length);   // projected scale: the depth cue
+    // Last-written values, so unchanged attributes are not rewritten each frame.
+    const lastLive: string[] = new Array(EDGE_POOL).fill('');
+    const lastTone: number[] = new Array(EDGE_POOL).fill(-1);
+    const lastHidden: boolean[] = new Array(EDGE_POOL).fill(false);
     let frame = 0;
     let t = 0;
+    // Eased rotation offsets, so the volume turns toward the cursor rather than
+    // snapping to it.
+    let tiltX = 0;
+    let tiltY = 0;
+
+    const onMove = (e: PointerEvent): void => {
+      if (!host) return;
+      const box = host.getBoundingClientRect();
+      pointerRef.current = {
+        x: ((e.clientX - box.left) / box.width) * 2 - 1,
+        y: ((e.clientY - box.top) / box.height) * 2 - 1,
+        active: true,
+      };
+    };
+    const onLeave = (): void => { pointerRef.current.active = false; };
+    const onDown = (e: PointerEvent): void => {
+      if (!host) return;
+      const box = host.getBoundingClientRect();
+      // Stored in viewBox units so the ripple can be compared against projected
+      // node positions without converting every node back to screen space.
+      ripplesRef.current.push({
+        x: ((e.clientX - box.left) / box.width) * W,
+        y: ((e.clientY - box.top) / box.height) * H,
+        born: t,
+      });
+      if (ripplesRef.current.length > 4) ripplesRef.current.shift();
+    };
+
+    host?.addEventListener('pointermove', onMove);
+    host?.addEventListener('pointerleave', onLeave);
+    host?.addEventListener('pointerdown', onDown);
 
     const draw = (): void => {
       const { speed, reach, signals } = energyRef.current;
       t += 1;
 
+      const pointer = pointerRef.current;
+      // Eased: a hard follow makes the object feel stuck to the mouse.
+      const wantX = pointer.active ? pointer.y * 0.38 : 0;
+      const wantY = pointer.active ? pointer.x * 0.55 : 0;
+      tiltX += (wantX - tiltX) * 0.045;
+      tiltY += (wantY - tiltY) * 0.045;
+
+      const spin = reduced ? 0 : t * 0.0016 * speed;
+      const ax = tiltX;
+      const ay = spin + tiltY;
+      const cosY = Math.cos(ay); const sinY = Math.sin(ay);
+      const cosX = Math.cos(ax); const sinX = Math.sin(ax);
+
+      const ripples = ripplesRef.current;
+
       for (let i = 0; i < nodes.length; i += 1) {
         const n = nodes[i]!;
 
         if (!reduced && speed > 0) {
-          // Divided by radius: inner nodes sweep faster than outer ones, which
-          // is what keeps the field from turning as one rigid disc.
-          n.a += (n.va * speed) / Math.max(n.rad, 0.18);
-          n.rad += n.vr * speed;
-          if (n.rad < INNER || n.rad > OUTER) {
-            n.vr = -n.vr;
-            n.rad = Math.min(OUTER, Math.max(INNER, n.rad));
-          }
+          // Turn about the vertical axis in the node's own frame, so the volume
+          // is not a rigid body — inner shells sweep faster.
+          const a = n.va * speed / Math.max(n.rad, 0.2);
+          const c = Math.cos(a); const s = Math.sin(a);
+          const nx = n.x * c - n.z * s;
+          n.z = n.x * s + n.z * c;
+          n.x = nx;
+          n.y += n.vy * speed;
+          if (Math.abs(n.y) > n.rad) n.vy = -n.vy;
         }
 
-        const x = CX + Math.cos(n.a) * n.rad * XR;
-        const y = CY + Math.sin(n.a) * n.rad * YR;
-        xs[i] = x;
-        ys[i] = y;
+        // Rotate into view, then project.
+        const x1 = n.x * cosY - n.z * sinY;
+        const z1 = n.x * sinY + n.z * cosY;
+        const y1 = n.y * cosX - z1 * sinX;
+        const z2 = n.y * sinX + z1 * cosX;
 
-        // Each node breathes on its own phase; together they read as one slow
-        // respiration rather than a strobe.
-        const breath = 1 + Math.sin(t * 0.021 + n.phase) * 0.26;
+        const k = FOCAL / (FOCAL + z2 * ZR);
+        const x = CX + x1 * XR * k;
+        const y = CY + y1 * YR * k;
+        xs[i] = x; ys[i] = y; ks[i] = k;
+
+        const breath = 1 + Math.sin(t * 0.021 + n.phase) * 0.24;
+
+        /**
+         * Brightness falls off with distance from the centre and with depth.
+         *
+         * Two separate cues doing the same job: the middle is denser *and*
+         * brighter, and the far side of the volume recedes. Either alone reads
+         * as a flat disc with a hotspot.
+         */
+        let bright = (1.25 - n.rad * 0.55) * (0.45 + (k - 0.62) * 1.5);
+
+        // A click sends a ring out; nodes brighten and swell as it passes.
+        for (let ri = 0; ri < ripples.length; ri += 1) {
+          const age = t - ripples[ri]!.born;
+          if (age > 90) continue;
+          const d = Math.hypot(x - ripples[ri]!.x, y - ripples[ri]!.y);
+          const front = age * 11;
+          const band = Math.abs(d - front);
+          if (band < 90) bright += (1 - band / 90) * (1 - age / 90) * 1.5;
+        }
+        bright = Math.max(0.05, Math.min(bright, 2));
 
         if (n.glyph >= 0) {
           const g = glyphRefs.current[n.glyph];
           if (g) {
-            // Floored: a glyph scaled off a small node's radius becomes an
-            // illegible scratch, and these are the immersion.
-            const s = (Math.max(n.r, 6.2) * 3.4 * breath) / 12;
+            const s = (Math.max(n.r, 5.4) * 3.2 * breath * k) / 12;
             g.setAttribute('transform',
               `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s.toFixed(3)}) translate(-12 -12)`);
-            g.setAttribute('opacity', (0.55 + Math.sin(t * 0.021 + n.phase) * 0.3).toFixed(3));
+            g.setAttribute('opacity', Math.min(bright * 0.7, 1).toFixed(3));
           }
         } else {
           const dot = dotRefs.current[i];
           if (dot) {
             dot.setAttribute('cx', x.toFixed(1));
             dot.setAttribute('cy', y.toFixed(1));
-            dot.setAttribute('r', (n.r * breath).toFixed(2));
+            dot.setAttribute('r', (n.r * breath * k).toFixed(2));
+            dot.setAttribute('opacity', Math.min(bright, 1).toFixed(3));
           }
         }
       }
 
-      /**
-       * Edges from proximity, recomputed every frame.
-       *
-       * Nothing decides to add or remove a connection — they are a function of
-       * where the nodes currently are, so they form and dissolve as the field
-       * turns. Opacity falls off with distance, so a link fades in as it forms
-       * rather than snapping into being.
-       */
       let e = 0;
 
-      // The spokes first, so the core is wired into the graph rather than
-      // floating in a hole in the middle of it.
+      // Spokes, so the core is wired into the graph rather than floating in a
+      // hole in the middle of it.
       for (let i = 0; i < nodes.length && e < SPOKES; i += 1) {
-        if (nodes[i]!.rad > 0.42) continue;
+        if (nodes[i]!.rad > 0.4) continue;
         const path = edgeRefs.current[e];
         if (path) {
+          lastHidden[e] = false;
           path.setAttribute('d', `M${CX} ${CY}L${xs[i]!.toFixed(1)} ${ys[i]!.toFixed(1)}`);
-          path.setAttribute('opacity', (0.34 * (1 - nodes[i]!.rad / 0.42)).toFixed(3));
-          path.setAttribute('data-live', 'false');
+          path.setAttribute('opacity', (0.4 * (1 - nodes[i]!.rad / 0.4) * ks[i]!).toFixed(3));
+          if (lastLive[e] !== 'false') { path.setAttribute('data-live', 'false'); lastLive[e] = 'false'; }
+          if (lastTone[e] !== 0) { path.setAttribute('data-tone', '0'); lastTone[e] = 0; }
         }
         e += 1;
       }
@@ -261,10 +320,9 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
       /**
        * Squared distance in the inner loop.
        *
-       * Three hundred and forty nodes is fifty-eight thousand pairs a frame, and
-       * `Math.hypot` is famously slow — it guards against overflow nobody here
-       * can hit. The square root is only taken for the handful of pairs that
-       * actually became an edge.
+       * 360 nodes is 64,000 pairs a frame, and `Math.hypot` guards against an
+       * overflow nobody here can reach. The square root is only taken for pairs
+       * that actually became an edge.
        */
       const reach2 = reach * reach;
 
@@ -274,55 +332,89 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
           const dy = ys[i]! - ys[j]!;
           const d2 = dx * dx + dy * dy;
           if (d2 > reach2) continue;
-          const dist = Math.sqrt(d2);
 
           const path = edgeRefs.current[e];
           if (path) {
-            // Bowed off the midpoint: straight lines read as a circuit diagram,
-            // arcs read as tissue.
+            lastHidden[e] = false;
+            const dist = Math.sqrt(d2);
             const mx = (xs[i]! + xs[j]!) / 2 + dy * 0.06;
             const my = (ys[i]! + ys[j]!) / 2 - dx * 0.06;
             path.setAttribute('d',
               `M${xs[i]!.toFixed(1)} ${ys[i]!.toFixed(1)}Q${mx.toFixed(1)} ${my.toFixed(1)} ${xs[j]!.toFixed(1)} ${ys[j]!.toFixed(1)}`);
-            path.setAttribute('opacity', (0.14 + 0.66 * (1 - dist / reach)).toFixed(3));
-            // A few carry a travelling signal. Chosen by slot, so the set moves
-            // as the graph rewires rather than staying on fixed pairs.
-            path.setAttribute('data-live', e % 13 === 0 && e / 13 < signals ? 'true' : 'false');
+            // The dimmer end sets the depth, so the far side of the volume
+            // recedes as one surface rather than as separate bright lines.
+            const depth = Math.min(ks[i]!, ks[j]!);
+            path.setAttribute('opacity',
+              ((0.1 + 0.6 * (1 - dist / reach)) * (0.3 + (depth - 0.62) * 1.6)).toFixed(3));
+            /**
+             * Written only when they change.
+             *
+             * `setAttribute` costs the same whether or not the value differs,
+             * and these two are stable for most edges across most frames —
+             * 1,500 redundant writes a frame was several milliseconds of the
+             * budget for nothing.
+             */
+            const live = e % 13 === 0 && e / 13 < signals ? 'true' : 'false';
+            if (lastLive[e] !== live) { path.setAttribute('data-live', live); lastLive[e] = live; }
+            // An edge takes the tone of its first end, so colour travels along
+            // the graph instead of speckling it.
+            const tone = nodes[i]!.tone;
+            if (lastTone[e] !== tone) { path.setAttribute('data-tone', String(tone)); lastTone[e] = tone; }
           }
           e += 1;
         }
       }
-      // Whatever the pool did not need this frame is hidden, not removed.
-      for (; e < EDGE_POOL; e += 1) edgeRefs.current[e]?.setAttribute('opacity', '0');
+      // Hiding a path that is already hidden is a write for nothing, and on a
+      // quiet frame most of the pool is already hidden.
+      for (; e < EDGE_POOL; e += 1) {
+        if (lastHidden[e]) continue;
+        edgeRefs.current[e]?.setAttribute('opacity', '0');
+        lastHidden[e] = true;
+      }
 
-      // The core: rings turning against each other, and a nucleus that breathes.
-      // The core beats harder when she is working, and the rings speed up with
-      // it — the middle is where the eye already is, so it is where a change of
-      // state is most likely to be seen.
       const busy = Math.min(signals / 30, 1);
       const pulse = 1 + Math.sin(t * (0.024 + busy * 0.05)) * (0.13 + busy * 0.16);
       coreRef.current?.setAttribute('transform',
         `translate(${CX} ${CY}) scale(${pulse.toFixed(3)}) translate(${-CX} ${-CY})`);
+      /**
+       * The rings are orbits, not circles drawn on top.
+       *
+       * Flat rings over a volume cancel the depth the rest of the frame just
+       * built — the eye reads them as a 2D overlay and the whole thing goes
+       * flat. Each one is squashed by the cosine of its own tilt plus the
+       * scene's, so they present as ellipses seen at an angle and swing as the
+       * volume turns. Five of them at different tilts is an armillary, which is
+       * both the strongest depth cue here and the right object for this product.
+       */
       for (let i = 0; i < ringRefs.current.length; i += 1) {
         const ring = ringRefs.current[i];
         if (!ring) continue;
         const dir = i % 2 === 0 ? 1 : -1;
+        const tilt = 0.34 + i * 0.26 + ax * (1 + i * 0.15);
+        // Never fully edge-on: a ring at zero height is a line, and five lines
+        // through the core is a scribble.
+        const squash = Math.max(Math.abs(Math.cos(tilt)), 0.12);
+        const spinDeg = (t * (0.1 + i * 0.045) * (1 + busy * 2.4) * dir) % 360;
         ring.setAttribute('transform',
-          `rotate(${((t * (0.12 + i * 0.05) * (1 + busy * 2.4) * dir) % 360).toFixed(2)} ${CX} ${CY})`);
+          `translate(${CX} ${CY}) rotate(${spinDeg.toFixed(2)}) scale(1 ${squash.toFixed(3)}) translate(${-CX} ${-CY})`);
       }
 
       if (!reduced) frame = requestAnimationFrame(draw);
     };
 
     draw();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      host?.removeEventListener('pointermove', onMove);
+      host?.removeEventListener('pointerleave', onLeave);
+      host?.removeEventListener('pointerdown', onDown);
+    };
   }, []);
 
   const nodes = nodesRef.current;
 
   return (
-    <div className="brain" data-state={state} aria-hidden="true">
-      {/* Behind the graph rather than on it: the wash is the light it sits in. */}
+    <div className="brain" data-state={state} ref={hostRef} aria-hidden="true">
       <div className="brain__wash" />
 
       <svg className="brain__svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice">
@@ -332,21 +424,18 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
           ))}
         </g>
 
-        {/* The core, under the nodes so a passing node reads as being in front
-            of it rather than punched out of it. */}
         <g ref={coreRef} className="brain__core">
-          {[196, 156, 118, 84, 56].map((r, i) => (
+          {[214, 168, 126, 90, 58].map((r, i) => (
             <circle
               key={r}
               ref={(el) => { ringRefs.current[i] = el; }}
               className="brain__ring"
               cx={CX} cy={CY} r={r}
-              pathLength={100}
               data-ring={i}
             />
           ))}
-          <circle className="brain__halo" cx={CX} cy={CY} r={62} />
-          <circle className="brain__nucleus" cx={CX} cy={CY} r={26} />
+          <circle className="brain__halo" cx={CX} cy={CY} r={64} />
+          <circle className="brain__nucleus" cx={CX} cy={CY} r={27} />
         </g>
 
         <g className="brain__nodes">
@@ -356,12 +445,12 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
               ref={(el) => { dotRefs.current[i] = el; }}
               className="brain__node"
               r={n.r}
-              data-hub={n.r > 4.1 ? 'true' : undefined}
+              data-tone={n.tone}
+              data-hub={n.r > 3.6 ? 'true' : undefined}
             />
           )))}
         </g>
 
-        {/* Above the graph, so a passing edge never draws through one. */}
         <g className="brain__glyphs">
           {GLYPHS.slice(0, GLYPH_COUNT).map((glyph, i) => (
             <g key={glyph.name} ref={(el) => { glyphRefs.current[i] = el; }} className="brain__glyph">

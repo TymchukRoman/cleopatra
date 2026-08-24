@@ -641,7 +641,11 @@
 .app-measure:has(> .home) { max-width: none; height: 100%; }
 .app-content:has(.home) { padding: 0; overflow: hidden; }
 
+/* The brain runs the full height of the window, behind the topbar (D-49), so
+   the stage is pulled up under it. The bar is glass; see the header rules. */
 .home { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.app:has(.home) .app-content { margin-top: calc(var(--topbar-h) * -1); }
+.app:has(.home) .home__stage { padding-top: var(--topbar-h); }
 .home__head {
   flex: none; display: flex; align-items: flex-start; justify-content: space-between;
   gap: var(--sp-4); padding: var(--sp-5) var(--sp-6) 0;
@@ -652,10 +656,9 @@
 .home__stage {
   position: relative; flex: 1; min-height: 0;
   display: flex; align-items: center; justify-content: center;
-  padding-bottom: 74px;
 }
 
-.brain { position: absolute; inset: 0 0 74px; display: flex; align-items: center; justify-content: center; --brain-hue: var(--gold-300); }
+.brain { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; --brain-hue: var(--gold-300); }
 
 /* Two washes: a wide bloom for atmosphere and a tight one on the core, so the
    middle has somewhere to be brightest. One gradient cannot do both. */
@@ -963,3 +966,66 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .topbar-greeting__word { font-size: 13px; color: var(--text-2); }
 .topbar-greeting__when { font-size: 12px; color: var(--text-3); }
 @media (max-width: 720px) { .topbar-greeting { display: none; } }
+
+/* ── colour: gold, and the three stones (D-45 as amended) ──────── */
+
+/* Gold alone was monotone at this density — 360 marks in one hue reads as
+   texture rather than as a made object. The accents are the design system's own
+   secondary ramps: faience (turquoise), nile (lapis) and terracotta
+   (carnelian) — which are the three stones an Egyptian goldsmith actually
+   worked in, so this is more faithful to D-45's brief than gold alone, not a
+   departure from it.
+ *
+ * Mostly gold, though. An even split across five hues would be a fruit salad. */
+.brain__node[data-tone="0"] { fill: var(--gold-200); }
+.brain__node[data-tone="1"] { fill: var(--gold-400); }
+.brain__node[data-tone="2"] { fill: var(--faience-300); }
+.brain__node[data-tone="3"] { fill: var(--nile-300); }
+.brain__node[data-tone="4"] { fill: var(--terracotta-300); }
+
+.brain__edge[data-tone="2"] { stroke: var(--faience-500); }
+.brain__edge[data-tone="3"] { stroke: var(--nile-400); }
+.brain__edge[data-tone="4"] { stroke: var(--terracotta-500); }
+
+/* The glow follows the tone, or a turquoise node sits in a gold halo and the
+   colour is cancelled by its own light. */
+.brain__node[data-tone="2"] { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--faience-300) 70%, transparent)); }
+.brain__node[data-tone="3"] { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--nile-300) 70%, transparent)); }
+.brain__node[data-tone="4"] { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--terracotta-300) 70%, transparent)); }
+
+/* Papyrus: the same three stones, from the dark end of each ramp. On paper they
+   are pigments rather than lights. */
+:root[data-theme="light"] .brain__node[data-tone="0"] { fill: var(--gold-700); }
+:root[data-theme="light"] .brain__node[data-tone="1"] { fill: var(--gold-600); }
+:root[data-theme="light"] .brain__node[data-tone="2"] { fill: var(--faience-600); }
+:root[data-theme="light"] .brain__node[data-tone="3"] { fill: var(--nile-600); }
+:root[data-theme="light"] .brain__node[data-tone="4"] { fill: var(--terracotta-600); }
+:root[data-theme="light"] .brain__edge[data-tone="2"] { stroke: var(--faience-500); }
+:root[data-theme="light"] .brain__edge[data-tone="3"] { stroke: var(--nile-500); }
+:root[data-theme="light"] .brain__edge[data-tone="4"] { stroke: var(--terracotta-500); }
+
+/* ── the header, seen through ──────────────────────────────────── */
+
+/* On Home the brain runs the full height of the window and the topbar sits over
+   it, so the bar itself is glass: no fill, no rule under it, just enough blur to
+   keep the words legible against whatever is moving behind them. Every other
+   screen keeps the design system's own solid bar. */
+.app:has(.home) .clp-topbar {
+  background: none;
+  border-bottom: 0;
+  backdrop-filter: none;
+  position: relative;
+  z-index: 3;
+}
+/* A short scrim instead of a fill: it fades out below the bar, so the graph is
+   visible *through* the header rather than starting under a hard edge. */
+.app:has(.home) .clp-topbar::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(to bottom,
+    color-mix(in oklab, var(--bg) 82%, transparent) 0%,
+    color-mix(in oklab, var(--bg) 55%, transparent) 62%,
+    transparent 100%);
+}
+/* The words still need to sit on something at this size. */
+.app:has(.home) .clp-topbar .clp-crumbs,
+.app:has(.home) .topbar-greeting { text-shadow: 0 1px 6px var(--bg); }

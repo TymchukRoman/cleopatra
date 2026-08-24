@@ -1284,6 +1284,23 @@ Copied rather than referenced because the source directory is named
 may reasonably delete. An upgrade is then a visible diff rather than a silent
 change underneath.
 
+**Amended 2026-08-24 — the brain may use the secondary ramps.**
+
+"Royal gold as the only accent" held everywhere until Home's brain reached 360
+marks. At that density a single hue stops reading as a made object and starts
+reading as texture — the owner's word was *monotone*, and it was the right one.
+
+So the brain, and only the brain, threads **faience, nile and terracotta**
+through the gold. Those are the system's own secondary ramps, and they are
+turquoise, lapis and carnelian: the three stones an Egyptian goldsmith actually
+worked in. Using them there is closer to this decision's brief than gold alone,
+not a departure from it.
+
+The proportion is the rule that keeps it from becoming a fruit salad: **roughly
+seven marks in ten are gold**, the rest split between the three stones. And it
+is scoped — every other surface in the product still has exactly one accent, so
+a button, a badge or a link is gold wherever it appears.
+
 **What it costs.**
 - **The gold budget is a real constraint.** One gold-filled element per view, and
   it is the primary action. Three views claimed two; a test now enforces it,
