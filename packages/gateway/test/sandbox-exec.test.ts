@@ -20,12 +20,30 @@ describe('SandboxExec', () => {
   });
 
   it('passes code as an interpreter argument, never through a shell', async () => {
+    /**
+     * This test used to assert the same three values on `cmd` — and passed while
+     * the real behaviour was broken, which is worth keeping as a warning.
+     *
+     * The images use `ENTRYPOINT ["/bin/sh", "-c"]`, so a `cmd` array is a list
+     * of shell strings: `['python3', '-c', code]` ran as
+     * `sh -c "python3" "-c" "code"`, which starts python with no script, prints
+     * nothing, and exits 0. Every sandbox_exec call was a silent success. The
+     * assertion checked the shape of an array handed to a mock and never asked
+     * what the container would do with it.
+     *
+     * `argv` clears the entrypoint, so the interpreter really is executed
+     * directly and there is no shell to confuse. The live proof is in
+     * tests/e2e/sandbox-live.ts; this only pins the field.
+     */
     const rt = runtime('ok');
     await new SandboxExec(rt).run({ language: 'python', code: 'print(1); import os', taskId: 't' });
-    const call = (rt.run as unknown as { mock: { calls: [{ cmd: string[] }][] } }).mock.calls[0]![0];
-    expect(call.cmd[0]).toBe('python3');
-    expect(call.cmd[1]).toBe('-c');
-    expect(call.cmd[2]).toBe('print(1); import os');
+    const call = (rt.run as unknown as { mock: { calls: [{ argv: string[]; cmd?: string[] }][] } }).mock.calls[0]![0];
+
+    expect(call.argv[0]).toBe('python3');
+    expect(call.argv[1]).toBe('-c');
+    expect(call.argv[2]).toBe('print(1); import os');
+    // Not cmd. That is the whole point.
+    expect(call.cmd).toBeUndefined();
   });
 
   it('runs in the allowlist-network image, not the broad one', async () => {

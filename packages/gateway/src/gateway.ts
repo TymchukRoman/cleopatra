@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import fastifyCookie from '@fastify/cookie';
 import fastifyWebsocket from '@fastify/websocket';
@@ -37,6 +37,9 @@ import { DiscordAdapter } from './channels/discord.js';
 import { SandboxRuntime } from './sandbox/runtime.js';
 import { EngineRegistry } from './engines/engine.js';
 import { LinkBook } from './links/links.js';
+import { ToolExecutor } from './tools-creator/execute.js';
+import { GeneratedTools } from './tools-creator/registry.js';
+import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
 import { WebFetch } from './mcp/fetch-tool.js';
 import { OmniRoute } from './engines/omniroute.js';
 import { LocalModel } from './engines/local.js';
@@ -117,6 +120,8 @@ interface AppDeps {
   scheduler: Scheduler;
   skills: SkillLibrary;
   links: LinkBook;
+  generatedTools: GeneratedTools;
+  toolGenerator: ToolGenerator;
 }
 
 export class Gateway {
@@ -199,6 +204,15 @@ export class Gateway {
 
     const notifier = new OwnerNotifier([telegram, discord], store);
 
+    // Generated tools, re-registered from what was saved so one survives a
+    // restart the way a skill does (D-43).
+    const generatedTools = new GeneratedTools({
+      store,
+      registry: toolRegistry,
+      executor: new ToolExecutor(sandbox, join(options.stateDir, 'tool-runs')),
+    });
+    const loadedTools = generatedTools.load();
+
     /**
      * Forward reference, deliberately.
      *
@@ -268,6 +282,7 @@ export class Gateway {
     const app = Gateway.buildApp({
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
+      generatedTools, toolGenerator: new ToolGenerator(agent),
     }, actualPortRef);
 
     const port = options.port ?? 8787;
@@ -299,7 +314,10 @@ export class Gateway {
     if (!options.noSchedule) scheduler.start();
 
     store.appendAudit({ taskId: null, action: 'service.start', detail: { bound, port: actualPort } });
-    log.info({ bound, port: actualPort, plan: plan.reason, skills: loaded }, 'cleopatra listening');
+    log.info(
+      { bound, port: actualPort, plan: plan.reason, skills: loaded, tools: loadedTools },
+      'cleopatra listening',
+    );
 
     return new Gateway(
       store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort,
@@ -463,6 +481,7 @@ export class Gateway {
     const {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, links,
+      generatedTools, toolGenerator,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -964,6 +983,77 @@ export class Gateway {
     app.delete('/api/links/:id', async (req, reply) => {
       const { id } = req.params as { id: string };
       if (!links.remove(id)) return reply.code(404).send({ error: 'No such link.' });
+      return { ok: true };
+    });
+
+    /**
+     * Tools the owner had generated (D-43).
+     *
+     * The spec is returned, never rendered as markup — Cleopatra draws the form
+     * from `inputs` with her own components. `code` is included because the owner
+     * is entitled to read what they are about to run.
+     */
+    app.get('/api/tools', async () => ({ tools: generatedTools.list() }));
+
+    app.post('/api/tools', async (req, reply) => {
+      const body = req.body as { request?: unknown } | undefined;
+      const request = typeof body?.request === 'string' ? body.request.trim() : '';
+      if (!request) return reply.code(400).send({ error: 'Describe what the tool should do.' });
+
+      try {
+        const spec = await toolGenerator.generate({
+          request,
+          taskId: randomUUID(),
+          existing: generatedTools.list().map((t) => t.name),
+        });
+        // Saved only after it parses. A tool with a plausible name and a broken
+        // program is worse than none: it looks finished until it is needed.
+        return { tool: generatedTools.save(spec) };
+      } catch (err) {
+        if (err instanceof GenerationFailed) return reply.code(422).send({ error: err.message });
+        return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    app.post('/api/tools/:name/run', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      const spec = generatedTools.get(name);
+      if (!spec) return reply.code(404).send({ error: 'No such tool.' });
+
+      const body = req.body as { values?: Record<string, unknown> } | undefined;
+      const values: Record<string, string | number | Buffer> = {};
+      for (const input of spec.inputs) {
+        const raw = body?.values?.[input.name];
+        // A file arrives base64-encoded in JSON: no multipart parser, and the
+        // same encoding the sandbox already speaks.
+        values[input.name] = input.kind === 'file'
+          ? Buffer.from(String(raw ?? ''), 'base64')
+          : (raw as string | number);
+      }
+
+      const result = await generatedTools.run(name, values);
+      store.appendAudit({
+        taskId: null, action: 'tool.run',
+        detail: { tool: name, ok: result.ok, durationMs: result.durationMs },
+      });
+      return { result };
+    });
+
+    /** The result of a run, handed back as a download. */
+    app.get('/api/tools/:name/result/:runId', async (req, reply) => {
+      const { name, runId } = req.params as { name: string; runId: string };
+      const file = generatedTools.resultPath(name, runId);
+      if (!file) return reply.code(404).send({ error: 'No such result.' });
+
+      return reply
+        .header('content-type', 'application/octet-stream')
+        .header('content-disposition', `attachment; filename="${name}-result"`)
+        .send(readFileSync(file));
+    });
+
+    app.delete('/api/tools/:name', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      if (!generatedTools.remove(name)) return reply.code(404).send({ error: 'No such tool.' });
       return { ok: true };
     });
 

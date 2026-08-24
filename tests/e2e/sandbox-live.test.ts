@@ -74,3 +74,47 @@ describe.runIf(!process.env['CLEO_SKIP_DOCKER'])('sandbox against a live daemon 
     expect(r.stdout).toMatch(/No such file|ABSENT/i);
   }, 60_000);
 });
+
+describe('argv runs the interpreter directly (a real bug, not a preference)', () => {
+  it('runs a program passed as an interpreter argument', async () => {
+    /**
+     * The images use `ENTRYPOINT ["/bin/sh", "-c"]`, so a `cmd` array is a list
+     * of *shell strings*. `['python3', '-c', code]` therefore became
+     * `sh -c "python3" "-c" "code"` — python ran with no script, printed
+     * nothing, and exited 0. `sandbox_exec` shipped like that: every call was a
+     * silent success producing no output, and its unit tests mock the runtime,
+     * so none of them saw it.
+     */
+    const rt = new SandboxRuntime();
+    if (!(await rt.available())) return;
+
+    const result = await rt.run({
+      image: 'cleo-exec',
+      taskId: 'argv-regression',
+      argv: ['python3', '-c', 'print("ARGV RAN")'],
+      timeoutMs: 40_000,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('ARGV RAN');
+  }, 60_000);
+
+  it('keeps stderr out of the result payload', async () => {
+    // They used to be concatenated. Harmless in a log, fatal in a result: one
+    // warning line lands in the middle of the payload and corrupts it.
+    const rt = new SandboxRuntime();
+    if (!(await rt.available())) return;
+
+    const result = await rt.run({
+      image: 'cleo-exec',
+      taskId: 'stderr-split',
+      // The escape has to survive into Python: `\\n` here is a backslash and an
+      // n in the program text, not a newline inside its string literal.
+      argv: ['python3', '-c', 'import sys; sys.stderr.write("noise\\n"); print("payload")'],
+      timeoutMs: 40_000,
+    });
+
+    expect(result.stdout.trim()).toBe('payload');
+    expect(result.stderr).toContain('noise');
+  }, 60_000);
+});

@@ -166,6 +166,24 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_links_category ON links(category, added_at);
     `,
   },
+  {
+    version: 5,
+    sql: `
+      -- Tools the owner had generated (D-43). The spec IS the tool: it is
+      -- re-registered at every boot, so a tool survives a restart the same way
+      -- a skill does.
+      CREATE TABLE generated_tools (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL,
+        language    TEXT NOT NULL,
+        inputs      TEXT NOT NULL,
+        code        TEXT NOT NULL,
+        produces    TEXT NOT NULL,
+        created_at  TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -434,6 +452,45 @@ export class Store {
     } catch {
       return [];
     }
+  }
+
+  // ---- generated tools ------------------------------------------------------
+
+  putGeneratedTool(tool: {
+    id: string; name: string; description: string; language: string;
+    inputs: unknown[]; code: string; produces: string; createdAt: string;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO generated_tools (id, name, description, language, inputs, code, produces, created_at)
+      VALUES (@id, @name, @description, @language, @inputs, @code, @produces, @createdAt)
+      ON CONFLICT(name) DO UPDATE SET
+        description = excluded.description, language = excluded.language,
+        inputs = excluded.inputs, code = excluded.code, produces = excluded.produces
+    `).run({ ...tool, inputs: JSON.stringify(tool.inputs) });
+  }
+
+  listGeneratedTools(): {
+    id: string; name: string; description: string; language: 'python' | 'node';
+    inputs: never[]; code: string; produces: 'file' | 'text'; createdAt: string;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT * FROM generated_tools ORDER BY created_at DESC')
+      .all() as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      id: String(r['id']),
+      name: String(r['name']),
+      description: String(r['description']),
+      language: String(r['language']) as 'python' | 'node',
+      inputs: JSON.parse(String(r['inputs'])) as never[],
+      code: String(r['code']),
+      produces: String(r['produces']) as 'file' | 'text',
+      createdAt: String(r['created_at']),
+    }));
+  }
+
+  deleteGeneratedTool(name: string): boolean {
+    return this.db.prepare('DELETE FROM generated_tools WHERE name = ?').run(name).changes > 0;
   }
 
   // ---- quick links ----------------------------------------------------------

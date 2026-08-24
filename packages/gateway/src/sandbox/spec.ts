@@ -37,6 +37,20 @@ export interface SpecOptions {
   scratchVolume: string;
   cmd?: string[];
   /**
+   * Run this argv directly, with no shell.
+   *
+   * The images use `ENTRYPOINT ["/bin/sh", "-c"]`, so `cmd` entries are *shell
+   * strings*. That is convenient for a one-liner and wrong for anything carrying
+   * a program: `['python3', '-c', code]` becomes `sh -c "python3" "-c" "code"`,
+   * which runs python with no script, prints nothing, and exits 0 — a silent
+   * success that looks exactly like a program producing no output.
+   *
+   * Passing argv clears the entrypoint so the interpreter is executed directly.
+   * There is then no shell in the path at all, which is what makes interpolating
+   * a generated program into an argument safe.
+   */
+  argv?: string[];
+  /**
    * Extra environment for the agent inside. Values go IN, never out — this is how
    * a URL to fetch reaches the fetch agent without the gateway having to bind a
    * port or mount a path. Nothing secret belongs here: `cleo-fetch` talks to the
@@ -53,7 +67,7 @@ export function buildContainerSpec(image: ImageName, options: SpecOptions): Dock
     // Never root. `--cap-drop=ALL` already removes most of the value of being
     // root, but the two together are what make an escape uninteresting.
     User: '10001:10001',
-    Cmd: options.cmd ?? [],
+    ...(options.argv ? { Entrypoint: [] as string[], Cmd: options.argv } : { Cmd: options.cmd ?? [] }),
     Env: [
       `CLEO_TASK_ID=${options.taskId}`,
       ...Object.entries(options.env ?? {}).map(([k, v]) => `${k}=${v}`),

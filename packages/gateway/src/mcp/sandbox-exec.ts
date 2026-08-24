@@ -47,17 +47,26 @@ export class SandboxExec {
   }> {
     const started = Date.now();
 
-    // The code is passed as an argument to the interpreter rather than
-    // interpolated into a shell string — the container has no shell metacharacter
-    // problem because there is no shell in the path.
-    const cmd = input.language === 'python'
+    /**
+     * argv, not cmd — and this was a real bug, not a style preference.
+     *
+     * The images use `ENTRYPOINT ["/bin/sh", "-c"]`, so a `cmd` array is a list
+     * of *shell strings*. `['python3', '-c', code]` therefore became
+     * `sh -c "python3" "-c" "code"`: python ran with no script, printed nothing,
+     * and exited 0. Every call looked like a success that produced no output.
+     * The unit tests here mock the runtime, so none of them saw it.
+     *
+     * Passing argv clears the entrypoint, so the interpreter is executed
+     * directly and the code really is an argument rather than shell text.
+     */
+    const argv = input.language === 'python'
       ? ['python3', '-c', input.code]
       : ['node', '-e', input.code];
 
     const result = await this.runtime.run({
       image: 'cleo-exec',
       taskId: input.taskId,
-      cmd,
+      argv,
       timeoutMs: input.timeoutMs ?? 30_000,
     });
 

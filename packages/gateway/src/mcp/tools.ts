@@ -111,13 +111,49 @@ export class InvalidToolInput extends Error {
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition<never>>();
 
+  /**
+   * Tools granted to a profile at runtime rather than in the table (D-43).
+   *
+   * Generated tools cannot be listed in `PROFILES` because they do not exist
+   * when it is written. They are kept in a separate map rather than mutating the
+   * table, so the table stays a readable statement of what each profile is for,
+   * and so nothing can quietly widen a built-in profile by editing an array.
+   *
+   * Only `code-work` is ever granted one. See `tools-creator/registry.ts` for
+   * why: a generated tool executes code, and handing that to the profile whose
+   * job is reading attacker-authored pages is the shape D-02 forbids.
+   */
+  private readonly granted = new Map<ProfileName, Set<string>>();
+
   define<I>(definition: ToolDefinition<I>): void {
     this.tools.set(definition.name, definition as unknown as ToolDefinition<never>);
   }
 
+  /** Grants a runtime-defined tool to one profile. */
+  grant(profile: ProfileName, name: string): void {
+    if (PROFILES[profile].hostExec) {
+      // Not a judgement call at the call site. A profile that can already run
+      // host commands gains nothing from a sandboxed tool, and letting one in
+      // would make "what can host-work do" unanswerable from the table.
+      throw new Error(`Generated tools are not granted to "${profile}", which has host execution.`);
+    }
+    const set = this.granted.get(profile) ?? new Set<string>();
+    set.add(name);
+    this.granted.set(profile, set);
+  }
+
+  revoke(profile: ProfileName, name: string): void {
+    this.granted.get(profile)?.delete(name);
+  }
+
+  /** Everything this profile may call: the table plus anything granted. */
+  private namesFor(profile: ProfileName): string[] {
+    return [...PROFILES[profile].tools, ...(this.granted.get(profile) ?? [])];
+  }
+
   /** Tools this profile declares AND that actually exist. */
   toolsFor(profile: ProfileName): ToolDefinition<never>[] {
-    return PROFILES[profile].tools
+    return this.namesFor(profile)
       .map((name) => this.tools.get(name))
       .filter((t): t is ToolDefinition<never> => t !== undefined);
   }
@@ -131,7 +167,7 @@ export class ToolRegistry {
     // Availability is checked against the PROFILE, not against what the model
     // asked for. A model requesting a tool it does not have is not an error
     // condition to negotiate — it is simply refused.
-    if (!PROFILES[ctx.profile].tools.includes(name)) {
+    if (!this.namesFor(ctx.profile).includes(name)) {
       throw new ToolNotAvailable(name, ctx.profile);
     }
 
