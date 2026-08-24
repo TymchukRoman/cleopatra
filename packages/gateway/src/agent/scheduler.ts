@@ -48,6 +48,9 @@ export interface SchedulerDeps {
   digestExpression?: string;
   /** Polls watched pages. Absent when the sandbox is unavailable. */
   watcher?: { sweep: () => Promise<void> };
+  /** The owner's own automations (D-49), and how to run one. */
+  jobBook?: import('../jobs/job-book.js').JobBook;
+  runCustomJob?: (job: { name: string; prompt: string }) => Promise<string>;
 }
 
 export interface ScheduledJob {
@@ -57,10 +60,12 @@ export interface ScheduledJob {
   cron: Cron;
   /** Kept so the owner can run it now, out of schedule. */
   run: () => Promise<void>;
+  /** True for the owner's own automations, which can be re-synced (D-49). */
+  custom?: boolean;
 }
 
 export class Scheduler {
-  private readonly jobs: ScheduledJob[] = [];
+  private jobs: ScheduledJob[] = [];
 
   constructor(private readonly deps: SchedulerDeps) {}
 
@@ -68,7 +73,10 @@ export class Scheduler {
     return this.deps.store.getSetting('paused') === 'true';
   }
 
-  private add(name: string, expression: string, description: string, run: () => Promise<void>): void {
+  private add(
+    name: string, expression: string, description: string,
+    run: () => Promise<void>, custom = false,
+  ): void {
     const cron = new Cron(expression, { timezone: this.deps.timezone, protect: true }, () => {
       void (async () => {
         try {
@@ -81,7 +89,7 @@ export class Scheduler {
         }
       })();
     });
-    this.jobs.push({ name, expression, description, cron, run });
+    this.jobs.push({ name, expression, description, cron, run, custom });
   }
 
   /**
@@ -103,6 +111,42 @@ export class Scheduler {
     this.deps.store.appendAudit({ taskId: null, action: 'job.ran', detail: { job: name, by: 'owner' } });
     await job.run();
     return true;
+  }
+
+  /**
+   * Registers the owner's own automations (D-49).
+   *
+   * Separate from `start()` and callable again, because a job created at 14:00
+   * has to begin running without a restart — a scheduler you have to reboot to
+   * add to is a config file with extra steps.
+   *
+   * Existing custom crons are stopped first so this is idempotent: calling it
+   * twice must not leave two timers firing the same job.
+   */
+  syncCustomJobs(): void {
+    const { deps } = this;
+    if (!deps.jobBook || !deps.runCustomJob) return;
+
+    for (const job of this.jobs.filter((j) => j.custom)) job.cron.stop();
+    this.jobs = this.jobs.filter((j) => !j.custom);
+
+    for (const job of deps.jobBook.list()) {
+      if (!job.enabled) continue;
+
+      this.add(job.name, job.expression, job.prompt.slice(0, 80), async () => {
+        if (this.paused()) return;
+
+        // Its own answer, recorded and delivered. A job whose output goes
+        // nowhere is a timer that spends quota.
+        const text = await deps.runCustomJob!({ name: job.name, prompt: job.prompt });
+        deps.jobBook!.recordRun(job.name, text);
+        if (text.trim()) {
+          await deps.notifier.notify({ text: `⏱ ${job.name}
+
+${text}` }, 'automation');
+        }
+      }, true);
+    }
   }
 
   start(): ScheduledJob[] {
@@ -227,6 +271,10 @@ export class Scheduler {
         detail: { pushed: result.pushed, reason: result.reason, kind: deps.sync.kind },
       });
     });
+
+    // The owner's own, after the built-ins so a name collision is impossible by
+    // construction as well as by the check in `JobBook`.
+    this.syncCustomJobs();
 
     this.deps.log.info({ jobs: this.jobs.map((j) => j.name) }, 'scheduler started');
     return this.jobs;

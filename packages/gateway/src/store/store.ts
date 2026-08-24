@@ -417,6 +417,23 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_trackers_open ON trackers(fired_at, satisfied, due_at);
     `,
   },
+  {
+    version: 11,
+    sql: `
+      -- Automations the owner writes (D-49). The five that shipped were
+      -- hardcoded, so "every Monday at 9, summarise the week" was impossible —
+      -- the automate pillar was a page you read rather than a thing you use.
+      CREATE TABLE custom_jobs (
+        name        TEXT PRIMARY KEY,
+        expression  TEXT NOT NULL,
+        prompt      TEXT NOT NULL,
+        enabled     INTEGER NOT NULL DEFAULT 1,
+        created_at  TEXT NOT NULL,
+        last_run_at TEXT,
+        last_result TEXT
+      );
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -1170,6 +1187,45 @@ export class Store {
     return this.db
       .prepare('UPDATE links SET tags = ? WHERE id = ?')
       .run(JSON.stringify(tags), id).changes > 0;
+  }
+
+  // ---- automations the owner writes (D-49) ----------------------------------
+
+  putCustomJob(j: {
+    name: string; expression: string; prompt: string; enabled: boolean;
+    createdAt: string; lastRunAt: string | null; lastResult: string | null;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO custom_jobs (name, expression, prompt, enabled, created_at, last_run_at, last_result)
+      VALUES (@name, @expression, @prompt, @enabled, @createdAt, @lastRunAt, @lastResult)
+      ON CONFLICT(name) DO UPDATE SET
+        expression = excluded.expression, prompt = excluded.prompt,
+        enabled = excluded.enabled, last_run_at = excluded.last_run_at,
+        last_result = excluded.last_result
+    `).run({ ...j, enabled: j.enabled ? 1 : 0 });
+  }
+
+  listCustomJobs(): {
+    name: string; expression: string; prompt: string; enabled: boolean;
+    createdAt: string; lastRunAt: string | null; lastResult: string | null;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT * FROM custom_jobs ORDER BY created_at')
+      .all() as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      name: String(r['name']),
+      expression: String(r['expression']),
+      prompt: String(r['prompt']),
+      enabled: Number(r['enabled']) === 1,
+      createdAt: String(r['created_at']),
+      lastRunAt: (r['last_run_at'] as string | null) ?? null,
+      lastResult: (r['last_result'] as string | null) ?? null,
+    }));
+  }
+
+  deleteCustomJob(name: string): boolean {
+    return this.db.prepare('DELETE FROM custom_jobs WHERE name = ?').run(name).changes > 0;
   }
 
   // ---- trackers: reminders, follow-ups, watches (D-47) ----------------------

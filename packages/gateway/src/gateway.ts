@@ -48,6 +48,7 @@ import { normaliseTags } from './links/tags.js';
 import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { Watcher, isWatchable } from './jobs/watcher.js';
+import { JobBook, InvalidSchedule, TooManyJobs, describeSchedule } from './jobs/job-book.js';
 import { ProjectBook } from './projects/projects.js';
 import { registerProjectTools } from './projects/project-tools.js';
 import { ActivityBook } from './activity/activity.js';
@@ -153,6 +154,8 @@ interface AppDeps {
   engines: EngineRegistry;
   /** So the switcher can show how much window is left before it is spent. */
   governor: QuotaGovernor;
+  /** The owner's own automations (D-49). */
+  jobBook: JobBook;
 }
 
 export class Gateway {
@@ -248,6 +251,8 @@ export class Gateway {
     const proposals = new ProposalBook(store, memory);
     const sessions = new SessionModel(store, { idleExpiryMs: 6 * 60 * 60 * 1000 });
     const trackers = new TrackerBook(store);
+    // The owner's own automations (D-49).
+    const jobBook = new JobBook(store, timezone);
     const reverts = new RevertBook();
 
     const approvals = new ApprovalBook(store, {
@@ -359,6 +364,27 @@ export class Gateway {
       store, approvals, approvalFlow, trackers, memory, proposals, notifier, sync, log, timezone,
       // Polls watched pages through the sandboxed fetcher (D-24, D-49).
       watcher: new Watcher({ trackers, web: new WebFetch(sandbox), notifier }),
+      jobBook,
+      /**
+       * An owner-written automation is an ordinary background turn.
+       *
+       * `trusted` by construction — the prompt is the owner's own words, typed
+       * into their own dashboard, which is exactly the provenance Concerns §11
+       * requires before anything is allowed to pick a model tier.
+       */
+      runCustomJob: async ({ name, prompt }) => {
+        const outcome = await agent.turn({
+          prompt,
+          source: 'automation',
+          // A fresh session each run: a weekly job inheriting last week's
+          // conversation would answer about the wrong week.
+          sessionKey: `automation:${name}:${Date.now()}`,
+          jobProfile: 'digest',
+          taskId: randomUUID(),
+          background: true,
+        });
+        return outcome.ok ? outcome.text : `It did not run: ${outcome.error ?? 'unknown'}`;
+      },
       digestExpression: digestExpression(prefs),
     });
 
@@ -381,7 +407,7 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
       generatedTools, toolGenerator: new ToolGenerator(agent),
-      repos, activities, chats, projects, sync, engines, governor,
+      repos, activities, chats, projects, sync, engines, governor, jobBook,
       workflow: new Workflow({ agent, repos, notifier, store, log }),
     }, actualPortRef);
 
@@ -582,7 +608,7 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, links,
       generatedTools, toolGenerator, repos, projects, activities, chats, sync, workflow,
-      skills, engines, governor,
+      skills, engines, governor, jobBook,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -977,7 +1003,62 @@ export class Gateway {
       trackers: trackers.open().map((t) => ({
         id: t.id, kind: t.kind, what: t.what, dueAt: t.dueAt?.toISOString() ?? null,
       })),
+      // The owner's own, with the schedule in words — a cron expression you
+      // cannot read is one you cannot check (D-49).
+      automations: jobBook.list().map((j) => ({
+        ...j, describes: describeSchedule(j.expression),
+      })),
     }));
+
+    /**
+     * Writing an automation (D-49).
+     *
+     * The five that shipped were hardcoded, so the automate pillar was a page
+     * you read rather than a thing you use. Every refusal below is about the one
+     * property that makes a recurring job different from everything else here:
+     * it spends quota while nobody is watching.
+     */
+    app.post('/api/automations', async (req, reply) => {
+      const body = req.body as { name?: unknown; prompt?: unknown; expression?: unknown } | undefined;
+      try {
+        const job = jobBook.create({
+          name: String(body?.name ?? ''),
+          prompt: String(body?.prompt ?? ''),
+          expression: String(body?.expression ?? ''),
+        });
+        // Live immediately: a scheduler you have to restart to add to is a
+        // config file with extra steps.
+        scheduler.syncCustomJobs();
+        store.appendAudit({ taskId: null, action: 'automation.add', detail: { name: job.name } });
+        return { job: { ...job, describes: describeSchedule(job.expression) } };
+      } catch (err) {
+        const known = err instanceof InvalidSchedule || err instanceof TooManyJobs;
+        return reply.code(400).send({
+          error: known || err instanceof Error ? (err as Error).message : String(err),
+        });
+      }
+    });
+
+    app.patch('/api/automations/:name', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      const body = req.body as { enabled?: unknown } | undefined;
+      if (typeof body?.enabled !== 'boolean') {
+        return reply.code(400).send({ error: 'Say whether it should be on or off.' });
+      }
+      if (!jobBook.setEnabled(name, body.enabled)) {
+        return reply.code(404).send({ error: 'No such automation.' });
+      }
+      scheduler.syncCustomJobs();
+      return { ok: true };
+    });
+
+    app.delete('/api/automations/:name', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      if (!jobBook.remove(name)) return reply.code(404).send({ error: 'No such automation.' });
+      scheduler.syncCustomJobs();
+      store.appendAudit({ taskId: null, action: 'automation.remove', detail: { name } });
+      return { ok: true };
+    });
 
     /**
      * The actions the Jobs page had none of (issue 5).

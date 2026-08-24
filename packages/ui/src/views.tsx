@@ -229,6 +229,105 @@ function when(iso: string | null): string {
  * she holding for me". Merging them would bury a reminder among five crons.
  */
 /**
+ * Writing an automation (D-49).
+ *
+ * Presets rather than a bare cron box. "0 9 * * 1" is not something most people
+ * should have to produce, and the four shapes below cover almost everything a
+ * personal automation actually wants — the expression is still shown, and still
+ * editable, for the case they do not.
+ *
+ * The schedule comes back in words from the server before it is saved, because a
+ * schedule you cannot read is one you cannot check.
+ */
+const SCHEDULE_PRESETS: { label: string; expression: string }[] = [
+  { label: 'Every weekday at 09:00', expression: '0 9 * * 1-5' },
+  { label: 'Every Monday at 09:00', expression: '0 9 * * 1' },
+  { label: 'Every day at 18:00', expression: '0 18 * * *' },
+  { label: 'Every hour', expression: '0 * * * *' },
+];
+
+function AutomationAdd({ onAdded }: { onAdded: () => void }): ReactElement {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [expression, setExpression] = useState(SCHEDULE_PRESETS[0]!.expression);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    setBusy(true);
+    setProblem(null);
+    try {
+      await agenda.addAutomation({ name: name.trim(), prompt: prompt.trim(), expression });
+      setName(''); setPrompt('');
+      setOpen(false);
+      onAdded();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button className="clp-btn clp-btn--secondary clp-btn--sm" type="button" onClick={() => setOpen(true)}>
+        New automation
+      </button>
+    );
+  }
+
+  return (
+    <form className="automation-add" onSubmit={(e) => void submit(e)}>
+      <label className="clp-field">
+        <span className="clp-field__label">Called</span>
+        <input className="clp-input" type="text" value={name} placeholder="week-ahead" autoFocus
+          onChange={(e) => setName(e.target.value)} />
+      </label>
+
+      <label className="clp-field">
+        <span className="clp-field__label">When</span>
+        <select className="clp-input" value={expression} onChange={(e) => setExpression(e.target.value)}>
+          {SCHEDULE_PRESETS.map((p) => (
+            <option key={p.expression} value={p.expression}>{p.label}</option>
+          ))}
+          {/* Anything the presets do not cover stays reachable rather than
+              impossible — the server validates whatever arrives. */}
+          {!SCHEDULE_PRESETS.some((p) => p.expression === expression) && (
+            <option value={expression}>{expression}</option>
+          )}
+        </select>
+      </label>
+
+      <label className="clp-field automation-add__wide">
+        <span className="clp-field__label">Do this</span>
+        <textarea className="clp-input" rows={2} value={prompt}
+          placeholder="Summarise what is due this week and anything I have not replied to."
+          onChange={(e) => setPrompt(e.target.value)} />
+      </label>
+
+      <div className="automation-add__actions">
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit"
+          disabled={busy || !name.trim() || !prompt.trim()}>
+          {busy ? 'Adding…' : 'Add automation'}
+        </button>
+        <button className="clp-btn clp-btn--ghost clp-btn--md" type="button" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+
+      <p className="automation-add__note">
+        It runs in the background, so it defers when quota is spent rather than
+        failing. Ten active at once, and nothing may fire more often than every
+        fifteen minutes.
+      </p>
+      {problem && <p className="clp-field__error automation-add__wide">{problem}</p>}
+    </form>
+  );
+}
+
+/**
  * Setting something to watch, by hand.
  *
  * Three kinds, and the difference is worth showing rather than explaining: a
@@ -419,6 +518,48 @@ export function JobsView(): ReactElement {
                     )}
                   >
                     Run now
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <div className="jobs-head" style={{ marginTop: 'var(--sp-6)' }}>
+        <h3 className="clp-caps section-title">Yours</h3>
+        <AutomationAdd onAdded={reload} />
+      </div>
+
+      {(data.automations ?? []).length === 0 ? (
+        <Empty title="No automations of your own yet">
+          The five above are hers. Write one that does what you would otherwise
+          remember to do — a Monday summary, an evening tidy-up, a weekly check.
+        </Empty>
+      ) : (
+        <table className="clp-table">
+          <thead>
+            <tr><th>Name</th><th>When</th><th>Does</th><th>Last run</th><th /></tr>
+          </thead>
+          <tbody>
+            {(data.automations ?? []).map((a) => (
+              <tr key={a.name} data-off={a.enabled ? undefined : 'true'}>
+                <td className="clp-num">{a.name}</td>
+                {/* In words, not cron. */}
+                <td>{a.describes}</td>
+                <td className="automation-does">{a.prompt}</td>
+                <td className="clp-num">
+                  {a.lastRunAt ? when(a.lastRunAt) : 'not yet'}
+                </td>
+                <td className="automation-actions">
+                  <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
+                    onClick={() => void act(a.name, () => agenda.setAutomationEnabled(a.name, !a.enabled),
+                      a.enabled ? `${a.name} paused.` : `${a.name} resumed.`)}>
+                    {a.enabled ? 'Pause' : 'Resume'}
+                  </button>
+                  <button className="link-remove" type="button" aria-label={`Delete ${a.name}`}
+                    onClick={() => void act(a.name, () => agenda.removeAutomation(a.name), `${a.name} deleted.`)}>
+                    ×
                   </button>
                 </td>
               </tr>

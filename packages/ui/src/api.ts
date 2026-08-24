@@ -156,8 +156,31 @@ export interface RevertHandle {
   id: string; describes: string; state: string; createdAt: string;
 }
 
+/** An automation the owner wrote (D-49). */
+export interface Automation {
+  name: string;
+  expression: string;
+  prompt: string;
+  enabled: boolean;
+  createdAt: string;
+  lastRunAt: string | null;
+  lastResult: string | null;
+  /** The schedule in words — a cron you cannot read is one you cannot check. */
+  describes: string;
+}
+
 export const agenda = {
-  jobs: () => json<{ jobs: ScheduledJob[]; paused: boolean; trackers: Tracker[] }>('/api/jobs'),
+  jobs: () => json<{
+    jobs: ScheduledJob[]; paused: boolean; trackers: Tracker[]; automations?: Automation[];
+  }>('/api/jobs'),
+  addAutomation: (a: { name: string; prompt: string; expression: string }) =>
+    json<{ job: Automation }>('/api/automations', { method: 'POST', body: JSON.stringify(a) }),
+  setAutomationEnabled: (name: string, enabled: boolean) =>
+    json<{ ok: true }>(`/api/automations/${name}`, {
+      method: 'PATCH', body: JSON.stringify({ enabled }),
+    }),
+  removeAutomation: (name: string) =>
+    json<{ ok: true }>(`/api/automations/${name}`, { method: 'DELETE' }),
   setPaused: (paused: boolean) =>
     json<{ paused: boolean }>('/api/jobs/pause', {
       method: 'POST', body: JSON.stringify({ paused }),

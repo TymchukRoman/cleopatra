@@ -813,3 +813,25 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 /* What a watch will and will not tell you, said where it is set up rather than
    discovered when the first one fires. */
 .tracker-add__note { flex-basis: 100%; margin: 0; font-size: 11px; color: var(--text-3); max-width: 78ch; }
+
+/* ── automations the owner writes (D-49) ───────────────────────── */
+
+/* The composer lives inside the section heading's flex row, so it has to claim
+   its own line — otherwise it floats to the right margin opposite the title,
+   which is where a button belongs and a form does not. */
+.jobs-head { flex-wrap: wrap; }
+.jobs-head > .automation-add { flex-basis: 100%; margin-top: var(--sp-3); }
+
+.automation-add { display: grid; grid-template-columns: minmax(160px, 220px) minmax(200px, 280px); gap: var(--sp-3) var(--sp-4); align-items: start; margin-bottom: var(--sp-4); max-width: 760px; }
+.automation-add__wide { grid-column: 1 / -1; }
+.automation-add__actions { grid-column: 1 / -1; display: flex; gap: var(--sp-3); }
+.automation-add__note { grid-column: 1 / -1; margin: 0; font-size: 11px; color: var(--text-3); max-width: 78ch; }
+@media (max-width: 720px) { .automation-add { grid-template-columns: 1fr; } }
+
+/* What it does is the interesting column, so it gets the room and wraps rather
+   than being clipped to an ellipsis nobody can expand. */
+.automation-does { max-width: 42ch; color: var(--text-2); font-size: 13px; }
+.automation-actions { display: flex; gap: var(--sp-2); align-items: center; justify-content: flex-end; }
+/* A paused automation still reads as present — greyed, not hidden, because the
+   reason to look at this table is usually to turn one back on. */
+.clp-table tr[data-off='true'] td { opacity: .5; }
