@@ -66,7 +66,23 @@ export function Chat({ engineReady, conversationId }: {
     void api.list().then(({ conversations }) => setList(conversations)).catch(() => {});
   }
 
-  useEffect(refreshList, []);
+  /**
+   * Open the most recent conversation when none is named.
+   *
+   * Landing on `#/chat` after a reload used to show "Nothing said yet" beside a
+   * sidebar full of conversations — the transcript was kept and then not shown,
+   * which looks exactly like the bug that was just fixed. Every chat application
+   * resumes where you were; this is that.
+   */
+  useEffect(() => {
+    if (conversationId) return;
+    void api.list().then(({ conversations }) => {
+      setList(conversations);
+      const latest = conversations[0];
+      if (latest) go('chat', latest.id);
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId]);
 
   // Opening a conversation from elsewhere — a project page, the palette — is a
   // hash change, not a remount, so the id has to be watched rather than read once.
@@ -268,6 +284,10 @@ export function Chat({ engineReady, conversationId }: {
           )}
 
           {messages.map((m, i) => (
+            // An empty bubble is not a message. The placeholder sits there until
+            // the first token arrives, and rendering it drew a small blank card
+            // above the "thinking" line that read as a glitch.
+            m.role === 'cleopatra' && !m.text ? null : (
             <div className="chat-msg" data-role={m.role} key={i} data-error={m.error ? 'true' : undefined}>
               <div className="chat-msg__text">{m.text}</div>
               {m.meta && <div className="chat-meta">{m.meta}</div>}
@@ -282,6 +302,7 @@ export function Chat({ engineReady, conversationId }: {
                 </button>
               )}
             </div>
+            )
           ))}
 
           {/* What she is doing, while there is no text to show for it yet. */}

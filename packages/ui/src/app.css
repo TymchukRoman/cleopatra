@@ -14,11 +14,18 @@
 .app { display: flex; height: 100vh; overflow: hidden; }
 .app-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .app-content { flex: 1; overflow-y: auto; padding: 28px 32px; background: var(--bg); }
-.app-content > * { max-width: 1120px; margin-inline: auto; }
-/* Chat is the exception to the measure. It is two columns and a compose bar,
-   and centring it inside 1120 leaves a conversation list stranded in the middle
-   of the screen with a window's worth of nothing to its left. */
-.app-content > .chat-layout { max-width: none; }
+
+/* The measure is one wrapper, not every direct child.
+   Centring each child separately meant any element with its own `margin: X 0 Y`
+   — a section title, an activity line — lost the auto margins to a rule of
+   equal specificity later in the cascade, and sat two hundred pixels left of
+   everything around it. Views return fragments, so this has to be a real
+   element rather than a rule on `> *`. */
+.app-measure { max-width: 1120px; margin-inline: auto; }
+/* Chat is the exception. It is two columns and a compose bar, and centring it
+   inside 1120 strands the conversation list in the middle of the screen with a
+   window's worth of nothing to its left. */
+.app-measure:has(> .chat-layout) { max-width: none; height: 100%; }
 
 .brand-word { font-size: 13px; color: var(--text-1); }
 

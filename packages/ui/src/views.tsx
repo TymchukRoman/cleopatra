@@ -228,15 +228,6 @@ export function JobsView(): ReactElement {
   if (error) return <Failed reason={error} />;
   if (!data) return <Failed reason="No answer from the gateway." />;
 
-  /**
-   * One wrapper, not a fragment.
-   *
-   * `.app-content > *` centres each direct child inside the measure, and
-   * `.section-title` sets `margin: X 0 Y` — same specificity, later in the
-   * cascade — which zeroes the auto margins on any heading that is a direct
-   * child. The "Waiting on" heading sat two hundred pixels left of the table
-   * above it for exactly that reason.
-   */
   return (
     <div className="stack">
       {data.paused && (

@@ -225,6 +225,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
         </header>
 
         <main className="app-content">
+          <div className="app-measure">
           {booting && <Loading />}
 
           {!booting && view === 'home' && (
@@ -257,6 +258,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'settings' && summary && (
             <SettingsView caps={caps} summary={summary} onChanged={() => void load()} />
           )}
+          </div>
         </main>
       </div>
 
