@@ -65,7 +65,24 @@ const intervalMs = Number(process.argv[3] ?? 300) * 1000;
 mkdirSync(dirname(LOG), { recursive: true });
 console.log(`soaking http://127.0.0.1:${port} every ${intervalMs / 1000}s -> ${LOG}`);
 
-let lastAt = Date.now();
+/**
+ * The gap is measured from the last probe on record, not from this process.
+ *
+ * Starting the clock at `Date.now()` hides the outage that matters most: the
+ * soak itself stopping. It was found doing exactly that — the log went silent
+ * for 8.6 hours, the script was restarted, and the report cheerfully said
+ * "0 suspend gaps". That is the same blind spot this file exists to catch,
+ * pointed at itself.
+ */
+let lastAt = (() => {
+  try {
+    const lines = readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean);
+    const last = lines.at(-1);
+    return last ? Date.parse(JSON.parse(last).at) : Date.now();
+  } catch {
+    return Date.now();   // no log yet: this is the first probe
+  }
+})();
 
 async function probe() {
   const now = Date.now();

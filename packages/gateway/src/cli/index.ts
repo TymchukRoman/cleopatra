@@ -92,7 +92,19 @@ async function cmdStart(argv: string[]): Promise<void> {
  * `auto` is opt-in because it changes where the owner's words are sent, and that
  * is not a decision to make on someone's behalf by defaulting it on.
  */
-const ENGINE_MODES = ['auto', 'subscription', 'local', 'omniroute'] as const;
+/**
+ * `local` is deliberately absent.
+ *
+ * It was offered, accepted, stored — and then silently fell back to the
+ * subscription, because ollama speaks OpenAI rather than Anthropic and `claude`
+ * cannot be pointed at it the way it can at OmniRoute. A mode that is accepted
+ * and ignored is worse than one that does not exist: it tells the owner their
+ * choice took effect.
+ *
+ * The local model is used in `auto` (it does the judging) and is reachable with
+ * tools by registering it as an OmniRoute provider node.
+ */
+const ENGINE_MODES = ['auto', 'subscription', 'omniroute'] as const;
 
 function cmdEngine(argv: string[]): void {
   const { store } = openSecrets();
