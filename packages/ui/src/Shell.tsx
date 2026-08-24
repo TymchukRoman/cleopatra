@@ -11,6 +11,7 @@ import { LinksView } from './views/LinksView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
+import { EngineSwitch } from './EngineSwitch.js';
 import { ProjectsView } from './views/ProjectsView.js';
 import { ReposView } from './views/ReposView.js';
 import { RepoPage } from './views/RepoPage.js';
@@ -232,6 +233,9 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
               })}
               onSelect={() => go(pendingApprovals > 0 ? 'approvals' : 'home')}
             />
+            {/* Beside the theme toggle, because the moment you want it is the
+                moment you notice the warning on it. */}
+            <EngineSwitch />
             <ThemeToggle />
             <button
               type="button"

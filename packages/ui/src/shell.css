@@ -149,7 +149,7 @@
 /* Marked on the optional ones only. An asterisk on almost every field reads as
    decoration and stops carrying information. */
 .tool-field__optional { color: var(--text-3); font-size: 11px; font-style: italic; }
-.tool-field[data-invalid='true'] .clp-input { border-color: var(--danger-border, var(--border-2)); }
+.tool-field[data-invalid='true'] .clp-input { border-color: var(--danger); }
 .tool-field .clp-field__error { font-size: 12px; }
 
 .tool-inputs { display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -500,17 +500,17 @@
 /* The gold hairline marks a tool call as a step of work, the way a run's steps
    are marked elsewhere. */
 .tx-tool { border-left: 2px solid var(--border-2); padding-left: var(--sp-3); }
-.tx-tool[data-state='done'] { border-left-color: var(--accent-line, var(--border-2)); }
-.tx-tool[data-state='failed'] { border-left-color: var(--danger-border, var(--border-2)); }
+.tx-tool[data-state='done'] { border-left-color: var(--border-gold); }
+.tx-tool[data-state='failed'] { border-left-color: var(--danger); }
 .tx-tool__head { display: flex; align-items: baseline; gap: var(--sp-2); width: 100%; background: none; border: 0; padding: 2px 0; cursor: pointer; text-align: left; font-size: 12px; }
 .tx-tool__head:hover .tx-tool__name { text-decoration: underline; }
 .tx-tool__caret { color: var(--text-3); flex: none; }
 .tx-tool__name { font-family: var(--font-data); color: var(--accent-text); flex: none; }
 .tx-tool__args { flex: 1; min-width: 0; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tx-tool__pending { flex: none; color: var(--text-3); font-style: italic; }
-.tx-tool__failed { flex: none; color: var(--danger-text, var(--text-2)); }
+.tx-tool__failed { flex: none; color: var(--danger); }
 .tx-tool__body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) 0 var(--sp-3); }
-.tx-tool__section { display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
+.tx-tool__section { display: flex; flex-direction: column; gap: var(--sp-2); }
 .tx-tool__label { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; }
 /* Bounded: a returned file is evidence you go and look at, not a thing that
    pushes the conversation off the screen. */
@@ -555,7 +555,7 @@
 .session-list { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 70vh; overflow: auto; }
 .session-list__item { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-3); background: none; border: 1px solid var(--border-2); border-radius: var(--r-sm); cursor: pointer; text-align: left; }
 .session-list__item:hover { background: var(--hover-wash); }
-.session-list__item.is-active { border-color: var(--accent-line, var(--border-1)); }
+.session-list__item.is-active { border-color: var(--border-gold); }
 .session-list__task { font-size: 13px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .session-list__meta { display: flex; align-items: center; gap: var(--sp-2); font-size: 11px; color: var(--text-3); }
 
@@ -566,17 +566,17 @@
 .session__reason { color: var(--text-3); }
 /* The line that used to be missing. `no-work-done` rendering as "done" is the
    whole reported bug, so how a session ended gets its own row. */
-.session__stopped { margin: 0; padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--accent-line, var(--border-1)); font-size: 13px; color: var(--text-2); }
+.session__stopped { margin: 0; padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--border-gold); font-size: 13px; color: var(--text-2); }
 
 .session__turns { display: flex; flex-direction: column; gap: var(--sp-4); }
 /* A turn in a conversation, not a row in a table. */
-.session-turn { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-2); border-radius: var(--r-md, var(--r-sm)); min-width: 0; }
-.session-turn[data-state='failed'] { border-color: var(--danger-border, var(--border-2)); }
-.session-turn[data-state='running'] { border-color: var(--accent-line, var(--border-1)); }
+.session-turn { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-2); border-radius: var(--r-md); min-width: 0; }
+.session-turn[data-state='failed'] { border-color: var(--danger); }
+.session-turn[data-state='running'] { border-color: var(--border-gold); }
 .session-turn__who { display: flex; align-items: baseline; gap: var(--sp-2); }
 .session-turn__role { font-size: 12px; color: var(--accent-text); font-family: var(--font-data); }
 .session-turn__state { font-size: 11px; color: var(--text-3); font-style: italic; }
-.session-turn__state.is-bad { color: var(--danger-text, var(--text-2)); }
+.session-turn__state.is-bad { color: var(--danger); }
 .session-turn__body { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .session-turn__brief { font-size: 12px; color: var(--text-3); }
 .session-turn__brief summary { cursor: pointer; }
@@ -597,3 +597,39 @@
 
 /* A control that starts unattended work has to say that it started it. */
 .jobs-note { margin: 0 0 var(--sp-3); font-size: 13px; color: var(--text-2); }
+
+
+/* ── the engine switch (D-09 as amended) ───────────────────────── */
+
+/* The header holds the only popup that opens *out* of it, so it has to sit
+   above the content it overlaps. Without this the menu rendered correctly and
+   was painted under the page — every option present in the DOM, and "Local"
+   impossible to click, which is the one thing the control exists for. Set here
+   rather than in the design system, which is vendored (D-45). */
+.clp-topbar { position: relative; z-index: 20; }
+
+.engine-switch { position: relative; }
+.engine-switch__button { display: inline-flex; align-items: center; gap: var(--sp-2); background: none; border: 1px solid var(--border-2); border-radius: var(--r-sm); padding: 4px 10px; cursor: pointer; color: var(--text-2); font-size: 12px; }
+.engine-switch__button:hover { color: var(--text-1); background: var(--hover-wash); }
+/* A dot, never a percentage: the API reports a status and a reset time and no
+   remaining-quota number, and inventing one is the mistake being undone. */
+.engine-switch__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.engine-switch__button[data-pressure='spent'] { border-color: var(--danger); }
+.engine-switch__button[data-pressure='spent'] .engine-switch__dot { background: var(--danger); }
+
+.engine-switch__menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 320px; padding: var(--sp-3); background: var(--surface); border: 1px solid var(--border-1); border-radius: var(--r-md); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: var(--sp-3); }
+.engine-switch__note { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+.engine-switch__note.is-bad { color: var(--danger); }
+
+.engine-switch__windows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.engine-switch__windows li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); font-size: 11px; color: var(--text-3); }
+.engine-switch__windows li[data-status='allowed_warning'] { color: var(--warn); }
+.engine-switch__windows li[data-status='rejected'] { color: var(--danger); }
+
+.engine-switch__options { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border-2); padding-top: var(--sp-3); }
+.engine-switch__option { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); width: 100%; background: none; border: 0; border-radius: var(--r-sm); padding: 6px 8px; cursor: pointer; text-align: left; font-size: 13px; color: var(--text-1); }
+.engine-switch__option:hover:not(:disabled) { background: var(--hover-wash); }
+.engine-switch__option.is-active { background: var(--surface-2); }
+.engine-switch__option:disabled { color: var(--text-3); cursor: not-allowed; }
+/* What it costs, on the control that spends it. */
+.engine-switch__cost { flex: none; font-size: 11px; color: var(--text-3); }

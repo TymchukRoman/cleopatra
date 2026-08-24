@@ -24,7 +24,7 @@ with Docker Desktop providing the sandbox tier (D-01, D-02).
  │  │ sched/      croner — timezone-aware, DST-correct            │  │
  │  │ router/     model + effort selection (cheap, bounded)       │  │
  │  │ runner/     spawns `claude -p`, parses stream-json          │  │
- │  │ quota/      rolling-window governor, reserve floor          │  │
+ │  │ quota/      per-window governor; warns, refuses on rejected │  │
  │  │ tiers/      tier engine · approval store · audit ledger     │  │
  │  │ store/      better-sqlite3, WAL, single writer              │  │
  │  │ sync/       simple-git + age → private GitHub repo          │  │
@@ -303,7 +303,7 @@ cleopatra/
 │   │       ├── sched/          croner jobs, quiet hours, DST
 │   │       ├── router/         model + effort selection
 │   │       ├── runner/         claude CLI spawn, stream-json parse
-│   │       ├── quota/          window governor, reserve floor
+│   │       ├── quota/          per-window governor; warns, refuses on rejected
 │   │       ├── tiers/          tier engine, approvals, audit
 │   │       ├── sandbox/        dockerode lifecycle, 3 images
 │   │       ├── memory/         stores, proposals, dreaming job
@@ -383,7 +383,7 @@ The point of this table is that none of these live in a prompt.
 | Slash commands bypass the model | Blueprint §2 | `channels/commands.ts` — dispatched pre-runner, works when the model is down |
 | Tier 3 needs exact-payload approval | Concerns §7, D-03 | `tiers/engine.ts` — the runner cannot emit a tier-3 effect, only an approval request |
 | Scoped tools, default deny | Concerns §7 | `runner/profiles.ts` builds `--allowedTools` per profile; no profile grants bare `Bash` |
-| Quota reserve floor | D-09 | `quota/governor.ts` — checked before dequeue, not inside the task |
+| Quota warn-not-block | D-09 | `quota/governor.ts` — per-window; only `rejected` refuses. Local engine skips it entirely (`agent.ts`) |
 | Turn / token / wall-clock caps | D-08, D-29 | `runner/` — counted while parsing `stream-json` and enforced by killing the child; **there is no `--max-turns` flag to lean on** |
 | No GUI automation | D-26 | Absence of any UI-automation dependency; host control is `child_process` only, and a lockfile check can assert it stays that way |
 | Browser holds no credentials | D-24 | `cleo-browser` image ships a throwaway profile and no credential mount; nothing writes a session into it |

@@ -49,6 +49,14 @@ export interface EngineConfig {
    * still works, straight against ollama.
    */
   localShimUrl?: string | null;
+  /**
+   * Whether anything answered on `ollamaUrl` at the last probe.
+   *
+   * `undefined` means "not asked yet", which is not the same as "not there" —
+   * treating an unprobed engine as broken would grey the switch out on every
+   * boot, before the first probe has had a chance to run.
+   */
+  ollamaReachable?: boolean | null;
 }
 
 export class UnknownEngine extends Error {
@@ -99,6 +107,28 @@ export const LOCAL_CAPS = {
   wallClockMs: 15 * 60_000,
 } as const;
 
+/**
+ * Does a run on this engine draw on Anthropic's rolling windows?
+ *
+ * The local engine does not — it is the owner's own GPU — so the quota governor
+ * must not hold it back. Checking quota before choosing the engine made the one
+ * sensible response to a pressured window ("run it locally tonight") impossible,
+ * which is exactly when someone reaches for it.
+ */
+export function spendsClaudeQuota(engine: EngineName): boolean {
+  return engine !== 'local';
+}
+
+/**
+ * Where ollama listens, unless told otherwise.
+ *
+ * Defaulted rather than left to `ollama.baseUrl`, which nobody sets: the switch
+ * offered "Local model — unconfigured" on a machine with ollama running and
+ * `claude-local` already working from a terminal. A loopback port is not a
+ * credential, so defaulting it costs nothing D-39 protects.
+ */
+export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
+
 /** Where the owner's `claude-local` puts the no-think shim. */
 export const DEFAULT_LOCAL_SHIM_URL = 'http://127.0.0.1:11435';
 
@@ -112,25 +142,31 @@ export const DEFAULT_LOCAL_SHIM_URL = 'http://127.0.0.1:11435';
  *
  * A shim that is not there is not an error. It costs speed, not correctness.
  */
-export async function detectLocalShim(
+export async function probeLocalEngine(
   config: EngineConfig,
-  options: { url?: string; fetchImpl?: typeof fetch } = {},
-): Promise<boolean> {
+  options: { shimUrl?: string; fetchImpl?: typeof fetch } = {},
+): Promise<void> {
   if (!config.ollamaUrl) {
     config.localShimUrl = null;
-    return false;
+    config.ollamaReachable = null;
+    return;
   }
 
-  const url = options.url ?? DEFAULT_LOCAL_SHIM_URL;
   const doFetch = options.fetchImpl ?? fetch;
-  try {
-    const res = await doFetch(`${url}/v1/models`, { signal: AbortSignal.timeout(3_000) });
-    config.localShimUrl = res.ok ? url : null;
-    return res.ok;
-  } catch {
-    config.localShimUrl = null;
-    return false;
-  }
+  const answers = async (base: string): Promise<boolean> => {
+    try {
+      const res = await doFetch(`${base}/v1/models`, { signal: AbortSignal.timeout(3_000) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
+  // Both, every time: the shim and ollama are separate processes and either can
+  // come and go while Cleopatra is running.
+  const shimUrl = options.shimUrl ?? DEFAULT_LOCAL_SHIM_URL;
+  config.ollamaReachable = await answers(config.ollamaUrl);
+  config.localShimUrl = await answers(shimUrl) ? shimUrl : null;
 }
 
 class SubscriptionEngine implements Engine {
@@ -241,6 +277,20 @@ class LocalEngine implements Engine {
   capability(): CapabilityState {
     if (!this.config.ollamaUrl) {
       return { status: 'unconfigured', needs: ['ollama.baseUrl'], setupHref: '/connections/engines' };
+    }
+    /**
+     * A configured URL is not a running model.
+     *
+     * Reporting `ready` for a port with nothing behind it moved the failure from
+     * a greyed-out menu entry to a run that dies mid-turn — much further from
+     * the person who could start ollama. `undefined` is "not probed yet" and
+     * stays optimistic; only a probe that came back empty says otherwise.
+     */
+    if (this.config.ollamaReachable === false) {
+      return {
+        status: 'degraded',
+        reason: `ollama is not answering on ${this.config.ollamaUrl} — start it, and this turns on by itself`,
+      };
     }
     return { status: 'ready' };
   }

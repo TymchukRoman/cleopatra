@@ -23,7 +23,7 @@ import { SteerableRun } from '../jobs/steering.js';
 import { assemblePrompt, timeLine } from './context.js';
 import { classify } from '../router/classifier.js';
 import type { LocalModel } from '../engines/local.js';
-import type { EngineRegistry, EngineName } from '../engines/engine.js';
+import { spendsClaudeQuota, type EngineRegistry, type EngineName } from '../engines/engine.js';
 import { resolveRunOptions, type RunOptionsChoice } from '../router/run-options.js';
 
 /**
@@ -167,7 +167,22 @@ export class Agent {
    * regardless — a caller that forgets must not be the thing standing between a
    * spent window and another run.
    */
-  admit(background: boolean): { admit: boolean; reason?: string | undefined } {
+  admit(
+    background: boolean,
+    engine?: EngineName,
+  ): { admit: boolean; reason?: string | undefined; warning?: string | undefined } {
+    /**
+     * Which engine this would run on, if the caller did not say.
+     *
+     * The channel pipeline admits before it routes and has no engine in hand, so
+     * it would otherwise be judged against Claude's window while the owner had
+     * switched everything to local. Reading the standing setting here is the
+     * same answer `turn` will reach a moment later.
+     */
+    const resolved = engine ?? this.pickEngine(
+      this.deps.store.getSetting('engine.mode') ?? 'subscription',
+    );
+    if (!spendsClaudeQuota(resolved)) return { admit: true };
     return this.deps.governor.admit({ background });
   }
 
@@ -203,9 +218,23 @@ export class Agent {
     const profile = req.profile ?? chooseProfile(req.prompt, req.jobProfile);
     const agent = selectSubAgent(req.jobProfile);
 
-    // Quota before anything is spent. Owner chat survives pressure; background
-    // work defers, and says that it is deferring (D-09).
-    const admission = deps.governor.admit({ background: req.background ?? false });
+    /**
+     * Which engine answers — decided BEFORE the quota check, on purpose.
+     *
+     * The governor guards Anthropic's rolling windows, and a local run draws on
+     * none of them: it is the owner's own GPU. Checking quota first meant a
+     * window under pressure held back local work too, which made the one
+     * sensible response to a pressured window — "run it on qwen tonight" —
+     * impossible. The check now applies to the engine that actually spends.
+     */
+    const mode = deps.store.getSetting('engine.mode') ?? 'subscription';
+    const requested = (req.options?.engine ?? mode) as string;
+    const engineName: EngineName = this.pickEngine(requested);
+    // Owner chat and background work alike run while any headroom is left; only
+    // an exhausted window refuses, and it says so (D-09 as amended). One path
+    // for both callers, so the queue and the runner cannot disagree.
+    const admission = this.admit(req.background ?? false, engineName);
+
     if (!admission.admit) {
       return {
         ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
@@ -230,7 +259,6 @@ export class Agent {
      * already knows what it is, and classifying a tool result would be handing
      * routing to whatever that tool read.
      */
-    const mode = deps.store.getSetting('engine.mode') ?? 'subscription';
     const ownerAuthored = req.source === 'webchat' || req.source.startsWith('channel:');
     const verdict = mode === 'auto' && ownerAuthored && req.jobProfile === null
       ? await classify(deps.localModel, { text: req.prompt, trusted: true })
@@ -248,20 +276,8 @@ export class Agent {
     });
     const declaredForProfile = deps.tools.qualifiedNames(profile);
 
-    /**
-     * Which engine answers.
-     *
-     * `auto` still means Claude — the classifier chooses a model *tier*, not a
-     * provider. What changed is that `local` is now a real answer: ollama serves
-     * an Anthropic-compatible endpoint, so the same `claude` binary drives
-     * qwen3:14b with the same MCP tools and the same ceilings (issue 4).
-     *
-     * The owner's per-turn choice wins over the standing setting, and an engine
-     * that is not ready is not chosen — picking one that cannot answer would
-     * turn a preference into a failed run.
-     */
-    const requested = (req.options?.engine ?? mode) as string;
-    const engineName: EngineName = this.pickEngine(requested);
+    // Chosen above, before the quota check. `auto` still means Claude — the
+    // classifier picks a model *tier*, not a provider.
     const engineEnv = deps.engines.get(engineName).env();
 
     /**
@@ -386,7 +402,7 @@ export class Agent {
       return {
         ok: true,
         text: text || (awaitingApproval ? '' : '(no answer)'),
-        notice: this.compose(fallback.notice, awaitingApproval, result),
+        notice: this.compose(fallback.notice, awaitingApproval, result, admission.warning),
         profile,
         turns: result.numTurns,
         tokens: result.totalTokens,
@@ -448,9 +464,15 @@ export class Agent {
     void result;
   }
 
-  private compose(fallbackNotice: string, awaitingApproval: boolean, result: RunResult): string {
+  private compose(
+    fallbackNotice: string, awaitingApproval: boolean, result: RunResult,
+    quotaWarning?: string | undefined,
+  ): string {
     const parts: string[] = [];
     if (fallbackNotice) parts.push(fallbackNotice);
+    // Said on the reply it applies to, rather than only on a banner somewhere
+    // else. Pressure that is never mentioned is pressure nobody acts on.
+    if (quotaWarning) parts.push(quotaWarning);
     if (awaitingApproval) parts.push('I need your approval before I can finish this — the card is above.');
     // A ceiling is not a failure, but silence about one reads as a bad answer.
     if (result.stoppedBy === 'max_turns') parts.push('(I hit my turn ceiling for this task and stopped there.)');

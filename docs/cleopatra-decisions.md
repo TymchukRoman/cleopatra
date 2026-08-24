@@ -257,7 +257,7 @@ in concerns §7 and §11.
 
 ---
 
-### D-09 — The quota governor reserves headroom for the human **[resolved]**
+### D-09 — The quota governor warns, and only exhaustion refuses **[resolved]**
 
 **Decision.** Cleopatra and the owner draw from the same rolling usage windows.
 The governor therefore:
@@ -283,6 +283,52 @@ D-08 it is the *only* budget that exists, so it needs a mechanism.
 > guess. Token counts are also fully available under subscription auth
 > (`input`/`output`/`cache_creation`/`cache_read`), so the fallback to turns and
 > wall-clock alone is not needed.
+
+**Amended 2026-08-24 — the reserve floor is withdrawn.**
+
+The bullet above says the floor "is computed against a real timestamp". It was
+not computed at all. `reserveFraction` existed in the interface, the constructor
+and the message string, and in **no comparison anywhere** — and it could not have
+been in one: `rate_limit_event` carries a status and a reset time, and *no
+remaining-quota number* to take 30% of. The percentage was decoration describing
+a mechanism that was never built.
+
+What actually happened was binary: any status other than a clean `allowed`
+stopped every background run. The owner found it at 89% of the weekly window,
+told to wait thirteen hours with a tenth of the week unspent, by a message
+claiming a reserve calculation that did not exist.
+
+So the decision is now:
+
+- **Warn while there is headroom; refuse only when there is none.** `rejected` is
+  the sole state that stops anything, because it is the only one where the next
+  call fails regardless of what the governor decides.
+- **`allowed_warning` is said, not enforced.** It rides on the reply it applies
+  to and on the engine switch, and nothing is held back.
+- **Windows are tracked separately** by `rateLimitType`. `observe` assigned to a
+  single `latest`, so `five_hour` and `seven_day` overwrote each other and the
+  governor budgeted against whichever event arrived last — being at 73% of one
+  and 89% of the other is the ordinary case, and only one was ever visible.
+- **No percentage appears in any message**, because there is no number behind one.
+
+The old floor existed to stop an overnight run eating the owner's morning. That
+concern is real, and it is now answered by choice rather than by refusal: the
+local engine draws on no Claude window at all, `agent.ts` skips the governor
+entirely for it, and the owner switches manually from the top bar.
+
+**Manual, deliberately.** Cleopatra does not fail over to qwen3:14b on her own —
+a 14B model with a 40k context silently answering because a window was tight
+would change the quality of every reply without anyone deciding to. The switch is
+the owner's, and it says what each engine costs.
+
+**Costs.**
+- A determined overnight run can now spend a window down to `rejected`, where the
+  old behaviour would have stopped it at the first warning. That is the trade the
+  owner asked for, and the warning is what makes it a choice rather than a
+  surprise.
+- Without a remaining-quota number there is no way to be cleverer than this. If
+  the CLI ever reports one, proportional throttling becomes possible; until then,
+  any threshold would be invented.
 
 ---
 
@@ -1242,10 +1288,10 @@ a planner that answers in prose has its answer become the first worker's
 instruction rather than ending the run.
 
 **Costs.**
-- Multi-agent runs are background work, so the quota governor's reserve floor
-  defers them under pressure (D-09). That is deliberate — a long agent chain is
-  exactly what the reserve protects — but it means a workflow can pause mid-way
-  and has to say so rather than looking failed.
+- Multi-agent runs are background work. Since D-09 was amended they run under
+  pressure and pause only on an exhausted window — but a pause is still possible,
+  and it has to say so rather than looking failed. Pinning the run to the local
+  engine avoids it entirely.
 - Handoffs are capped, and so is how much work one plan may create. A planner
   asked for "everything" could otherwise open twenty frontier runs at once, which
   is a week of quota in a minute.

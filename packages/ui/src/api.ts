@@ -279,6 +279,26 @@ export const runOptions = {
   get: () => json<RunOptionsCatalog>('/api/run-options'),
 };
 
+/** Which engine answers, and how much of the window is left (D-09 as amended). */
+export interface EngineState {
+  mode: string;
+  engines: { id: string; label: string; state: string; spendsQuota: boolean }[];
+  quota: {
+    windows: { type: string; status: string; resetsAt: number | null; isUsingOverage: boolean }[];
+    /** Pressure worth saying. Present alongside headroom — nothing is blocked. */
+    warning: string | null;
+    /** True only when a window is genuinely spent. */
+    blocked: boolean;
+    reason: string | null;
+  };
+}
+
+export const engine = {
+  get: () => json<EngineState>('/api/engine'),
+  set: (mode: string) =>
+    json<{ mode: string }>('/api/engine', { method: 'PUT', body: JSON.stringify({ mode }) }),
+};
+
 export interface Repo {
   id: string; name: string; root: string; addedAt: string;
 }

@@ -431,11 +431,13 @@ version of this section was one.
   must never be able to influence routing upward — routing inputs come from the
   task metadata you control, not from untrusted text being processed.
 - **Per-run caps** (§7) plus a **quota governor** enforced before dequeue, not
-  inside the task: it tracks consumption per rolling window, projects exhaustion, and
-  holds a **reserve floor** (default 30% of the window) that background work may not
-  touch. Past the floor, scheduled and heartbeat tasks queue while owner-initiated
-  chat still runs — and she says so in chat. Silent deferral is indistinguishable
-  from a bug. (D-09)
+  inside the task: it reads window state per `rateLimitType` from the CLI's own
+  `rate_limit_event`. It **warns while there is headroom and refuses only on
+  `rejected`** — the reserve floor was withdrawn on 2026-08-24 because it was never
+  computed, and a message claiming one was worse than none. An exhausted window
+  queues background work and refuses owner chat, because the next call would fail
+  regardless — and she says so in chat. Silent deferral is indistinguishable from a
+  bug. (D-09)
 - **Model tiering, self-decided.** Routing/classification and small talk land on a
   small fast model; the frontier model is reserved for jobs that earn it — with
   Cleopatra making that call per task under the guardrails above. This is the single
@@ -642,7 +644,7 @@ Before the first unattended overnight run:
 - [ ] Windows Service supervision with restart backoff; named-mutex single-instance
       lock; watchdog heartbeat; idempotent job handling
 - [ ] **Power plan forbids sleep and hibernate**, asserted by `cleo doctor`
-- [ ] Quota governor live: reserve floor enforced before dequeue, deferrals announced
+- [ ] Quota governor live: per-window state read before dequeue, warnings and deferrals announced
       in chat, anomaly alert on tokens/turns, circuit breaker on repeated failure
 - [ ] Grader iterations counted into window consumption, not hidden inside job totals
 - [ ] Audit ledger append-only (trigger + `O_APPEND` mirror) and daily digest

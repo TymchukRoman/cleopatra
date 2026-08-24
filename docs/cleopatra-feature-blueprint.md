@@ -290,10 +290,14 @@ has no host-execution tool bound to it *at all*. (→ Concerns §7; Decisions D-
     frontier model and burn the week's quota. (→ Concerns §11)
 - **Quota governance, not cost accounting.** On a subscription there is no per-task
   price, so the governor works in units that exist: consumption per rolling window,
-  turns, tokens, wall-clock, tasks per window. It holds a **reserve floor** — a
-  default 30% of the window that background work may not touch — so an enthusiastic
-  overnight run cannot rate-limit the owner's morning. Past the floor, scheduled and
-  heartbeat tasks queue while owner-initiated chat still runs, and **she says so in
+  turns, tokens, wall-clock, tasks per window. It **warns while there is headroom
+  and refuses only when a window is spent** (D-09 as amended, 2026-08-24 — the
+  reserve floor was withdrawn because it was never computed: the CLI reports a
+  status and a reset time, and no remaining-quota number to take a share of). The
+  concern it existed for — an overnight run rate-limiting the owner's morning — is
+  answered by choice instead: the local engine spends no window at all, and the
+  owner switches to it manually. Only an exhausted window queues anything, and
+  **she says so in
   chat when she defers something**: silent deferral is indistinguishable from a bug.
   (→ Decisions D-08, D-09; Concerns §11)
 - **Claude-first fallback chain.** Claude Code is primary (subscription-authed on

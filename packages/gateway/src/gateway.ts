@@ -35,7 +35,9 @@ import { TaskQueue } from './queue/queue.js';
 import { TelegramAdapter } from './channels/telegram.js';
 import { DiscordAdapter } from './channels/discord.js';
 import { SandboxRuntime } from './sandbox/runtime.js';
-import { EngineRegistry, detectLocalShim, type EngineConfig } from './engines/engine.js';
+import {
+  EngineRegistry, probeLocalEngine, DEFAULT_OLLAMA_URL, type EngineConfig,
+} from './engines/engine.js';
 import { LinkBook } from './links/links.js';
 import { ToolExecutor } from './tools-creator/execute.js';
 import { GeneratedTools } from './tools-creator/registry.js';
@@ -148,6 +150,8 @@ interface AppDeps {
   workflow: Workflow;
   /** So the run-options picker offers only engines that could answer (issue 3). */
   engines: EngineRegistry;
+  /** So the switcher can show how much window is left before it is spent. */
+  governor: QuotaGovernor;
 }
 
 export class Gateway {
@@ -213,21 +217,25 @@ export class Gateway {
     const engineConfig: EngineConfig = {
       omnirouteUrl: secrets.get('omniroute.baseUrl'),
       omnirouteToken: secrets.get('omniroute.token'),
-      ollamaUrl: secrets.get('ollama.baseUrl'),
+      // Defaulted to where ollama listens. Nobody sets this secret, and the
+      // engine switch offering "unconfigured" on a machine already running
+      // `claude-local` is the wrong answer to a question nobody asked.
+      ollamaUrl: secrets.get('ollama.baseUrl') ?? DEFAULT_OLLAMA_URL,
       localShimUrl: null,
     };
     const engines = new EngineRegistry(engineConfig);
-    // Once now, and again on a timer: the owner starts the shim by running
-    // `claude-local` in a terminal, which can happen long after Cleopatra booted.
-    void detectLocalShim(engineConfig);
-    const shimTimer = setInterval(() => void detectLocalShim(engineConfig), 60_000);
+    // Once now, and again on a timer: ollama and the shim are separate processes
+    // the owner starts from a terminal, which can happen long after Cleopatra
+    // booted — and stop again just as easily.
+    void probeLocalEngine(engineConfig);
+    const shimTimer = setInterval(() => void probeLocalEngine(engineConfig), 60_000);
     // Never the reason the process stays alive.
     shimTimer.unref();
     const omniroute = new OmniRoute({
       baseUrl: secrets.get('omniroute.baseUrl'),
       token: secrets.get('omniroute.token'),
     });
-    const localModel = new LocalModel({ baseUrl: secrets.get('ollama.baseUrl') });
+    const localModel = new LocalModel({ baseUrl: engineConfig.ollamaUrl });
     const links = new LinkBook({ store, model: localModel, web: new WebFetch(sandbox) });
     const projects = new ProjectBook(store, links);
 
@@ -322,8 +330,15 @@ export class Gateway {
       },
     });
 
+    /**
+     * Held rather than inlined: the engine switch reads window state from the
+     * same governor the runner feeds, so the number on screen is the number the
+     * decision was made with.
+     */
+    const governor = new QuotaGovernor();
+
     const agent = new Agent({
-      store, bus, grants, tools: toolRegistry, governor: new QuotaGovernor({ reserveFraction: 0.3 }),
+      store, bus, grants, tools: toolRegistry, governor,
       sessions, memory, skills, approvals, log, timezone,
       gatewayPort: () => actualPortRef.value,
       mcpEntrypoint: MCP_SERVER_ENTRYPOINT,
@@ -363,7 +378,7 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
       generatedTools, toolGenerator: new ToolGenerator(agent),
-      repos, activities, chats, projects, sync, engines,
+      repos, activities, chats, projects, sync, engines, governor,
       workflow: new Workflow({ agent, repos, notifier, store, log }),
     }, actualPortRef);
 
@@ -564,7 +579,7 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, links,
       generatedTools, toolGenerator, repos, projects, activities, chats, sync, workflow,
-      skills, engines,
+      skills, engines, governor,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -1294,6 +1309,67 @@ export class Gateway {
      * from `inputs` with her own components. `code` is included because the owner
      * is entitled to read what they are about to run.
      */
+    /**
+     * The engine switch, and how much window is left (D-09 as amended).
+     *
+     * One endpoint for both because they are one decision: the reason to switch
+     * to the local model is that the Claude window is nearly spent, and a
+     * switcher that cannot show you that is a setting rather than a control.
+     */
+    app.get('/api/engine', async () => {
+      const windows = governor.windows();
+      const decision = agent.admit(false);
+
+      return {
+        mode: store.getSetting('engine.mode') ?? 'subscription',
+        engines: (['claude-subscription', 'omniroute', 'local'] as const).map((name) => ({
+          id: name,
+          label: engines.get(name).label,
+          state: engines.get(name).capability().status,
+          /** Whether choosing this one spends the windows below. */
+          spendsQuota: name !== 'local',
+        })),
+        quota: {
+          windows: windows.map((w) => ({
+            type: w.rateLimitType,
+            status: w.status,
+            resetsAt: w.resetsAt,
+            isUsingOverage: w.isUsingOverage,
+          })),
+          // Present while there is pressure and headroom; nothing is held back.
+          warning: decision.warning ?? null,
+          // True only when a window is genuinely spent.
+          blocked: !decision.admit,
+          reason: decision.reason ?? null,
+        },
+      };
+    });
+
+    app.put('/api/engine', async (req, reply) => {
+      const body = req.body as { mode?: unknown } | undefined;
+      const mode = typeof body?.mode === 'string' ? body.mode : '';
+      const allowed = ['auto', 'subscription', 'claude-subscription', 'omniroute', 'local'];
+      if (!allowed.includes(mode)) {
+        return reply.code(400).send({ error: `"${mode}" is not an engine I have.` });
+      }
+
+      // Refused rather than accepted-and-ignored: silently falling back to the
+      // subscription would leave the switch reading "Local" while every run went
+      // to Claude, which is the opposite of what someone flips it for.
+      if (mode === 'local' && engines.get('local').capability().status !== 'ready') {
+        return reply.code(400).send({
+          error: 'The local model is not reachable — start ollama, then switch.',
+        });
+      }
+      if (mode === 'omniroute' && engines.get('omniroute').capability().status !== 'ready') {
+        return reply.code(400).send({ error: 'OmniRoute is not reachable.' });
+      }
+
+      store.setSetting('engine.mode', mode);
+      store.appendAudit({ taskId: null, action: 'engine.mode', detail: { mode } });
+      return { mode };
+    });
+
     app.get('/api/tools', async () => ({ tools: generatedTools.list() }));
 
     /**
