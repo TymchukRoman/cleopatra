@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { api, type Cartouche as CartoucheData } from './api.js';
-import { Empty, Loading, Failed, useResource } from './views.js';
+import { Empty, Loading, Failed, useResource } from './views/shared.js';
 
 /**
  * The cartouche — the most important object in the product (Design §2, §8).

@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { repos as api, type WorkflowRecord, type WorkflowStep } from '../api.js';
-import { Loading, Empty, Failed, useResource } from '../views.js';
+import { Loading, Empty, Failed, useResource } from './shared.js';
 import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js';
 import { Transcript } from '../Transcript.js';
 import { go } from '../nav.js';

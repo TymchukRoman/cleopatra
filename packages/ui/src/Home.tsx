@@ -3,7 +3,7 @@ import { go } from './nav.js';
 import { ORB_WORDS, orbState } from './design/Orb.js';
 import { Brain } from './design/Brain.js';
 import { useActivities } from './activity.js';
-import { useResource } from './views.js';
+import { useResource } from './views/shared.js';
 import { agenda } from './api.js';
 import type { CapabilityReport, Health, Summary, Activity } from './api.js';
 

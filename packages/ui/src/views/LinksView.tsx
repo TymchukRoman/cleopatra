@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { links as api, type LinkRecord } from '../api.js';
-import { Loading, Empty, Failed, useResource } from '../views.js';
+import { Loading, Empty, Failed, useResource } from './shared.js';
 import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js';
 
 /**

@@ -3,7 +3,7 @@ import {
   projects as api, links as linksApi, conversations as chatApi,
   type ProjectFact,
 } from '../api.js';
-import { Loading, Failed, useResource } from '../views.js';
+import { Loading, Failed, useResource } from './shared.js';
 import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js';
 import { go } from '../nav.js';
 

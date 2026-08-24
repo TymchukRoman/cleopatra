@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { repos as api, NeedsRepository } from '../api.js';
-import { Loading, Empty, Failed, useResource } from '../views.js';
+import { Loading, Empty, Failed, useResource } from './shared.js';
 import { go } from '../nav.js';
 
 /**

@@ -3,7 +3,7 @@ import {
   tools as api, FieldErrors,
   type GeneratedTool, type ToolInputSpec, type ToolRunResult,
 } from '../api.js';
-import { Loading, Failed, useResource } from '../views.js';
+import { Loading, Failed, useResource } from './shared.js';
 import { go } from '../nav.js';
 
 /**
