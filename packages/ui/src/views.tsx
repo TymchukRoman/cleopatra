@@ -329,7 +329,14 @@ function ProfileEditor({ document: doc, onSaved }: {
   document: MemoryDocument; onSaved: () => void;
 }): ReactElement {
   const [draft, setDraft] = useState(doc.content ?? '');
-  const [editing, setEditing] = useState(false);
+  /**
+   * Open when there is nothing in it.
+   *
+   * An empty document behind a disclosure triangle is an empty state that
+   * hides the one action it exists to offer. Once there is something written,
+   * the disclosure is right: it is a document to consult, not a form.
+   */
+  const [editing, setEditing] = useState(!(doc.content ?? '').trim());
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -370,6 +377,8 @@ function ProfileEditor({ document: doc, onSaved }: {
         <span className="clp-field__label">{doc.name}</span>
         <textarea
           className="clp-input" rows={14} value={draft}
+          placeholder={'Who you are, how you work, what you want her to assume. '
+            + 'Written by you, read by her, and never edited by her.'}
           onChange={(e) => setDraft(e.target.value)}
         />
       </label>
