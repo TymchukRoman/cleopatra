@@ -12,7 +12,7 @@ import type { ReactElement } from 'react';
  * different size, so the two sets never look interchangeable.
  */
 
-function Motif({ children, size = 24 }: { children: React.ReactNode; size?: number }): ReactElement {
+function Motif({ children, size = 24 }: { children: React.ReactNode; size?: number | undefined }): ReactElement {
   return (
     <svg
       width={size}

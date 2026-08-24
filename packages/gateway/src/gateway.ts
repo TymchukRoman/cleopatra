@@ -40,8 +40,12 @@ import { LinkBook } from './links/links.js';
 import { ToolExecutor } from './tools-creator/execute.js';
 import { GeneratedTools } from './tools-creator/registry.js';
 import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
+import { RepoBook, NotARepository } from './repos/repos.js';
+import { registerRepoTools } from './repos/repo-tools.js';
 import { ProjectBook } from './projects/projects.js';
-import { registerProjectTools } from './projects/project-tools.js';
+import { ActivityBook } from './activity/activity.js';
+import { describeStep } from './activity/describe.js';
+import { ChatBook } from './chat/chat.js';
 import { Workflow } from './agents/workflow.js';
 import { WebFetch } from './mcp/fetch-tool.js';
 import { OmniRoute } from './engines/omniroute.js';
@@ -51,7 +55,7 @@ import { SessionModel } from './memory/sessions.js';
 import { ProposalBook } from './memory/proposals.js';
 import { SkillLibrary } from './quality/skills.js';
 import { TrackerBook } from './jobs/followups.js';
-import { resolveSync } from './sync/storage-sync.js';
+import { resolveSync, type StorageSync } from './sync/storage-sync.js';
 import { Agent } from './agent/agent.js';
 import { ApprovalFlow } from './agent/approval-flow.js';
 import { Scheduler } from './agent/scheduler.js';
@@ -125,7 +129,11 @@ interface AppDeps {
   links: LinkBook;
   generatedTools: GeneratedTools;
   toolGenerator: ToolGenerator;
+  repos: RepoBook;
   projects: ProjectBook;
+  activities: ActivityBook;
+  chats: ChatBook;
+  sync: StorageSync;
   workflow: Workflow;
 }
 
@@ -163,6 +171,21 @@ export class Gateway {
     const sandbox = new SandboxRuntime();
     const sync = resolveSync(secrets, options.stateDir);
 
+    /**
+     * The activity ledger, and the two books that hang off it.
+     *
+     * Created early because almost everything after this point wants to narrate
+     * itself into it. The sweep is the first thing it does: a row still saying
+     * `running` after a restart is describing a process that no longer exists,
+     * and a spinner that never resolves is a worse lie than "this died".
+     */
+    const activities = new ActivityBook(store);
+    const swept = store.failStaleActivities('The gateway restarted before this finished.');
+    if (swept > 0) log.info({ swept }, 'cleared activities left running by a restart');
+
+    const chats = new ChatBook(store);
+    chats.pruneEmpty();
+
     // Engines (D-42). Every one of these is optional and reports a state rather
     // than throwing, so a fresh clone with no ollama and no router still starts.
     const engines = new EngineRegistry({
@@ -176,6 +199,7 @@ export class Gateway {
     });
     const localModel = new LocalModel({ baseUrl: secrets.get('ollama.baseUrl') });
     const links = new LinkBook({ store, model: localModel, web: new WebFetch(sandbox) });
+    const projects = new ProjectBook(store, links);
 
     // Memory lives beside the database, as plaintext markdown: it is the tier that
     // goes to git in the clear, so its history has to be reviewable as diffs (D-06).
@@ -218,11 +242,11 @@ export class Gateway {
     });
     const loadedTools = generatedTools.load();
 
-    // Registered repositories (D-44). Project tools go through the same tier
+    // Registered repositories (D-44). Repo tools go through the same tier
     // engine as host_exec — there is no separate git tool by design.
-    const projects = new ProjectBook(store);
-    registerProjectTools({
-      registry: toolRegistry, projects, reverts, approvals, store,
+    const repos = new RepoBook(store);
+    registerRepoTools({
+      registry: toolRegistry, repos, reverts, approvals, store,
       onApprovalRaised: (id) => { void approvalFlow?.deliver(id); },
     });
 
@@ -296,8 +320,8 @@ export class Gateway {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
       generatedTools, toolGenerator: new ToolGenerator(agent),
-      projects,
-      workflow: new Workflow({ agent, projects, notifier, store, log }),
+      repos, activities, chats, projects, sync,
+      workflow: new Workflow({ agent, repos, notifier, store, log }),
     }, actualPortRef);
 
     const port = options.port ?? 8787;
@@ -496,7 +520,7 @@ export class Gateway {
     const {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, links,
-      generatedTools, toolGenerator, projects, workflow,
+      generatedTools, toolGenerator, repos, projects, activities, chats, sync, workflow,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -700,7 +724,10 @@ export class Gateway {
               if (socket.readyState === 1) socket.send(JSON.stringify({ type, data }));
             };
 
-            let frame: { prompt?: unknown; steer?: unknown; stop?: unknown } = {};
+            let frame: {
+              prompt?: unknown; steer?: unknown; stop?: unknown;
+              conversationId?: unknown; projectId?: unknown;
+            } = {};
             try {
               frame = JSON.parse(raw.toString());
             } catch { return; /* malformed frame — ignore rather than crash the socket */ }
@@ -719,24 +746,87 @@ export class Gateway {
             const prompt = String(frame.prompt ?? '');
             if (!prompt.trim()) return;
 
+            /**
+             * Which conversation this belongs to.
+             *
+             * The client names one; if it does not, or names one that has been
+             * deleted, a new one is opened rather than the message being dropped.
+             * Losing what someone just typed is the least forgivable bug a chat
+             * can have.
+             */
+            let conversation = typeof frame.conversationId === 'string'
+              ? chats.get(frame.conversationId)
+              : null;
+            if (!conversation) {
+              conversation = chats.open({
+                surface: 'web',
+                projectId: typeof frame.projectId === 'string' ? frame.projectId : null,
+              });
+              send('conversation', conversation);
+            }
+
+            // Written down BEFORE the run. A turn that crashes must still leave
+            // the question in the transcript — otherwise the reload shows an
+            // answer to nothing, or nothing at all.
+            chats.record(conversation.id, { role: 'owner', text: prompt });
+
             const taskId = randomUUID();
             currentTask = taskId;
+
+            const activity = activities.start({
+              kind: 'chat',
+              label: prompt.slice(0, 80),
+              projectId: conversation.projectId,
+            });
 
             const outcome = await agent.turn({
               prompt,
               source: 'webchat',
-              sessionKey: 'chat:web',
+              // One session per conversation. The old code used a single global
+              // key, so a second conversation silently resumed the first.
+              sessionKey: conversation.sessionKey,
               jobProfile: null,
               taskId,
               onDelta: (text) => send('delta', text),
-              onRouted: (d) => send('routed', d),
+              onRouted: (d) => {
+                send('routed', d);
+                activities.step(activity.id, `Thinking with ${d.model}`);
+                send('step', { text: `Thinking with ${d.model}` });
+              },
+              onStep: (step) => {
+                // "Reading a page" beats a blank pane for forty seconds, which
+                // is what a tool-using turn looked like before (issue 7).
+                const text = describeStep(step);
+                activities.step(activity.id, text);
+                send('step', { text });
+              },
             });
             currentTask = null;
 
             if (!outcome.ok) {
-              send('error', outcome.error ?? 'That did not work.');
+              const error = outcome.error ?? 'That did not work.';
+              activities.fail(activity.id, error);
+              chats.record(conversation.id, {
+                role: 'cleopatra', text: error, meta: { error: true },
+              });
+              send('error', error);
               return;
             }
+
+            const meta = {
+              turns: outcome.turns,
+              tokens: outcome.tokens,
+              stoppedBy: outcome.stoppedBy,
+              profile: outcome.profile,
+              notice: outcome.notice,
+              awaitingApproval: outcome.awaitingApproval,
+            };
+            chats.record(conversation.id, { role: 'cleopatra', text: outcome.text, meta });
+            activities.finish(activity.id, {
+              detail: `${outcome.turns} turn${outcome.turns === 1 ? '' : 's'}, ` +
+                `${outcome.tokens.toLocaleString()} tokens.`,
+              ref: conversation.id,
+            });
 
             send('done', {
               // The assembled text as well as the deltas. A run that used tools
@@ -744,12 +834,8 @@ export class Gateway {
               // a UI built only on deltas then shows an empty answer — which
               // looks like a failure and is not one.
               text: outcome.text,
-              notice: outcome.notice,
-              profile: outcome.profile,
-              awaitingApproval: outcome.awaitingApproval,
-              stoppedBy: outcome.stoppedBy,
-              turns: outcome.turns,
-              tokens: outcome.tokens,
+              conversationId: conversation.id,
+              ...meta,
             });
           })();
         });
@@ -980,19 +1066,52 @@ export class Gateway {
      * fail in half a dozen ordinary ways. It never fails the request: an
      * unclassifiable link is still filed, under `unsorted`.
      */
-    app.get('/api/links', async () => ({ links: links.list() }));
+    app.get('/api/links', async (req) => {
+      const q = req.query as { projectId?: string };
+      return { links: links.list(q.projectId ? { projectId: q.projectId } : {}) };
+    });
 
+    /**
+     * Filing a link is a background activity (issues 7 and 8).
+     *
+     * It fetches a page in a container and asks a local model about it, which is
+     * seconds on a good day and a stalled tab on a bad one. The URL is validated
+     * synchronously — a typo deserves an immediate refusal, not a card that
+     * fails ten seconds later — and everything slow happens after the reply.
+     */
     app.post('/api/links', async (req, reply) => {
-      const body = req.body as { url?: unknown; label?: unknown } | undefined;
-      const url = typeof body?.url === 'string' ? body.url : '';
+      const body = req.body as { url?: unknown; label?: unknown; projectId?: unknown } | undefined;
+      const url = typeof body?.url === 'string' ? body.url.trim() : '';
       const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim() : undefined;
+      const projectId = typeof body?.projectId === 'string' ? body.projectId : null;
       if (!url) return reply.code(400).send({ error: 'A link needs a URL.' });
 
+      let host: string;
       try {
-        return { link: await links.add({ url, ...(label ? { label } : {}) }) };
-      } catch (err) {
-        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return reply.code(400).send({ error: `${parsed.protocol} is not a scheme Cleopatra will open.` });
+        }
+        host = parsed.host;
+      } catch {
+        return reply.code(400).send({ error: `"${url}" is not a URL I can open.` });
       }
+
+      const activity = activities.run(
+        { kind: 'link.add', label: `Filing ${host}`, projectId },
+        async (report) => {
+          const link = await links.add({
+            url, ...(label ? { label } : {}), projectId, onStep: report,
+          });
+          return {
+            detail: link.classified
+              ? `Filed under ${link.category} as ${link.service}.`
+              : 'Could not read the page — filed under unsorted.',
+            ref: link.id,
+          };
+        },
+      );
+      return { activity };
     });
 
     app.delete('/api/links/:id', async (req, reply) => {
@@ -1010,24 +1129,38 @@ export class Gateway {
      */
     app.get('/api/tools', async () => ({ tools: generatedTools.list() }));
 
+    /**
+     * Writing a tool takes minutes, so it cannot live inside the request.
+     *
+     * This was the exact complaint: hit "Add tool", reload before it finished,
+     * and the work died with the socket. It now runs as an activity — the reply
+     * is the record, the generation continues, and the page picks it back up
+     * from the feed (issue 8).
+     */
     app.post('/api/tools', async (req, reply) => {
       const body = req.body as { request?: unknown } | undefined;
       const request = typeof body?.request === 'string' ? body.request.trim() : '';
       if (!request) return reply.code(400).send({ error: 'Describe what the tool should do.' });
 
-      try {
-        const spec = await toolGenerator.generate({
-          request,
-          taskId: randomUUID(),
-          existing: generatedTools.list().map((t) => t.name),
-        });
-        // Saved only after it parses. A tool with a plausible name and a broken
-        // program is worse than none: it looks finished until it is needed.
-        return { tool: generatedTools.save(spec) };
-      } catch (err) {
-        if (err instanceof GenerationFailed) return reply.code(422).send({ error: err.message });
-        return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
-      }
+      const activity = activities.run(
+        { kind: 'tool.generate', label: request.slice(0, 80) },
+        async (report) => {
+          report('Working out what it needs');
+          const spec = await toolGenerator.generate({
+            request,
+            taskId: randomUUID(),
+            existing: generatedTools.list().map((t) => t.name),
+            onStep: report,
+          });
+
+          report(`Checking ${spec.name} over`);
+          // Saved only after it parses. A tool with a plausible name and a broken
+          // program is worse than none: it looks finished until it is needed.
+          const saved = generatedTools.save(spec);
+          return { detail: `${saved.name} is ready.`, ref: saved.name };
+        },
+      );
+      return { activity };
     });
 
     app.post('/api/tools/:name/run', async (req, reply) => {
@@ -1046,12 +1179,23 @@ export class Gateway {
           : (raw as string | number);
       }
 
+      // Recorded as an activity as well as returned. A tool run is short enough
+      // to await, but it still belongs in "what happened today".
+      const activity = activities.start({ kind: 'tool.run', label: `Running ${name}` });
       const result = await generatedTools.run(name, values);
       store.appendAudit({
         taskId: null, action: 'tool.run',
         detail: { tool: name, ok: result.ok, durationMs: result.durationMs },
       });
-      return { result };
+
+      if (result.ok) {
+        activities.finish(activity.id, {
+          detail: `Done in ${(result.durationMs / 1000).toFixed(1)}s.`, ref: name,
+        });
+      } else {
+        activities.fail(activity.id, result.error ?? 'It did not run.');
+      }
+      return { result, activityId: activity.id };
     });
 
     /** The result of a run, handed back as a download. */
@@ -1073,24 +1217,108 @@ export class Gateway {
     });
 
     /**
-     * Projects and multi-agent runs (D-44).
+     * Registered repositories and multi-agent runs (D-44).
      *
-     * A workflow is started and awaited: it is minutes of work, and the alternative
-     * — returning an id and making the UI poll — hides failures behind a spinner
-     * that never resolves. The notifier tells the owner either way.
+     * A workflow now runs as an activity rather than being awaited inside the
+     * request: it is minutes of work, and holding an HTTP connection open for
+     * minutes means a reload cancels it. The activity is both the progress and
+     * the thing that keeps it alive (issue 8).
      */
-    app.get('/api/projects', async () => ({
-      projects: projects.list(),
+    app.get('/api/repos', async () => ({
+      repos: repos.list(),
       workflows: workflow.list(),
     }));
 
-    app.post('/api/projects', async (req, reply) => {
-      const body = req.body as { name?: unknown; root?: unknown } | undefined;
+    app.post('/api/repos', async (req, reply) => {
+      const body = req.body as { name?: unknown; root?: unknown; initialise?: unknown } | undefined;
       const root = typeof body?.root === 'string' ? body.root.trim() : '';
-      if (!root) return reply.code(400).send({ error: 'A project needs a path.' });
+      if (!root) return reply.code(400).send({ error: 'A repository needs a path on this machine.' });
 
       try {
-        return { project: projects.add({ name: String(body?.name ?? ''), root }) };
+        return {
+          repo: repos.add({
+            name: String(body?.name ?? ''),
+            root,
+            initialise: body?.initialise === true,
+          }),
+        };
+      } catch (err) {
+        // A folder that is not yet a repository is not a dead end, it is a
+        // question. Say so in a way the UI can turn into a button.
+        if (err instanceof NotARepository) {
+          return reply.code(400).send({ error: err.message, canInitialise: err.canInitialise });
+        }
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    app.delete('/api/repos/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!repos.remove(id)) return reply.code(404).send({ error: 'No such repository.' });
+      return { ok: true };
+    });
+
+    app.post('/api/repos/:id/work', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = req.body as { task?: unknown } | undefined;
+      const task = typeof body?.task === 'string' ? body.task.trim() : '';
+      if (!task) return reply.code(400).send({ error: 'Say what the agents should do.' });
+
+      const repo = repos.get(id);
+      if (!repo) return reply.code(404).send({ error: 'No such repository.' });
+
+      const activity = activities.run(
+        { kind: 'workflow', label: `${repo.name}: ${task.slice(0, 80)}` },
+        async (report) => {
+          const result = await workflow.run({ repoId: id, task, onStep: report });
+          return {
+            detail: result.stoppedBy
+              ? `Stopped: ${result.stoppedBy.replace(/-/g, ' ')}.`
+              : `Finished after ${result.handoffs} handoff${result.handoffs === 1 ? '' : 's'}.`,
+            ref: result.id,
+          };
+        },
+      );
+      return { activity };
+    });
+
+    // ---- projects: the workspace ----------------------------------------------
+
+    app.get('/api/projects', async () => ({ projects: projects.list() }));
+
+    app.get('/api/projects/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const page = projects.page(id);
+      if (!page) return reply.code(404).send({ error: 'No such project.' });
+      // The repos that could still be attached, so the page never asks twice.
+      return { ...page, availableRepos: repos.list() };
+    });
+
+    app.post('/api/projects', async (req, reply) => {
+      const body = req.body as { name?: unknown; summary?: unknown } | undefined;
+      try {
+        return {
+          project: projects.create({
+            name: String(body?.name ?? ''),
+            summary: String(body?.summary ?? ''),
+          }),
+        };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    app.patch('/api/projects/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = req.body as { name?: unknown; summary?: unknown; state?: unknown } | undefined;
+      try {
+        return {
+          project: projects.update(id, {
+            ...(typeof body?.name === 'string' ? { name: body.name } : {}),
+            ...(typeof body?.summary === 'string' ? { summary: body.summary } : {}),
+            ...(typeof body?.state === 'string' ? { state: body.state } : {}),
+          }),
+        };
       } catch (err) {
         return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
       }
@@ -1102,17 +1330,161 @@ export class Gateway {
       return { ok: true };
     });
 
-    app.post('/api/projects/:id/work', async (req, reply) => {
+    app.post('/api/projects/:id/repos', async (req, reply) => {
       const { id } = req.params as { id: string };
-      const body = req.body as { task?: unknown } | undefined;
-      const task = typeof body?.task === 'string' ? body.task.trim() : '';
-      if (!task) return reply.code(400).send({ error: 'Say what the agents should do.' });
-
+      const body = req.body as { repoId?: unknown } | undefined;
       try {
-        return { workflow: await workflow.run({ projectId: id, task }) };
+        projects.attachRepo(id, String(body?.repoId ?? ''));
+        return { ok: true };
       } catch (err) {
         return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
       }
+    });
+
+    app.delete('/api/projects/:id/repos/:repoId', async (req, reply) => {
+      const { id, repoId } = req.params as { id: string; repoId: string };
+      if (!projects.detachRepo(id, repoId)) return reply.code(404).send({ error: 'Not attached.' });
+      return { ok: true };
+    });
+
+    app.post('/api/projects/:id/facts', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = req.body as Record<string, unknown> | undefined;
+      try {
+        return {
+          fact: projects.remember(id, {
+            kind: String(body?.['kind'] ?? 'note'),
+            title: String(body?.['title'] ?? ''),
+            body: String(body?.['body'] ?? ''),
+            source: 'owner',
+          } as never),
+        };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    app.delete('/api/projects/:id/facts/:factId', async (req, reply) => {
+      const { factId } = req.params as { factId: string };
+      if (!projects.forget(factId)) return reply.code(404).send({ error: 'No such note.' });
+      return { ok: true };
+    });
+
+    // ---- conversations ---------------------------------------------------------
+
+    app.get('/api/conversations', async (req) => {
+      const q = req.query as { projectId?: string };
+      return { conversations: chats.list(q.projectId ? { projectId: q.projectId } : {}) };
+    });
+
+    app.get('/api/conversations/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const conversation = chats.get(id);
+      if (!conversation) return reply.code(404).send({ error: 'No such conversation.' });
+      return { conversation, messages: chats.messages(id) };
+    });
+
+    app.post('/api/conversations', async (req, reply) => {
+      const body = req.body as { projectId?: unknown } | undefined;
+      try {
+        return {
+          conversation: chats.open({
+            surface: 'web',
+            projectId: typeof body?.projectId === 'string' ? body.projectId : null,
+          }),
+        };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    app.patch('/api/conversations/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = req.body as { title?: unknown } | undefined;
+      if (!chats.rename(id, String(body?.title ?? ''))) {
+        return reply.code(400).send({ error: 'A conversation needs a title.' });
+      }
+      return { ok: true };
+    });
+
+    app.delete('/api/conversations/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!chats.remove(id)) return reply.code(404).send({ error: 'No such conversation.' });
+      return { ok: true };
+    });
+
+    // ---- activities: what is happening, and what happened ----------------------
+
+    app.get('/api/activities', async () => ({
+      activities: activities.list(),
+      // Seven days of counts for the sparkline on Home. Real telemetry, with a
+      // source the owner can click through to (D-19).
+      history: store.activityCountsByDay(7),
+    }));
+
+    /**
+     * The live feed.
+     *
+     * Server-sent events rather than a websocket: this is strictly one-way, and
+     * SSE reconnects by itself, which is exactly what a dashboard left open on a
+     * second monitor overnight needs.
+     *
+     * Registered before `/api/activities/:id` on purpose. Fastify's router would
+     * otherwise be free to read "stream" as an id.
+     */
+    app.get('/api/activities/stream', async (req, reply) => {
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        // A proxy that buffers turns a live feed into a batch delivered at the end.
+        'X-Accel-Buffering': 'no',
+      });
+
+      const write = (activity: unknown): void => {
+        reply.raw.write(`data: ${JSON.stringify(activity)}\n\n`);
+      };
+      // Replay what is already going, so a page opened mid-flight is not blank.
+      for (const activity of activities.list(20).reverse()) write(activity);
+
+      const unsubscribe = activities.subscribe(write);
+      // A comment frame stops an intermediary closing an idle connection.
+      const heartbeat = setInterval(() => reply.raw.write(': keepalive\n\n'), 25_000);
+
+      req.raw.on('close', () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+      // Never resolves: the reply IS the stream, and returning would end it.
+      await new Promise(() => {});
+    });
+
+    app.get('/api/activities/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const activity = activities.get(id);
+      if (!activity) return reply.code(404).send({ error: 'No such activity.' });
+      return { activity };
+    });
+
+    /**
+     * Back up now (issue 1).
+     *
+     * Backups were nightly-only, so configuring one produced no visible effect
+     * until 3 a.m. — indistinguishable from it not working at all. This is the
+     * button that proves it, and it reports the real reason when it fails.
+     */
+    app.post('/api/backup', async () => {
+      const activity = activities.run({ kind: 'backup', label: 'Backing up' }, async (report) => {
+        report(sync.kind === 'git' ? 'Staging documents' : 'Checking what is configured');
+        const result = await sync.push('Backup, on request');
+        store.setSetting('backup.last', JSON.stringify({
+          at: new Date().toISOString(), pushed: result.pushed, reason: result.reason,
+        }));
+        // A push that changed nothing is a success with nothing to say rather
+        // than a failure — but it still has to say which of the two it was.
+        return { detail: result.reason };
+      });
+      return { activity };
     });
 
     app.get('/api/secrets', async () => ({

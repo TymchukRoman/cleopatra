@@ -1,4 +1,5 @@
 import { ToolSpec, generationBrief } from './spec.js';
+import { describeStep } from '../activity/describe.js';
 import { extractJson } from '../engines/local.js';
 import type { Agent } from '../agent/agent.js';
 
@@ -28,6 +29,8 @@ export interface GenerateOptions {
   taskId: string;
   /** Names already taken, so the model does not propose a collision. */
   existing: string[];
+  /** Narration, so "Add tool" is not four silent minutes (issue 7). */
+  onStep?: (text: string) => void;
 }
 
 export class ToolGenerator {
@@ -57,6 +60,7 @@ export class ToolGenerator {
       taskId: options.taskId,
       profile: 'host-work',
       background: false,
+      onStep: (step) => options.onStep?.(describeStep(step)),
     });
 
     if (!outcome.ok) throw new GenerationFailed(outcome.error ?? 'the run did not finish');

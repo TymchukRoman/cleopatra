@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { links as api, type LinkRecord } from '../api.js';
 import { Loading, Empty, Failed, useResource } from '../views.js';
+import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js';
 
 /**
  * Quick links (`ideas.md` §8).
@@ -11,6 +12,10 @@ import { Loading, Empty, Failed, useResource } from '../views.js';
  * Icons are named glyphs drawn here, never images fetched from the link itself.
  * The schema makes anything else impossible upstream; this is where that becomes
  * visible.
+ *
+ * Filing happens in the background and is narrated (issues 7 and 8): opening a
+ * page in a container and asking a model about it is seconds on a good day, and
+ * before this the form simply sat there with a disabled button.
  */
 
 const GLYPH: Record<string, string> = {
@@ -39,26 +44,28 @@ function group(all: LinkRecord[]): [string, LinkRecord[]][] {
 
 export function LinksView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => api.list());
+  const { ofKind } = useActivities();
   const [url, setUrl] = useState('');
   const [label, setLabel] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+
+  // The list refreshes when the filing finishes, wherever it was started from.
+  useActivityOutcome(pending, () => reload());
 
   async function add(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!url.trim() || busy) return;
+    if (!url.trim()) return;
 
-    setBusy(true);
     setProblem(null);
     try {
-      await api.add(url.trim(), label.trim() || undefined);
+      const { activity } = await api.add(url.trim(), label.trim() || undefined);
+      setPending(activity.id);
       setUrl('');
       setLabel('');
-      reload();
     } catch (err) {
+      // A bad URL is refused synchronously — a typo deserves an answer now.
       setProblem(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -76,11 +83,14 @@ export function LinksView(): ReactElement {
         <input className="clp-input" type="text" value={label} placeholder="Label (optional)"
           onChange={(e) => setLabel(e.target.value)} aria-label="Label"
         />
-        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={busy || !url.trim()}>
-          {busy ? 'Filing…' : 'Add'}
+        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!url.trim()}>
+          Add
         </button>
       </form>
       {problem && <p className="clp-field__error">{problem}</p>}
+
+      {/* Everything being filed right now, whichever tab asked for it. */}
+      {ofKind('link.add').slice(0, 4).map((a) => <ActivityLine activity={a} key={a.id} />)}
 
       {loading && <Loading />}
       {error && <Failed reason={error} />}

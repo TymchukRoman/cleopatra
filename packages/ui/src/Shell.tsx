@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { DESTINATIONS, currentView, go, grouped, type ViewId } from './nav.js';
-import { api, Unauthorized, type CapabilityReport, type Health, type Summary } from './api.js';
+import { DESTINATIONS, currentRoute, go, grouped, type ViewId } from './nav.js';
+import {
+  api, activities as activityApi, Unauthorized,
+  type CapabilityReport, type Health, type Summary,
+} from './api.js';
 import { Icon } from './design/icons.js';
 import { ThemeToggle } from './ThemeToggle.js';
 import { Home } from './Home.js';
 import { LinksView } from './views/LinksView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ProjectsView } from './views/ProjectsView.js';
+import { ReposView } from './views/ReposView.js';
 import { Capabilities } from './Capabilities.js';
 import { TasksView, LogsView, JobsView, MemoryView, Loading } from './views.js';
 import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
+import { Orb, orbState } from './design/Orb.js';
+import { ActivityFeed, useActivities } from './activity.js';
 
 /**
  * The Control UI shell.
@@ -25,14 +31,14 @@ import { Chat } from './Chat.js';
  * mouse.
  */
 
-function useHashView(): ViewId {
-  const [view, setView] = useState<ViewId>(() => currentView());
+function useHashRoute(): { view: ViewId; id: string | null } {
+  const [route, setRoute] = useState(() => currentRoute());
   useEffect(() => {
-    const onHash = (): void => setView(currentView());
+    const onHash = (): void => setRoute(currentRoute());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  return view;
+  return route;
 }
 
 function Palette({ onClose }: { onClose: () => void }): ReactElement {
@@ -89,8 +95,9 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
   );
 }
 
-export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
-  const view = useHashView();
+function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
+  const { view, id: routeId } = useHashRoute();
+  const { running } = useActivities();
   const [health, setHealth] = useState<Health | null>(null);
   const [caps, setCaps] = useState<CapabilityReport[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -98,6 +105,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
   const [booting, setBooting] = useState(true);
   const [taskCount, setTaskCount] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [history, setHistory] = useState<{ day: string; count: number }[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -114,6 +122,9 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
       // invisible from every screen except its own.
       const a = await api.approvals().catch(() => ({ approvals: [] }));
       setPendingApprovals(a.approvals.length);
+
+      const feed = await activityApi.list().catch(() => null);
+      if (feed) setHistory(feed.history);
     } catch (err) {
       if (err instanceof Unauthorized) onSignedOut();
     } finally {
@@ -189,6 +200,18 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
           </div>
 
           <div className="clp-topbar__side">
+            {/* The small instance of the orb (Design §2): same state as Home's,
+                and a link to whatever it currently reflects. */}
+            <Orb
+              size={22}
+              state={orbState({
+                online: health?.ok ?? false,
+                pendingApprovals,
+                running: running.length,
+                failed: summary?.failed ?? 0,
+              })}
+              onSelect={() => go(pendingApprovals > 0 ? 'approvals' : 'home')}
+            />
             <ThemeToggle />
             <button
               type="button"
@@ -211,16 +234,21 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
               caps={caps}
               taskCount={taskCount}
               pendingApprovals={pendingApprovals}
+              history={history}
               onChanged={() => void load()}
             />
           )}
 
           {!booting && view === 'chat' && (
-            <Chat engineReady={caps.some((c) => c.id === 'engine.claude' && c.state.status === 'ready')} />
+            <Chat
+              engineReady={caps.some((c) => c.id === 'engine.claude' && c.state.status === 'ready')}
+              conversationId={routeId}
+            />
           )}
           {!booting && view === 'approvals' && <Approvals />}
           {!booting && view === 'tools' && <ToolsView />}
-          {!booting && view === 'projects' && <ProjectsView />}
+          {!booting && view === 'projects' && <ProjectsView id={routeId} />}
+          {!booting && view === 'repos' && <ReposView />}
           {!booting && view === 'tasks' && <TasksView />}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'memory' && <MemoryView caps={caps} />}
@@ -234,5 +262,20 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElemen
 
       {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
     </div>
+  );
+}
+
+/**
+ * One activity feed for the whole app.
+ *
+ * Wrapped here rather than per view: a second `EventSource` would be a second
+ * connection replaying the same backlog, and views that mount and unmount as
+ * you navigate would each reconnect. Work outlives a view, so its feed has to.
+ */
+export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
+  return (
+    <ActivityFeed>
+      <ShellBody onSignedOut={onSignedOut} />
+    </ActivityFeed>
   );
 }

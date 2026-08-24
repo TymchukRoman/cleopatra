@@ -56,7 +56,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // Registered repositories (D-44). Reachable only from host-work, which is
       // the profile that already executes on this machine — adding them changes
       // where it may act, not whether it may.
-      'project_list', 'project_read', 'project_search', 'project_write', 'project_exec',
+      'repo_list', 'repo_read', 'repo_search', 'repo_write', 'repo_exec',
     ],
     network: 'full',
   },

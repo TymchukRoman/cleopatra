@@ -104,15 +104,19 @@ export const agenda = {
 
 export interface LinkRecord {
   id: string; url: string; label: string | null; title: string;
-  category: string; service: string; icon: string; classified: boolean; addedAt: string;
+  category: string; service: string; icon: string; classified: boolean;
+  projectId: string | null; addedAt: string;
 }
 
 export const links = {
-  list: () => json<{ links: LinkRecord[] }>('/api/links'),
-  add: (url: string, label?: string) =>
-    json<{ link: LinkRecord }>('/api/links', {
+  list: (projectId?: string) =>
+    json<{ links: LinkRecord[] }>(`/api/links${projectId ? `?projectId=${projectId}` : ''}`),
+  // Answers with the activity, not the link: filing involves a container and a
+  // model, and the page follows it on the feed rather than holding the socket.
+  add: (url: string, label?: string, projectId?: string) =>
+    json<{ activity: Activity }>('/api/links', {
       method: 'POST',
-      body: JSON.stringify({ url, ...(label ? { label } : {}) }),
+      body: JSON.stringify({ url, ...(label ? { label } : {}), ...(projectId ? { projectId } : {}) }),
     }),
   remove: (id: string) => json<{ ok: true }>(`/api/links/${id}`, { method: 'DELETE' }),
 };
@@ -142,16 +146,16 @@ export interface ToolRunResult {
 export const tools = {
   list: () => json<{ tools: GeneratedTool[] }>('/api/tools'),
   create: (request: string) =>
-    json<{ tool: GeneratedTool }>('/api/tools', { method: 'POST', body: JSON.stringify({ request }) }),
+    json<{ activity: Activity }>('/api/tools', { method: 'POST', body: JSON.stringify({ request }) }),
   run: (name: string, values: Record<string, unknown>) =>
-    json<{ result: ToolRunResult }>(`/api/tools/${name}/run`, {
+    json<{ result: ToolRunResult; activityId: string }>(`/api/tools/${name}/run`, {
       method: 'POST', body: JSON.stringify({ values }),
     }),
   remove: (name: string) => json<{ ok: true }>(`/api/tools/${name}`, { method: 'DELETE' }),
   resultUrl: (name: string, runId: string) => `/api/tools/${name}/result/${runId}`,
 };
 
-export interface Project {
+export interface Repo {
   id: string; name: string; root: string; addedAt: string;
 }
 
@@ -161,20 +165,169 @@ export interface WorkflowStep {
 }
 
 export interface WorkflowRecord {
-  id: string; projectId: string; task: string;
+  id: string; repoId: string; task: string;
   state: 'planning' | 'running' | 'done' | 'failed' | 'stopped';
   steps: WorkflowStep[]; stoppedBy: string | null; createdAt: string;
 }
 
-export const projects = {
-  list: () => json<{ projects: Project[]; workflows: WorkflowRecord[] }>('/api/projects'),
-  add: (root: string, name?: string) =>
-    json<{ project: Project }>('/api/projects', {
-      method: 'POST', body: JSON.stringify({ root, name }),
-    }),
-  remove: (id: string) => json<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE' }),
+/**
+ * A folder that is not yet a repository comes back as a question rather than a
+ * dead end, so the view can offer to make one instead of only reporting a no.
+ */
+export class NeedsRepository extends Error {
+  constructor(message: string, readonly canInitialise: boolean) {
+    super(message);
+    this.name = 'NeedsRepository';
+  }
+}
+
+async function addRepo(root: string, name?: string, initialise?: boolean): Promise<{ repo: Repo }> {
+  const res = await fetch('/api/repos', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ root, name, initialise }),
+  });
+  if (res.status === 401) throw new Unauthorized();
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText })) as
+      { error?: string; canInitialise?: boolean };
+    if (typeof body.canInitialise === 'boolean') {
+      throw new NeedsRepository(body.error ?? 'Not a repository.', body.canInitialise);
+    }
+    throw new Error(body.error ?? res.statusText);
+  }
+  return res.json() as Promise<{ repo: Repo }>;
+}
+
+export const repos = {
+  list: () => json<{ repos: Repo[]; workflows: WorkflowRecord[] }>('/api/repos'),
+  add: addRepo,
+  remove: (id: string) => json<{ ok: true }>(`/api/repos/${id}`, { method: 'DELETE' }),
   work: (id: string, task: string) =>
-    json<{ workflow: WorkflowRecord & { handoffs: number } }>(`/api/projects/${id}/work`, {
+    json<{ activity: Activity }>(`/api/repos/${id}/work`, {
       method: 'POST', body: JSON.stringify({ task }),
     }),
+};
+
+// ---- projects: the workspace -------------------------------------------------
+
+export interface Project {
+  id: string; name: string; summary: string; state: string;
+  createdAt: string; updatedAt: string;
+}
+
+export interface ProjectFact {
+  id: string; projectId: string; kind: string; title: string; body: string;
+  source: 'owner' | 'cleopatra'; createdAt: string; updatedAt: string;
+}
+
+export interface Conversation {
+  id: string; title: string; surface: string; projectId: string | null;
+  sessionKey: string; messages: number; createdAt: string; updatedAt: string;
+}
+
+export interface ProjectPage {
+  project: Project;
+  repos: { id: string; name: string; root: string }[];
+  links: LinkRecord[];
+  facts: ProjectFact[];
+  conversations: Conversation[];
+  availableRepos: Repo[];
+}
+
+export const projects = {
+  list: () => json<{ projects: Project[] }>('/api/projects'),
+  page: (id: string) => json<ProjectPage>(`/api/projects/${id}`),
+  create: (name: string, summary?: string) =>
+    json<{ project: Project }>('/api/projects', {
+      method: 'POST', body: JSON.stringify({ name, summary }),
+    }),
+  update: (id: string, patch: { name?: string; summary?: string; state?: string }) =>
+    json<{ project: Project }>(`/api/projects/${id}`, {
+      method: 'PATCH', body: JSON.stringify(patch),
+    }),
+  remove: (id: string) => json<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE' }),
+  attachRepo: (id: string, repoId: string) =>
+    json<{ ok: true }>(`/api/projects/${id}/repos`, {
+      method: 'POST', body: JSON.stringify({ repoId }),
+    }),
+  detachRepo: (id: string, repoId: string) =>
+    json<{ ok: true }>(`/api/projects/${id}/repos/${repoId}`, { method: 'DELETE' }),
+  remember: (id: string, fact: { kind: string; title: string; body: string }) =>
+    json<{ fact: ProjectFact }>(`/api/projects/${id}/facts`, {
+      method: 'POST', body: JSON.stringify(fact),
+    }),
+  forget: (id: string, factId: string) =>
+    json<{ ok: true }>(`/api/projects/${id}/facts/${factId}`, { method: 'DELETE' }),
+};
+
+// ---- conversations -----------------------------------------------------------
+
+export interface ChatMessage {
+  id: string; conversationId: string;
+  role: 'owner' | 'cleopatra';
+  text: string;
+  meta: {
+    turns?: number; tokens?: number; stoppedBy?: string;
+    profile?: string; notice?: string; error?: boolean;
+  } | null;
+  at: string;
+}
+
+export const conversations = {
+  list: (projectId?: string) =>
+    json<{ conversations: Conversation[] }>(
+      `/api/conversations${projectId ? `?projectId=${projectId}` : ''}`,
+    ),
+  get: (id: string) =>
+    json<{ conversation: Conversation; messages: ChatMessage[] }>(`/api/conversations/${id}`),
+  create: (projectId?: string) =>
+    json<{ conversation: Conversation }>('/api/conversations', {
+      method: 'POST', body: JSON.stringify(projectId ? { projectId } : {}),
+    }),
+  rename: (id: string, title: string) =>
+    json<{ ok: true }>(`/api/conversations/${id}`, {
+      method: 'PATCH', body: JSON.stringify({ title }),
+    }),
+  remove: (id: string) => json<{ ok: true }>(`/api/conversations/${id}`, { method: 'DELETE' }),
+};
+
+// ---- activities: what is happening -------------------------------------------
+
+export interface Activity {
+  id: string;
+  kind: 'chat' | 'tool.generate' | 'tool.run' | 'link.add' | 'workflow' | 'backup' | 'job';
+  label: string;
+  state: 'running' | 'done' | 'failed';
+  detail: string | null;
+  ref: string | null;
+  projectId: string | null;
+  steps: { at: string; text: string }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActivityDay { day: string; count: number }
+
+export const activities = {
+  list: () =>
+    json<{ activities: Activity[]; history: ActivityDay[] }>('/api/activities'),
+  get: (id: string) => json<{ activity: Activity }>(`/api/activities/${id}`),
+  backupNow: () => json<{ activity: Activity }>('/api/backup', { method: 'POST' }),
+
+  /**
+   * The live feed.
+   *
+   * `EventSource` reconnects on its own, which is what a dashboard left open
+   * overnight needs and what a hand-rolled fetch loop would have to reinvent.
+   */
+  stream: (onActivity: (activity: Activity) => void): (() => void) => {
+    const source = new EventSource('/api/activities/stream');
+    source.onmessage = (event: MessageEvent<string>) => {
+      try {
+        onActivity(JSON.parse(event.data) as Activity);
+      } catch { /* a frame we cannot read is not worth tearing the feed down for */ }
+    };
+    return () => source.close();
+  },
 };

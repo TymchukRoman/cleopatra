@@ -34,7 +34,14 @@ export interface RateLimitInfo {
 export type StreamEvent =
   | { kind: 'init'; sessionId: string | null; tools: string[] }
   | { kind: 'text_delta'; text: string }
-  | { kind: 'assistant'; sessionId: string | null; text: string; usage: RunUsage | null }
+  | {
+      kind: 'assistant';
+      sessionId: string | null;
+      text: string;
+      usage: RunUsage | null;
+      /** Tools this turn called, in order. The only honest source of "what is it doing". */
+      toolUses: string[];
+    }
   | { kind: 'rate_limit'; info: RateLimitInfo }
   | {
       kind: 'result';
@@ -76,6 +83,19 @@ function parseUsage(v: unknown): RunUsage | null {
 }
 
 /** Concatenates the text blocks of an Anthropic message content array. */
+/** Tool names in an assistant turn's content blocks, for live progress. */
+function toolsFromContent(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const block of v) {
+    if (isRecord(block) && block['type'] === 'tool_use') {
+      const name = str(block['name']);
+      if (name) out.push(name);
+    }
+  }
+  return out;
+}
+
 function textFromContent(v: unknown): string {
   if (!Array.isArray(v)) return '';
   let out = '';
@@ -135,6 +155,7 @@ export function classify(raw: unknown): StreamEvent {
         sessionId: str(raw['session_id']),
         text: textFromContent(message['content']),
         usage: parseUsage(message['usage']),
+        toolUses: toolsFromContent(message['content']),
       };
     }
 

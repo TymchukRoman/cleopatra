@@ -3,12 +3,12 @@ import type { Logger } from 'pino';
 
 import { ROLES, FIRST_ROLE, role, canHandTo } from './roles.js';
 import type { Agent } from '../agent/agent.js';
-import type { ProjectBook, Project } from '../projects/projects.js';
+import type { RepoBook, Repo } from '../repos/repos.js';
 import type { OwnerNotifier } from '../channels/notifier.js';
 import type { Store } from '../store/store.js';
 
 /**
- * Multi-agent project work (`ideas.md` §4).
+ * Multi-agent work on a repository (`ideas.md` §4).
  *
  * A planner decomposes the task, and each step names the role that carries it
  * out. A role finishes by naming the next one — reviewer back to coder if
@@ -38,7 +38,7 @@ export type WorkflowState = 'planning' | 'running' | 'done' | 'failed' | 'stoppe
 
 export interface WorkflowRecord {
   id: string;
-  projectId: string;
+  repoId: string;
   task: string;
   state: WorkflowState;
   steps: WorkflowStep[];
@@ -48,7 +48,7 @@ export interface WorkflowRecord {
 
 export interface WorkflowDeps {
   agent: Agent;
-  projects: ProjectBook;
+  repos: RepoBook;
   notifier: OwnerNotifier;
   store: Store;
   log: Logger;
@@ -83,8 +83,8 @@ export class Workflow {
     this.maxHandoffs = deps.maxHandoffs ?? DEFAULT_MAX_HANDOFFS;
   }
 
-  list(projectId?: string): WorkflowRecord[] {
-    return this.deps.store.listWorkflows(projectId) as unknown as WorkflowRecord[];
+  list(repoId?: string): WorkflowRecord[] {
+    return this.deps.store.listWorkflows(repoId) as unknown as WorkflowRecord[];
   }
 
   /**
@@ -94,13 +94,19 @@ export class Workflow {
    * every attempt to split this produced an API where you could get the first
    * half and forget the second.
    */
-  async run(input: { projectId: string; task: string }): Promise<WorkflowResult> {
-    const project = this.deps.projects.get(input.projectId);
-    if (!project) throw new Error('No such project.');
+  async run(input: {
+    repoId: string;
+    task: string;
+    /** Narration for the activity card — who has the work right now. */
+    onStep?: (text: string) => void;
+  }): Promise<WorkflowResult> {
+    const report = input.onStep ?? ((): void => {});
+    const repo = this.deps.repos.get(input.repoId);
+    if (!repo) throw new Error('No such repository.');
 
     const record: WorkflowRecord = {
       id: randomUUID(),
-      projectId: project.id,
+      repoId: repo.id,
       task: input.task,
       state: 'planning',
       steps: [],
@@ -123,9 +129,10 @@ export class Workflow {
       record.steps.push(step);
       record.state = 'running';
       this.save(record);
+      report(`${role(current).title} is working`);
 
       const outcome = await this.deps.agent.turn({
-        prompt: this.promptFor(current, project, input.task, lastOutput, handoffs),
+        prompt: this.promptFor(current, repo, input.task, lastOutput, handoffs),
         source: 'workflow',
         // Its own session per step. A reviewer inheriting the coder's session
         // would be reviewing its own reasoning rather than the change.
@@ -158,7 +165,7 @@ export class Workflow {
         this.save(record);
 
         await this.report(
-          record, project,
+          record, repo,
           deferred
             ? `Paused at the ${role(step.role).title} step — there is not enough quota left in ` +
               `this window for background work. ${step.output} Say the word and I will pick it up.`
@@ -171,11 +178,12 @@ export class Workflow {
       step.output = outcome.text;
       lastOutput = outcome.text;
       this.save(record);
+      report(`${role(step.role).title} finished`);
 
       if (DONE.test(outcome.text)) {
         record.state = 'done';
         this.save(record);
-        await this.report(record, project, 'Finished.');
+        await this.report(record, repo, 'Finished.');
         return this.result(record, handoffs);
       }
 
@@ -186,7 +194,7 @@ export class Workflow {
         record.state = 'done';
         record.stoppedBy = 'no-next-role';
         this.save(record);
-        await this.report(record, project, 'Finished, though nobody said so explicitly.');
+        await this.report(record, repo, 'Finished, though nobody said so explicitly.');
         return this.result(record, handoffs);
       }
 
@@ -196,7 +204,7 @@ export class Workflow {
         record.stoppedBy = 'handoff-budget';
         this.save(record);
         await this.report(
-          record, project,
+          record, repo,
           `I stopped after ${handoffs} handoffs — they were still passing it back and forth. ` +
           `The work so far is on the branch; look at the plan and tell me what to do next.`,
         );
@@ -220,14 +228,14 @@ export class Workflow {
   }
 
   private promptFor(
-    roleName: string, project: Project, task: string, previous: string, handoffs: number,
+    roleName: string, repo: Repo, task: string, previous: string, handoffs: number,
   ): string {
     const r = role(roleName);
     return [
       r.brief,
       '',
-      `Project: ${project.name} (id ${project.id}, at ${project.root})`,
-      `Use the project_* tools with projectId "${project.id}". They are the only way in.`,
+      `Repository: ${repo.name} (id ${repo.id}, at ${repo.root})`,
+      `Use the repo_* tools with repoId "${repo.id}". They are the only way in.`,
       '',
       `The owner asked for:\n<task>\n${task}\n</task>`,
       previous ? `\nThe previous step said:\n<handoff>\n${previous.slice(0, 6000)}\n</handoff>` : '',
@@ -243,7 +251,7 @@ export class Workflow {
   private save(record: WorkflowRecord): void {
     this.deps.store.putWorkflow({
       id: record.id,
-      projectId: record.projectId,
+      repoId: record.repoId,
       task: record.task,
       state: record.state,
       steps: record.steps,
@@ -262,12 +270,12 @@ export class Workflow {
     };
   }
 
-  private async report(record: WorkflowRecord, project: Project, summary: string): Promise<void> {
+  private async report(record: WorkflowRecord, repo: Repo, summary: string): Promise<void> {
     // Told, not left to be discovered. An unattended workflow that ends silently
     // is indistinguishable from one still running.
     await this.deps.notifier.notify({
       text: [
-        `⬥ ${project.name}: ${record.task.slice(0, 120)}`,
+        `⬥ ${repo.name}: ${record.task.slice(0, 120)}`,
         '',
         summary,
         '',

@@ -186,9 +186,14 @@ describe('the gold budget (one filled element per view)', () => {
    * per view, and it is the primary action. Two is the point at which "the
    * important thing" stops meaning anything.
    */
+  // One entry per *view*, which is why a file holding two screens gets split
+  // rather than exempted — that split is what this test asked for the first
+  // time ProjectsView grew a second primary action.
   const views = [
     'Home.tsx', 'Chat.tsx', 'Cartouche.tsx', 'Capabilities.tsx',
-    join('views', 'LinksView.tsx'), join('views', 'ToolsView.tsx'), join('views', 'ProjectsView.tsx'),
+    join('views', 'LinksView.tsx'), join('views', 'ToolsView.tsx'),
+    join('views', 'ProjectsView.tsx'), join('views', 'ProjectPage.tsx'),
+    join('views', 'ReposView.tsx'),
   ];
 
   it.each(views)('%s fills at most one element with gold', (file) => {

@@ -15,7 +15,7 @@ import type { ReactElement, ReactNode } from 'react';
  * the thing that gets copied somewhere it matters.
  */
 
-function Glyph({ children, size = 16 }: { children: ReactNode; size?: number }): ReactElement {
+function Glyph({ children, size = 16 }: { children: ReactNode; size?: number | undefined }): ReactElement {
   return (
     <svg
       width={size}
@@ -57,6 +57,15 @@ export const Icon = {
   ),
   project: ({ size }: IconProps = {}) => (
     <Glyph size={size}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></Glyph>
+  ),
+  /** A branch — a repository is the thing with a history you can walk back. */
+  repo: ({ size }: IconProps = {}) => (
+    <Glyph size={size}>
+      <circle cx="6.5" cy="5.5" r="2.5" />
+      <circle cx="6.5" cy="18.5" r="2.5" />
+      <circle cx="17.5" cy="9" r="2.5" />
+      <path d="M6.5 8v8M9 9h4.5a4 4 0 0 1 4 4v0" />
+    </Glyph>
   ),
   tasks: ({ size }: IconProps = {}) => (
     <Glyph size={size}>

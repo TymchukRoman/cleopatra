@@ -1,12 +1,26 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { speak, speechSupported, stopSpeaking } from './speech.js';
+import { conversations as api, type Conversation } from './api.js';
+import { go } from './nav.js';
 
 /**
  * Chat (Design §8).
  *
- * Streaming is the product's primary animation, so nothing here competes with it:
- * no spinner, no typing dots, just the text arriving. Cleopatra's messages carry a
- * lapis accent bar; tool activity collapses to a single row that expands.
+ * Two things were wrong with this and they had the same cause: nothing was
+ * written down. The transcript lived in a React state array, so a reload emptied
+ * the pane — while the server went on resuming a `claude` session that still had
+ * every word of it. Cleopatra remembered a conversation the owner could not see.
+ *
+ * So the transcript is now the record. A conversation is a row, messages are
+ * rows, and the list on the left is that record rather than this component's
+ * memory. Each conversation has its own session key, which is what makes a
+ * second conversation a second conversation.
+ *
+ * The other complaint was that a working turn looked identical to a broken one.
+ * Streaming is the primary animation and nothing should compete with it — but
+ * before the first token there is nothing to compete with, and a tool-using turn
+ * can be forty seconds of that. The server now says what it is doing, and that
+ * line sits under the last message until text starts arriving.
  *
  * The read-aloud control is output-only (D-23). It is a play affordance and must
  * never render as a listening state — there is no microphone anywhere in this
@@ -22,14 +36,56 @@ interface Message {
   error?: boolean;
 }
 
-export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
+function metaLine(m: {
+  turns?: number; tokens?: number; stoppedBy?: string;
+}): string | undefined {
+  if (m.turns === undefined) return undefined;
+  return `${m.turns} turn${m.turns === 1 ? 's' : ''} · ${(m.tokens ?? 0).toLocaleString()} tokens`
+    + (m.stoppedBy && m.stoppedBy !== 'end' ? ` · stopped: ${m.stoppedBy}` : '');
+}
+
+export function Chat({ engineReady, conversationId }: {
+  engineReady: boolean;
+  conversationId: string | null;
+}): ReactElement {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [list, setList] = useState<Conversation[]>([]);
+  const [active, setActive] = useState<string | null>(conversationId);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  /** What the run is doing before any text arrives. Cleared by the first token. */
+  const [doing, setDoing] = useState<string | null>(null);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const [link, setLink] = useState<Link>('connecting');
   const socketRef = useRef<WebSocket | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  /** Read inside socket callbacks, which close over the first render's state. */
+  const activeRef = useRef<string | null>(conversationId);
+
+  function refreshList(): void {
+    void api.list().then(({ conversations }) => setList(conversations)).catch(() => {});
+  }
+
+  useEffect(refreshList, []);
+
+  // Opening a conversation from elsewhere — a project page, the palette — is a
+  // hash change, not a remount, so the id has to be watched rather than read once.
+  useEffect(() => {
+    setActive(conversationId);
+    activeRef.current = conversationId;
+    if (!conversationId) { setMessages([]); return; }
+
+    void api.get(conversationId)
+      .then(({ messages: history }) => {
+        setMessages(history.map((m) => ({
+          role: m.role === 'owner' ? 'you' : 'cleopatra',
+          text: m.text,
+          ...(m.meta?.error ? { error: true } : {}),
+          ...(metaLine(m.meta ?? {}) ? { meta: metaLine(m.meta ?? {})! } : {}),
+        })));
+      })
+      .catch(() => setMessages([]));
+  }, [conversationId]);
 
   useEffect(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -42,6 +98,20 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     socket.onmessage = (event: MessageEvent<string>) => {
       const { type, data } = JSON.parse(event.data) as { type: string; data: unknown };
 
+      // The server opened one for us because we sent a message without naming
+      // one. Adopt it, so the next message lands in the same conversation.
+      if (type === 'conversation') {
+        const conversation = data as Conversation;
+        activeRef.current = conversation.id;
+        setActive(conversation.id);
+        refreshList();
+        return;
+      }
+      if (type === 'step') {
+        setDoing(String((data as { text: string }).text));
+        return;
+      }
+
       setMessages((prev) => {
         const next = [...prev];
         const last = next.at(-1);
@@ -51,14 +121,15 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
           return next;
         }
         if (type === 'done' && last?.role === 'cleopatra') {
-          const d = data as { turns: number; tokens: number; stoppedBy: string; text?: string };
+          const d = data as {
+            turns: number; tokens: number; stoppedBy: string; text?: string;
+          };
           next[next.length - 1] = {
             ...last,
             // Prefer what streamed; fall back to the assembled text, which is what
             // a tool-using run may leave when its final turn emits no delta.
             text: last.text || (d.text ?? ''),
-            meta: `${d.turns} turn${d.turns === 1 ? '' : 's'} · ${d.tokens.toLocaleString()} tokens` +
-              (d.stoppedBy === 'end' ? '' : ` · stopped: ${d.stoppedBy}`),
+            ...(metaLine(d) ? { meta: metaLine(d)! } : {}),
           };
           return next;
         }
@@ -69,7 +140,12 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
         return next;
       });
 
-      if (type === 'done' || type === 'error') setBusy(false);
+      if (type === 'delta') setDoing(null);
+      if (type === 'done' || type === 'error') {
+        setBusy(false);
+        setDoing(null);
+        refreshList();
+      }
     };
 
     /**
@@ -83,6 +159,7 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
      */
     socket.onclose = (event: CloseEvent) => {
       setBusy(false);
+      setDoing(null);
       setLink('lost');
       if (everOpened) return;
 
@@ -98,7 +175,7 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     return () => socket.close();
   }, []);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, doing]);
 
   function send(e: React.FormEvent): void {
     e.preventDefault();
@@ -114,9 +191,13 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     }
 
     setMessages((prev) => [...prev, { role: 'you', text }, { role: 'cleopatra', text: '' }]);
-    socketRef.current.send(JSON.stringify({ prompt: text }));
+    socketRef.current.send(JSON.stringify({
+      prompt: text,
+      ...(activeRef.current ? { conversationId: activeRef.current } : {}),
+    }));
     setDraft('');
     setBusy(true);
+    setDoing('Starting');
   }
 
   function toggleSpeak(index: number, text: string): void {
@@ -125,64 +206,120 @@ export function Chat({ engineReady }: { engineReady: boolean }): ReactElement {
     speak(text, () => setSpeakingIndex(null));
   }
 
+  async function startNew(): Promise<void> {
+    const { conversation } = await api.create();
+    refreshList();
+    go('chat', conversation.id);
+  }
+
+  async function remove(id: string): Promise<void> {
+    await api.remove(id).catch(() => {});
+    refreshList();
+    if (active === id) go('chat');
+  }
+
   return (
-    <div className="chat">
-      <div className="chat-log" role="log" aria-live="polite" aria-label="Conversation">
-        {messages.length === 0 && (
-          <div className="clp-empty">
-            <div className="clp-empty__title">
-              {engineReady ? 'No conversation yet' : 'Connect Claude to talk'}
-            </div>
-            <div className="clp-empty__desc">
-              {engineReady
-                ? 'Say something. Long answers stream as they are written.'
-                : 'Cleopatra needs Claude connected before she can answer. Settings → Connections.'}
-            </div>
-          </div>
-        )}
-
-        {messages.map((m, i) => (
-          <div className="chat-msg" data-role={m.role} key={i} data-error={m.error ? 'true' : undefined}>
-            <div className="chat-msg__text">{m.text || (m.role === 'cleopatra' && busy ? '' : m.text)}</div>
-            {m.meta && <div className="chat-meta">{m.meta}</div>}
-            {m.role === 'cleopatra' && m.text && speechSupported() && (
-              <button
-                className="clp-btn clp-btn--ghost clp-btn--sm chat-msg__speak"
-                type="button"
-                aria-label={speakingIndex === i ? 'Stop reading aloud' : 'Read aloud'}
-                onClick={() => toggleSpeak(i, m.text)}
-              >
-                {speakingIndex === i ? 'Stop' : 'Read aloud'}
-              </button>
-            )}
-          </div>
-        ))}
-        <div ref={endRef} />
-      </div>
-
-      <form className="chat-compose" onSubmit={send}>
-        <input
-          className="clp-input"
-          type="text"
-          value={draft}
-          placeholder={
-            link === 'lost' ? 'Disconnected — reload to sign in again'
-              : link === 'connecting' ? 'Connecting…'
-              : engineReady ? 'Say something…' : 'Connect Claude first'
-          }
-          aria-label="Message"
-          disabled={!engineReady || link !== 'open'}
-          onChange={(e) => setDraft(e.target.value)}
-        />
-        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!draft.trim() || busy || !engineReady || link !== 'open'}>
-          {busy ? 'Thinking…' : link === 'lost' ? 'Disconnected' : 'Send'}
+    <div className="chat-layout">
+      <aside className="chat-list">
+        <button className="clp-btn clp-btn--secondary clp-btn--md" type="button" onClick={() => void startNew()}>
+          New conversation
         </button>
-        {link === 'lost' && (
-          <button className="clp-btn clp-btn--secondary clp-btn--md" type="button" onClick={() => window.location.reload()}>
-            Reload
+
+        <div className="chat-list__scroll">
+          {list.length === 0 && (
+            <p className="chat-list__none">Nothing yet. Say something and it will be kept.</p>
+          )}
+          {list.map((conversation) => (
+            <div
+              className={`chat-list__item${conversation.id === active ? ' is-active' : ''}`}
+              key={conversation.id}
+            >
+              <button
+                type="button" className="chat-list__title"
+                onClick={() => go('chat', conversation.id)}
+              >
+                {conversation.title}
+              </button>
+              <button
+                type="button" className="link-remove"
+                aria-label={`Delete ${conversation.title}`}
+                onClick={() => void remove(conversation.id)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      <div className="chat">
+        <div className="chat-log" role="log" aria-live="polite" aria-label="Conversation">
+          {messages.length === 0 && (
+            <div className="clp-empty">
+              <div className="clp-empty__title">
+                {engineReady ? 'Nothing said yet' : 'Connect Claude to talk'}
+              </div>
+              <div className="clp-empty__desc">
+                {engineReady
+                  ? 'Say something. Long answers stream as they are written, and everything said is kept.'
+                  : 'Cleopatra needs Claude connected before she can answer. Settings → Connections.'}
+              </div>
+            </div>
+          )}
+
+          {messages.map((m, i) => (
+            <div className="chat-msg" data-role={m.role} key={i} data-error={m.error ? 'true' : undefined}>
+              <div className="chat-msg__text">{m.text}</div>
+              {m.meta && <div className="chat-meta">{m.meta}</div>}
+              {m.role === 'cleopatra' && m.text && speechSupported() && (
+                <button
+                  className="clp-btn clp-btn--ghost clp-btn--sm chat-msg__speak"
+                  type="button"
+                  aria-label={speakingIndex === i ? 'Stop reading aloud' : 'Read aloud'}
+                  onClick={() => toggleSpeak(i, m.text)}
+                >
+                  {speakingIndex === i ? 'Stop' : 'Read aloud'}
+                </button>
+              )}
+            </div>
+          ))}
+
+          {/* What she is doing, while there is no text to show for it yet. */}
+          {doing && (
+            <p className="chat-thinking" role="status">
+              <span className="activity-line__pulse" aria-hidden="true" />
+              {doing}
+            </p>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        <form className="chat-compose" onSubmit={send}>
+          <input
+            className="clp-input"
+            type="text"
+            value={draft}
+            placeholder={
+              link === 'lost' ? 'Disconnected — reload to sign in again'
+                : link === 'connecting' ? 'Connecting…'
+                : engineReady ? 'Say something…' : 'Connect Claude first'
+            }
+            aria-label="Message"
+            disabled={!engineReady || link !== 'open'}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <button className="clp-btn clp-btn--primary clp-btn--md" type="submit"
+            disabled={!draft.trim() || busy || !engineReady || link !== 'open'}
+          >
+            {busy ? 'Thinking…' : link === 'lost' ? 'Disconnected' : 'Send'}
           </button>
-        )}
-      </form>
+          {link === 'lost' && (
+            <button className="clp-btn clp-btn--secondary clp-btn--md" type="button" onClick={() => window.location.reload()}>
+              Reload
+            </button>
+          )}
+        </form>
+      </div>
     </div>
   );
 }

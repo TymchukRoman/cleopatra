@@ -46,7 +46,11 @@
 
 /* ── chat ──────────────────────────────────────────────────────── */
 
-.chat { display: flex; flex-direction: column; height: calc(100vh - var(--topbar-h) - 56px); }
+/* Height comes from the layout above it now that the conversation list is a
+   sibling column. Keeping the viewport calc here made the pane taller than its
+   own grid row, which parked the compose bar at the bottom of the window with a
+   window's worth of nothing above it. */
+.chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .chat-log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); padding-bottom: var(--sp-4); }
 .chat-msg { max-width: 70ch; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .chat-msg[data-role='you'] { align-self: flex-end; background: var(--gold-wash); border: 1px solid var(--border-gold); }
@@ -139,3 +143,182 @@
 
 .chat-msg__text { white-space: pre-wrap; }
 .chat-msg__speak { margin-top: var(--sp-2); }
+
+/* ── the presence orb (Design §2, roadmap 5.3) ─────────────────── */
+
+/* The sun disc. Rebuilt after D-45 deleted the neon sphere and left nothing
+   encoding run state — see design/Orb.tsx for why it is a disc now.
+
+   The two themes are genuinely different treatments rather than one inverted
+   (`ideas.md` F2). On obsidian the wash emits: light against dark is the only
+   thing that carries emphasis on a dark ground. On papyrus it tightens into a
+   shadow and the ring gains weight, because luminosity cannot signal against a
+   bright ground and line weight can. */
+
+.orb-wrap { display: inline-flex; padding: 0; border: 0; background: none; }
+.orb-wrap--button { cursor: pointer; border-radius: var(--r-full); }
+.orb-wrap--button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
+
+.orb { position: relative; display: inline-flex; align-items: center; justify-content: center; }
+
+.orb__wash {
+  position: absolute;
+  inset: -18%;
+  border-radius: var(--r-full);
+  /* A gradient rather than a box-shadow: the shadow scale is for elevation, and
+     an ad-hoc one here is exactly what the design contract test refuses. */
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--orb-hue) 34%, transparent) 0%,
+    transparent 68%
+  );
+  animation: orb-breath 6s var(--ease-in-out) infinite;
+}
+
+.orb__disc { position: relative; width: 100%; height: 100%; overflow: visible; }
+
+.orb__ring {
+  fill: none;
+  stroke: var(--orb-hue);
+  stroke-width: 1.25;
+  /* Broken, so rotation is visible at all: a continuous ring turning looks
+     exactly like a ring not turning. */
+  stroke-dasharray: 62 38;
+  stroke-linecap: round;
+  opacity: .85;
+  transform-origin: 50% 50%;
+}
+
+.orb__core {
+  fill: color-mix(in oklab, var(--orb-hue) 22%, var(--surface));
+  stroke: color-mix(in oklab, var(--orb-hue) 62%, transparent);
+  stroke-width: 1;
+}
+
+.orb__rays { stroke: var(--orb-hue); stroke-width: 1.5; stroke-linecap: round; opacity: .55; }
+
+/* Five states. Each differs in more than tempo, so that switching every
+   animation off (below) leaves them distinguishable. */
+.orb[data-state='idle']     { --orb-hue: var(--accent); }
+.orb[data-state='thinking'] { --orb-hue: var(--accent-hover); }
+.orb[data-state='awaiting'] { --orb-hue: var(--accent); }
+.orb[data-state='failed']   { --orb-hue: var(--danger); }
+.orb[data-state='offline']  { --orb-hue: var(--text-disabled); }
+
+.orb[data-state='thinking'] .orb__ring { animation: orb-turn 9s linear infinite; }
+.orb[data-state='thinking'] .orb__wash { animation-duration: 2.4s; }
+
+/* Matched to the cartouche: the same 2s beat, so "waiting on you" reads the
+   same whether it is the orb or the card being looked at. */
+.orb[data-state='awaiting'] .orb__wash { animation-duration: 2s; }
+.orb[data-state='awaiting'] .orb__ring { stroke-width: 2; stroke-dasharray: none; }
+
+/* Stillness reads as wrong, which is the point (Design §2). */
+.orb[data-state='failed'] .orb__wash,
+.orb[data-state='offline'] .orb__wash { animation: none; }
+.orb[data-state='failed'] .orb__ring { stroke-dasharray: 4 6; }
+.orb[data-state='offline'] .orb__wash { opacity: 0; }
+.orb[data-state='offline'] .orb__rays { opacity: .2; }
+
+@keyframes orb-breath {
+  0%, 100% { opacity: .5; transform: scale(.96); }
+  50%      { opacity: .9; transform: scale(1.04); }
+}
+@keyframes orb-turn { to { transform: rotate(360deg); } }
+
+/* Papyrus: the wash stops emitting and becomes a contact shadow; the ring
+   carries the state instead. */
+:root[data-theme='light'] .orb__wash {
+  background: radial-gradient(
+    circle at 50% 54%,
+    color-mix(in oklab, var(--orb-hue) 26%, transparent) 0%,
+    transparent 62%
+  );
+}
+:root[data-theme='light'] .orb__ring { stroke-width: 2; opacity: 1; }
+:root[data-theme='light'] .orb__core { fill: color-mix(in oklab, var(--orb-hue) 14%, var(--surface)); }
+
+.orb-state { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+/* The state in words, always. Colour and motion are never the only channel. */
+.orb-state__label { font-family: var(--font-display); font-size: 15px; color: var(--text-1); }
+.orb-state__detail { font-size: 13px; color: var(--text-2); line-height: 1.6; max-width: 46ch; }
+
+/* ── home: the hero, the rail, the sparkline ───────────────────── */
+
+.home__hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--sp-4); padding: var(--sp-4) 0 var(--sp-2); }
+
+.sparkline { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+.sparkline__none { font-size: 13px; color: var(--text-3); margin: 0 0 var(--sp-3); }
+.sparkline__svg { width: 100%; height: 40px; overflow: visible; }
+/* Recessive: the grid is context, the line is the data. */
+.sparkline__base { stroke: var(--border-1); stroke-width: 1; }
+.sparkline__line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sparkline__dot { fill: var(--accent); }
+.sparkline__labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); }
+
+.rail { display: flex; flex-direction: column; gap: var(--sp-2); }
+.rail__row { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border-1); }
+.rail__row:last-child { border-bottom: 0; }
+.rail__what { flex: 1; min-width: 0; font-size: 13px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail__detail { font-size: 12px; color: var(--text-2); }
+.rail__when { font-size: 11px; color: var(--text-3); flex: none; }
+
+/* ── activity lines ────────────────────────────────────────────── */
+
+.activity-line { display: flex; align-items: center; gap: var(--sp-2); font-size: 13px; color: var(--text-2); margin: 0 0 var(--sp-3); }
+.activity-line--done { color: var(--text-3); }
+/* One dot, breathing. Not a spinner: a spinner says "wait", this says "alive". */
+.activity-line__pulse {
+  width: 7px; height: 7px; flex: none;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  animation: orb-breath 1.6s var(--ease-in-out) infinite;
+}
+
+/* ── projects: the workspace ───────────────────────────────────── */
+
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
+.project-card { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-5); text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.project-card__name { font-family: var(--font-display); font-size: 17px; color: var(--text-1); }
+.project-card__summary { font-size: 13px; color: var(--text-2); line-height: 1.5; }
+.project-card__meta { font-size: 11px; color: var(--text-3); margin-top: auto; }
+
+.project-page { display: flex; flex-direction: column; gap: var(--sp-5); }
+.project-page__head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.project-page__head h2 { font-family: var(--font-display); font-size: 26px; }
+.project-page__head .clp-btn--primary { margin-top: var(--sp-2); }
+.project-page__grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-4); align-items: start; }
+.project-page__grid .clp-card { padding: var(--sp-5); }
+
+.repo-list, .conversation-list, .fact-list { list-style: none; margin: 0 0 var(--sp-3); padding: 0; }
+.repo-list li, .conversation-list li { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border-1); }
+.repo-list li .clp-num, .conversation-list li .clp-num { font-size: 11px; color: var(--text-3); }
+.conversation-list li button { flex: 1; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); cursor: pointer; }
+
+.fact-list li { display: flex; gap: var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-1); }
+.fact-body { flex: 1; min-width: 0; font-size: 13px; }
+.fact-body p { color: var(--text-2); margin: 2px 0 0; line-height: 1.5; }
+/* Provenance, in the smallest type on the row but never absent. */
+.fact-source { display: block; font-size: 11px; color: var(--text-3); margin-top: 4px; }
+.fact-add { display: grid; grid-template-columns: 100px 1fr 1fr auto; gap: var(--sp-2); }
+
+.repo-offer { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: 13px; margin: 0 0 var(--sp-4); }
+.repo-offer .muted { margin: 0; }
+
+/* ── conversations ─────────────────────────────────────────────── */
+
+.chat-layout { display: grid; grid-template-columns: 248px 1fr; gap: var(--sp-5); height: calc(100vh - var(--topbar-h) - 56px); min-height: 0; }
+.chat-list { display: flex; flex-direction: column; gap: var(--sp-3); min-height: 0; border-right: 1px solid var(--border-1); padding-right: var(--sp-4); }
+.chat-list__scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.chat-list__item { display: flex; align-items: center; gap: var(--sp-2); width: 100%; text-align: left; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-sm); background: none; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.chat-list__item:hover { background: var(--hover-wash); }
+.chat-list__item.is-active { background: var(--gold-wash); color: var(--text-1); }
+.chat-list__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-list__none { font-size: 13px; color: var(--text-3); padding: var(--sp-3); }
+.chat-thinking { display: flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-3); padding: var(--sp-2) 0; }
+
+@media (max-width: 1100px) {
+  .project-page__grid { grid-template-columns: 1fr; }
+  .chat-layout { grid-template-columns: 1fr; }
+  .chat-list { display: none; }
+}

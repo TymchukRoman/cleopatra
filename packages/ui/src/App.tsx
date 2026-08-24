@@ -98,7 +98,15 @@ function SignIn({ onDone }: { onDone: () => void }): ReactElement {
 
   return (
     <>
-      <Orb state="idle" label="Locked" detail="Sign in to see what Cleopatra has been doing." />
+      {/* No orb here, deliberately. It had one, and the design-system commit
+          deleted the component while leaving the call — so this screen threw a
+          ReferenceError for anyone who was signed out.
+
+          Bringing it back would need a state, and none of the five is true: the
+          gateway is plainly running (it served this page), yet nothing about her
+          actual state is knowable without a session. `offline` announced "the
+          gateway is not answering" on a screen the gateway had just answered.
+          The mark and the word "locked" already say what this screen is. */}
       <form className="clp-card gate__panel" onSubmit={submit}>
         <h2 className="gate__title">Sign in</h2>
         <label className="clp-field">

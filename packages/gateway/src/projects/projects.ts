@@ -1,101 +1,174 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
-import { resolve, join } from 'node:path';
-import { confineToRoot } from '../fs/confine.js';
-import type { Store } from '../store/store.js';
+import { z } from 'zod';
+import type { LinkBook, LinkRecord } from '../links/links.js';
+import type {
+  Store, ProjectRow, ProjectFactRow, ConversationRow,
+} from '../store/store.js';
 
 /**
- * Projects (D-44).
+ * Projects — the workspace.
  *
- * Everything Cleopatra does today is confined to her own workspace. A project is
- * the deliberate exception: a repository the owner **explicitly registered**, in
- * which agents may read and write.
+ * The product had five flat lists (links, chats, repositories, tasks, memory)
+ * and left the owner to hold the joins in their head. A project is that join,
+ * made addressable: the work, the repositories it touches, the links it keeps
+ * reaching for, what is known about it, and the conversations had about it.
  *
- * Two rules, and both are refusals rather than conventions:
+ * **A project points at things; it does not own them.** Deleting one unregisters
+ * no repository and destroys no transcript. "I no longer want this workspace"
+ * and "throw the work away" are different sentences and only one gets typed.
+ * Repos detach, links and conversations become unfiled — recoverable by anyone
+ * who looks at the general list, which is what an undo looks like when there is
+ * no undo.
  *
- *   **Nothing becomes reachable by being on disk.** A path is in scope because
- *   the owner named it, not because an agent found it. There is no discovery.
- *
- *   **Registration requires a repository.** Not a taste preference — a whole
- *   drive registered by accident is D-44 with the safety removed, and `C:\` is
- *   exactly what gets typed when someone is in a hurry. A `.git` directory is a
- *   good proxy for "a thing with a boundary and an undo".
+ * The facts table is the "project DB". Rows are typed and bounded like every
+ * other place a model writes into this product: an unbounded free-text field is
+ * the smuggling channel the extract boundary exists to refuse, and it is no more
+ * acceptable here than it is there.
  */
 
-export interface Project {
+export const FACT_KINDS = ['note', 'decision', 'spec', 'contact', 'metric', 'risk'] as const;
+export type FactKind = (typeof FACT_KINDS)[number];
+
+const FactInput = z.object({
+  kind: z.enum(FACT_KINDS),
+  title: z.string().trim().min(1).max(120),
+  body: z.string().max(4_000),
+  source: z.enum(['owner', 'cleopatra']),
+});
+export type FactInput = z.infer<typeof FactInput>;
+
+export interface RepoSummary {
   id: string;
   name: string;
-  /** Absolute, normalised. */
   root: string;
-  addedAt: string;
 }
 
-export class PathEscapesProject extends Error {
-  constructor(path: string, project: string) {
-    super(`"${path}" escapes the "${project}" project. Agents work inside a project and nowhere else.`);
-    this.name = 'PathEscapesProject';
-  }
-}
-
-export class NotARepository extends Error {
-  constructor(root: string) {
-    super(
-      `"${root}" is not a git repository. Cleopatra registers repositories, ` +
-        `so there is always a boundary around what she changes and a way to undo it.`,
-    );
-    this.name = 'NotARepository';
-  }
+/** Everything one project screen needs, assembled in a single call. */
+export interface ProjectPage {
+  project: ProjectRow;
+  repos: RepoSummary[];
+  links: LinkRecord[];
+  facts: ProjectFactRow[];
+  conversations: ConversationRow[];
 }
 
 export class ProjectBook {
-  constructor(private readonly store: Store) {}
+  constructor(
+    private readonly store: Store,
+    private readonly links: LinkBook,
+  ) {}
 
-  list(): Project[] {
+  list(): ProjectRow[] {
     return this.store.listProjects();
   }
 
-  get(id: string): Project | null {
-    return this.list().find((p) => p.id === id) ?? null;
+  get(id: string): ProjectRow | null {
+    return this.store.getProject(id);
   }
 
-  add(input: { name: string; root: string }): Project {
-    const root = resolve(input.root);
+  create(input: { name: string; summary?: string }): ProjectRow {
+    const name = input.name.trim();
+    if (!name) throw new Error('A project needs a name — it is how you will refer to it.');
+    if (name.length > 80) throw new Error('That name is too long to fit anywhere it needs to fit.');
 
-    if (!existsSync(root) || !statSync(root).isDirectory()) {
-      throw new Error(`"${root}" is not a directory I can see.`);
+    if (this.list().some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`There is already a project called "${name}".`);
     }
-    if (!existsSync(join(root, '.git'))) throw new NotARepository(root);
 
-    const project: Project = {
+    const row: ProjectRow = {
       id: randomUUID(),
-      name: input.name.trim() || root.split(/[\\/]/).filter(Boolean).pop() || 'project',
-      root,
-      addedAt: new Date().toISOString(),
+      name,
+      summary: (input.summary ?? '').slice(0, 600),
+      state: 'active',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
-    this.store.putProject(project);
-    return project;
+    this.store.putProject(row);
+    return row;
   }
 
+  update(id: string, patch: { name?: string; summary?: string; state?: string }): ProjectRow {
+    const existing = this.get(id);
+    if (!existing) throw new Error('No such project.');
+
+    const name = (patch.name ?? existing.name).trim();
+    if (!name) throw new Error('A project needs a name.');
+    if (name.toLowerCase() !== existing.name.toLowerCase()
+      && this.list().some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`There is already a project called "${name}".`);
+    }
+
+    const next: ProjectRow = {
+      ...existing,
+      name,
+      summary: (patch.summary ?? existing.summary).slice(0, 600),
+      state: patch.state ?? existing.state,
+    };
+    this.store.putProject(next);
+    return next;
+  }
+
+  /**
+   * Removes the workspace and nothing else.
+   *
+   * The cascade in the schema takes the join rows and the facts, which exist
+   * only as part of this project. Conversations are deliberately outside it —
+   * `ON DELETE SET NULL`, so a transcript survives as an unfiled one.
+   */
   remove(id: string): boolean {
     return this.store.deleteProject(id);
   }
 
-  /**
-   * Resolves a path inside a project, or refuses.
-   *
-   * Confinement is checked against the **real** path, not the textual one. A
-   * lexical check passes a junction pointing at the owner's home directory,
-   * because `path.resolve` never touches the filesystem — and an agent can
-   * create one, since `mklink` is neither destructive nor an installer.
-   */
-  resolve(projectId: string, path: string): string {
-    const project = this.get(projectId);
-    if (!project) throw new Error(`No project with id ${projectId}.`);
-
-    try {
-      return confineToRoot(project.root, path, `the "${project.name}" project`);
-    } catch {
-      throw new PathEscapesProject(path, project.name);
+  attachRepo(projectId: string, repoId: string): void {
+    if (!this.get(projectId)) throw new Error('No such project.');
+    if (!this.store.listRepos().some((r) => r.id === repoId)) {
+      throw new Error('That repository is not registered. Register it under Repos first.');
     }
+    this.store.linkRepoToProject(projectId, repoId);
+  }
+
+  detachRepo(projectId: string, repoId: string): boolean {
+    return this.store.unlinkRepoFromProject(projectId, repoId);
+  }
+
+  /** Writes something down about the project. Typed and bounded, like an extract. */
+  remember(projectId: string, input: FactInput): ProjectFactRow {
+    if (!this.get(projectId)) throw new Error('No such project.');
+    const parsed = FactInput.parse(input);
+
+    const row: ProjectFactRow = {
+      id: randomUUID(),
+      projectId,
+      ...parsed,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    this.store.putProjectFact(row);
+    return row;
+  }
+
+  forget(factId: string): boolean {
+    return this.store.deleteProjectFact(factId);
+  }
+
+  facts(projectId: string): ProjectFactRow[] {
+    return this.store.listProjectFacts(projectId);
+  }
+
+  /** One call, because five round trips to draw one screen shows four of five things. */
+  page(id: string): ProjectPage | null {
+    const project = this.get(id);
+    if (!project) return null;
+
+    const attached = new Set(this.store.projectRepoIds(id));
+    return {
+      project,
+      repos: this.store.listRepos()
+        .filter((r) => attached.has(r.id))
+        .map((r) => ({ id: r.id, name: r.name, root: r.root })),
+      links: this.links.list({ projectId: id }),
+      facts: this.facts(id),
+      conversations: this.store.listConversations({ projectId: id }),
+    };
   }
 }

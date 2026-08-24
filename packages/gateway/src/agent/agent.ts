@@ -80,6 +80,8 @@ export interface TurnRequest {
   profile?: ProfileName;
   background?: boolean;
   onDelta?: (text: string) => void;
+  /** What the run is doing, for a chat pane that would otherwise sit blank. */
+  onStep?: (step: { kind: 'tool' | 'turn'; name: string }) => void;
   onRouted?: (decision: { model: string; effort: string; reason: string; profile: ProfileName }) => void;
 }
 
@@ -292,6 +294,12 @@ export class Agent {
         onDelta: (text) => {
           steerable.recordPartial(steerable.partialOutput() + text);
           req.onDelta?.(text);
+        },
+        onStep: (step) => {
+          // Recorded on the steerable run as well, so `/status` and the heartbeat
+          // report the same thing the chat pane is showing.
+          steerable.recordStep(step.kind === 'tool' ? `Using ${step.name}` : 'Thinking');
+          req.onStep?.(step);
         },
       });
 

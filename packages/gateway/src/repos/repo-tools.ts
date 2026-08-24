@@ -2,17 +2,17 @@ import { z } from 'zod';
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import type { ToolRegistry } from '../mcp/tools.js';
-import type { ProjectBook } from './projects.js';
+import type { RepoBook } from './repos.js';
 import type { RevertBook } from '../tiers/revert.js';
 import type { ApprovalBook } from '../tiers/approvals.js';
 import { HostExec } from '../tiers/host-exec.js';
 import type { Store } from '../store/store.js';
 
 /**
- * What an agent can do inside a project (D-44).
+ * What an agent can do inside a registered repository (D-44).
  *
  * Claude-Code-like capability — read, search, edit, run commands — with the tier
- * engine unchanged underneath. That last part is the whole design: `project_exec`
+ * engine unchanged underneath. That last part is the whole design: `repo_exec`
  * goes through the *same* classifier as `host_exec`, so `git push --force`, every
  * package install and everything touching a credential store is still tier 3 and
  * still produces a cartouche. There is deliberately no separate git tool, because
@@ -20,12 +20,12 @@ import type { Store } from '../store/store.js';
  * commands people most want gated.
  *
  * Reads are tier 1. Writes are tier 2 and record a revert receipt, so "undo the
- * last thing" works on a project file the same way it works in the workspace.
+ * last thing" works on a repository file the same way it works in the workspace.
  */
 
-export interface ProjectToolDeps {
+export interface RepoToolDeps {
   registry: ToolRegistry;
-  projects: ProjectBook;
+  repos: RepoBook;
   reverts: RevertBook;
   approvals: ApprovalBook;
   store: Store;
@@ -50,38 +50,38 @@ function walk(root: string, dir: string, out: string[], limit: number): void {
   }
 }
 
-export function registerProjectTools(deps: ProjectToolDeps): void {
-  const { registry, projects, reverts, approvals, store, onApprovalRaised } = deps;
+export function registerRepoTools(deps: RepoToolDeps): void {
+  const { registry, repos, reverts, approvals, store, onApprovalRaised } = deps;
   const hostExec = new HostExec(store);
 
   registry.define({
-    name: 'project_list',
-    description: 'List the files in a registered project. Skips .git, node_modules and build output.',
+    name: 'repo_list',
+    description: 'List the files in a registered repository. Skips .git, node_modules and build output.',
     tier: 1,
     input: z.object({
-      projectId: z.string().min(1),
+      repoId: z.string().min(1),
       path: z.string().max(400).optional(),
     }),
-    run: async ({ projectId, path }) => {
-      const project = projects.get(projectId);
-      if (!project) return { refused: true, reason: 'No such project.' };
+    run: async ({ repoId, path }) => {
+      const repo = repos.get(repoId);
+      if (!repo) return { refused: true, reason: 'No such repository.' };
 
-      const dir = projects.resolve(projectId, path ?? '.');
+      const dir = repos.resolve(repoId, path ?? '.');
       if (!existsSync(dir)) return { entries: [] };
 
       const out: string[] = [];
-      if (statSync(dir).isDirectory()) walk(project.root, dir, out, 2000);
+      if (statSync(dir).isDirectory()) walk(repo.root, dir, out, 2000);
       return { entries: out, truncated: out.length >= 2000 };
     },
   });
 
   registry.define({
-    name: 'project_read',
-    description: 'Read a file from a registered project.',
+    name: 'repo_read',
+    description: 'Read a file from a registered repository.',
     tier: 1,
-    input: z.object({ projectId: z.string().min(1), path: z.string().min(1).max(400) }),
-    run: async ({ projectId, path }) => {
-      const file = projects.resolve(projectId, path);
+    input: z.object({ repoId: z.string().min(1), path: z.string().min(1).max(400) }),
+    run: async ({ repoId, path }) => {
+      const file = repos.resolve(repoId, path);
       if (!existsSync(file)) return { exists: false, content: null };
 
       const bytes = statSync(file).size;
@@ -93,26 +93,26 @@ export function registerProjectTools(deps: ProjectToolDeps): void {
   });
 
   registry.define({
-    name: 'project_search',
-    description: 'Find files in a project whose contents match a string. Case-insensitive.',
+    name: 'repo_search',
+    description: 'Find files in a repository whose contents match a string. Case-insensitive.',
     tier: 1,
     input: z.object({
-      projectId: z.string().min(1),
+      repoId: z.string().min(1),
       query: z.string().min(1).max(200),
     }),
-    run: async ({ projectId, query }) => {
-      const project = projects.get(projectId);
-      if (!project) return { refused: true, reason: 'No such project.' };
+    run: async ({ repoId, query }) => {
+      const repo = repos.get(repoId);
+      if (!repo) return { refused: true, reason: 'No such repository.' };
 
       const files: string[] = [];
-      walk(project.root, project.root, files, 5000);
+      walk(repo.root, repo.root, files, 5000);
 
       const needle = query.toLowerCase();
       const matches: { path: string; line: number; text: string }[] = [];
 
       for (const rel of files) {
         if (matches.length >= MAX_MATCHES) break;
-        const full = join(project.root, rel);
+        const full = join(repo.root, rel);
         try {
           if (statSync(full).size > MAX_FILE_BYTES) continue;
           const lines = readFileSync(full, 'utf8').split('\n');
@@ -129,16 +129,16 @@ export function registerProjectTools(deps: ProjectToolDeps): void {
   });
 
   registry.define({
-    name: 'project_write',
-    description: 'Write a file in a registered project. Reports what it did and can be undone.',
+    name: 'repo_write',
+    description: 'Write a file in a registered repository. Reports what it did and can be undone.',
     tier: 2,
     input: z.object({
-      projectId: z.string().min(1),
+      repoId: z.string().min(1),
       path: z.string().min(1).max(400),
       content: z.string().max(1_000_000),
     }),
-    run: async ({ projectId, path, content }, ctx) => {
-      const file = projects.resolve(projectId, path);
+    run: async ({ repoId, path, content }, ctx) => {
+      const file = repos.resolve(repoId, path);
       const existed = existsSync(file);
       const previous = existed ? readFileSync(file, 'utf8') : null;
 
@@ -147,8 +147,8 @@ export function registerProjectTools(deps: ProjectToolDeps): void {
 
       store.appendAudit({
         taskId: ctx.taskId,
-        action: 'project.write',
-        detail: { projectId, path, bytes: content.length, overwrote: existed },
+        action: 'repo.write',
+        detail: { repoId, path, bytes: content.length, overwrote: existed },
       });
 
       // Tier 2 means undoable. A tool that cannot describe its own inverse has
@@ -167,37 +167,37 @@ export function registerProjectTools(deps: ProjectToolDeps): void {
   });
 
   registry.define({
-    name: 'project_exec',
+    name: 'repo_exec',
     description:
-      'Run a command inside a registered project — tests, a build, git. Read-only commands ' +
+      'Run a command inside a registered repository — tests, a build, git. Read-only commands ' +
       'run immediately; anything that changes the machine needs the owner’s approval.',
     tier: 2,
     input: z.object({
-      projectId: z.string().min(1),
+      repoId: z.string().min(1),
       command: z.string().min(1).max(4000),
       why: z.string().min(1).max(400).describe('Why you want to run this. The owner reads it.'),
     }),
-    run: async ({ projectId, command, why }, ctx) => {
-      const project = projects.get(projectId);
-      if (!project) return { ran: false, refused: true, reason: 'No such project.' };
+    run: async ({ repoId, command, why }, ctx) => {
+      const repo = repos.get(repoId);
+      if (!repo) return { ran: false, refused: true, reason: 'No such repository.' };
 
       /**
        * One payload, built once.
        *
        * The grant is keyed on the byte-exact payload, so the object handed to
        * `consumeGrant` and the object shown on the card have to be identical.
-       * Writing them separately meant they drifted — the card gained the project
+       * Writing them separately meant they drifted — the card gained the repository
        * name, the grant did not, and approving stopped carrying anything out.
        */
-      const payload = { projectId, project: project.name, command };
-      const approvedBy = approvals.consumeGrant('project_exec', payload);
+      const payload = { repoId, repo: repo.name, command };
+      const approvedBy = approvals.consumeGrant('repo_exec', payload);
 
-      // Through the same classifier as host_exec, in the project's own directory.
+      // Through the same classifier as host_exec, in the repository's own directory.
       // No separate git tool exists precisely so `git push --force` cannot slip
       // past the tier engine by being called something else.
       const outcome = await hostExec.run({
         command,
-        cwd: project.root,
+        cwd: repo.root,
         taskId: ctx.taskId,
         ...(approvedBy ? { approvedBy } : {}),
       });
@@ -206,9 +206,9 @@ export function registerProjectTools(deps: ProjectToolDeps): void {
         const approval = approvals.request({
           taskId: ctx.taskId,
           claudeSessionId: null,
-          tool: 'project_exec',
-          // The exact payload, including which project (D-11). "Run npm install"
-          // is not enough to decide on when three projects are registered.
+          tool: 'repo_exec',
+          // The exact payload, including which repository (D-11). "Run npm install"
+          // is not enough to decide on when three repos are registered.
           payload,
           rationale: why,
         });
@@ -234,6 +234,6 @@ export function registerProjectTools(deps: ProjectToolDeps): void {
   });
 }
 
-export const PROJECT_TOOL_NAMES = [
-  'project_list', 'project_read', 'project_search', 'project_write', 'project_exec',
+export const REPO_TOOL_NAMES = [
+  'repo_list', 'repo_read', 'repo_search', 'repo_write', 'repo_exec',
 ] as const;

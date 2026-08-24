@@ -6,7 +6,7 @@ import type { Logger } from 'pino';
 
 import { Workflow } from '../src/agents/workflow.js';
 import { ROLES, roleProfiles, violatesReadActSplit, canHandTo } from '../src/agents/roles.js';
-import { ProjectBook } from '../src/projects/projects.js';
+import { RepoBook } from '../src/repos/repos.js';
 import { OwnerNotifier } from '../src/channels/notifier.js';
 import { Store } from '../src/store/store.js';
 import type { Agent } from '../src/agent/agent.js';
@@ -40,9 +40,9 @@ class FakeChannel implements ChannelAdapter {
 }
 
 let store: Store;
-let projects: ProjectBook;
+let repos: RepoBook;
 let channel: FakeChannel;
-let projectId: string;
+let repoId: string;
 
 /** An agent whose answers are scripted, so the loop's shape is what is tested. */
 function scriptedAgent(answers: string[]): Agent {
@@ -71,16 +71,16 @@ function failingAgent(): Agent {
 
 beforeEach(() => {
   store = Store.open(':memory:');
-  projects = new ProjectBook(store);
+  repos = new RepoBook(store);
   channel = new FakeChannel();
 
   const repo = mkdtempSync(join(tmpdir(), 'cleo-wf-'));
   mkdirSync(join(repo, '.git'), { recursive: true });
-  projectId = projects.add({ name: 'demo', root: repo }).id;
+  repoId = repos.add({ name: 'demo', root: repo }).id;
 });
 
 const workflow = (agent: Agent, maxHandoffs?: number): Workflow => new Workflow({
-  agent, projects, store, log: silent,
+  agent, repos, store, log: silent,
   notifier: new OwnerNotifier([channel], store),
   ...(maxHandoffs !== undefined ? { maxHandoffs } : {}),
 });
@@ -98,7 +98,7 @@ describe('the handoff budget', () => {
       'no. NEXT_ROLE: coder',
     ]), 3);
 
-    const result = await bickering.run({ projectId, task: 'add CSV export' });
+    const result = await bickering.run({ repoId, task: 'add CSV export' });
 
     expect(result.handoffs).toBeLessThanOrEqual(3);
     expect(result.stoppedBy).toBe('handoff-budget');
@@ -110,7 +110,7 @@ describe('the handoff budget', () => {
     // still running, which is the worst of both.
     await workflow(scriptedAgent([
       'NEXT_ROLE: coder', 'NEXT_ROLE: reviewer', 'NEXT_ROLE: coder', 'NEXT_ROLE: reviewer',
-    ]), 2).run({ projectId, task: 'x' });
+    ]), 2).run({ repoId, task: 'x' });
 
     expect(channel.sent.map((c) => c.text).join()).toMatch(/stopped after/i);
   });
@@ -123,7 +123,7 @@ describe('a workflow that finishes', () => {
       'done. NEXT_ROLE: reviewer',
       'looks right. NEXT_ROLE: tester',
       'tests pass. WORKFLOW_COMPLETE',
-    ])).run({ projectId, task: 'add CSV export' });
+    ])).run({ repoId, task: 'add CSV export' });
 
     expect(result.state).toBe('done');
     expect(result.steps.map((s) => s.role)).toEqual(['planner', 'coder', 'reviewer', 'tester']);
@@ -133,9 +133,9 @@ describe('a workflow that finishes', () => {
   it('records every step, so the owner can see who did what', async () => {
     const result = await workflow(scriptedAgent([
       'plan. NEXT_ROLE: coder', 'code. WORKFLOW_COMPLETE',
-    ])).run({ projectId, task: 'x' });
+    ])).run({ repoId, task: 'x' });
 
-    const saved = store.listWorkflows(projectId);
+    const saved = store.listWorkflows(repoId);
     expect(saved).toHaveLength(1);
     expect((saved[0]!.steps as { role: string }[]).map((s) => s.role)).toEqual(['planner', 'coder']);
     expect(result.id).toBe(saved[0]!.id);
@@ -144,7 +144,7 @@ describe('a workflow that finishes', () => {
   it('ends rather than guessing when nobody names a successor', async () => {
     // Inventing a next role would be inventing work.
     const result = await workflow(scriptedAgent(['I had a think and wandered off.']))
-      .run({ projectId, task: 'x' });
+      .run({ repoId, task: 'x' });
 
     expect(result.state).toBe('done');
     expect(result.stoppedBy).toBe('no-next-role');
@@ -158,14 +158,14 @@ describe('handoffs cannot wander', () => {
       'plan. NEXT_ROLE: coder',
       'code. NEXT_ROLE: reviewer',
       'hmm, replan this. NEXT_ROLE: planner',
-    ])).run({ projectId, task: 'x' });
+    ])).run({ repoId, task: 'x' });
 
     expect(result.steps.map((s) => s.role)).toEqual(['planner', 'coder', 'reviewer']);
     expect(result.stoppedBy).toBe('no-next-role');
   });
 
   it('refuses a role that does not exist', async () => {
-    const result = await workflow(scriptedAgent(['NEXT_ROLE: architect'])).run({ projectId, task: 'x' });
+    const result = await workflow(scriptedAgent(['NEXT_ROLE: architect'])).run({ repoId, task: 'x' });
     expect(result.steps).toHaveLength(1);
   });
 
@@ -178,16 +178,16 @@ describe('handoffs cannot wander', () => {
 
 describe('failures', () => {
   it('stops and says which step failed', async () => {
-    const result = await workflow(failingAgent()).run({ projectId, task: 'x' });
+    const result = await workflow(failingAgent()).run({ repoId, task: 'x' });
 
     expect(result.state).toBe('failed');
     expect(result.stoppedBy).toBe('step-failed');
     expect(channel.sent.map((c) => c.text).join()).toMatch(/unreachable/i);
   });
 
-  it('refuses to run against a project that does not exist', async () => {
-    await expect(workflow(scriptedAgent(['x'])).run({ projectId: 'nope', task: 'x' }))
-      .rejects.toThrow(/no such project/i);
+  it('refuses to run against a repository that does not exist', async () => {
+    await expect(workflow(scriptedAgent(['x'])).run({ repoId: 'nope', task: 'x' }))
+      .rejects.toThrow(/no such repository/i);
   });
 });
 
@@ -230,7 +230,7 @@ describe('quota pressure is a pause, not a failure', () => {
       }),
     } as unknown as Agent;
 
-    const result = await workflow(deferring).run({ projectId, task: 'x' });
+    const result = await workflow(deferring).run({ repoId, task: 'x' });
 
     expect(result.state).toBe('stopped');
     expect(result.stoppedBy).toBe('quota');
@@ -248,7 +248,7 @@ describe('quota pressure is a pause, not a failure', () => {
       }),
     } as unknown as Agent;
 
-    await workflow(deferring).run({ projectId, task: 'x' });
+    await workflow(deferring).run({ repoId, task: 'x' });
     const said = channel.sent.map((c) => c.text).join();
 
     expect(said).toMatch(/paused/i);

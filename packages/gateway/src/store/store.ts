@@ -48,6 +48,67 @@ export interface CreateTaskInput {
   dedupeKey?: string;
 }
 
+export interface ProjectRow {
+  id: string;
+  name: string;
+  summary: string;
+  state: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectFactRow {
+  id: string;
+  projectId: string;
+  kind: string;
+  title: string;
+  body: string;
+  source: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationRow {
+  id: string;
+  title: string;
+  surface: string;
+  projectId: string | null;
+  sessionKey: string;
+  /** How many messages it holds — the list needs it and a second query would not. */
+  messages: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MessageRow {
+  id: string;
+  conversationId: string;
+  role: string;
+  text: string;
+  meta: unknown;
+  at: string;
+}
+
+/** One line of "what is happening right now", written down so a reload keeps it. */
+export interface ActivityStep {
+  at: string;
+  text: string;
+}
+
+export interface ActivityRow {
+  id: string;
+  kind: string;
+  label: string;
+  state: 'running' | 'done' | 'failed';
+  detail: string | null;
+  /** What it produced: a tool name, a link id, a conversation id. */
+  ref: string | null;
+  projectId: string | null;
+  steps: ActivityStep[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface Migration {
   version: number;
   sql: string;
@@ -210,9 +271,135 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_workflows_project ON workflows(project_id, created_at);
     `,
   },
+  {
+    version: 7,
+    sql: `
+      -- "Projects" meant two different things, so one of them had to give up the
+      -- name. A registered repository with a crew of agents on it is a *repo*;
+      -- a project is the workspace built around a piece of work, which may point
+      -- at several repos. Two features with one name is one feature nobody finds.
+      ALTER TABLE projects RENAME TO repos;
+      ALTER TABLE workflows RENAME COLUMN project_id TO repo_id;
+
+      -- The workspace. Everything below hangs off it.
+      CREATE TABLE projects (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL UNIQUE,
+        summary    TEXT NOT NULL DEFAULT '',
+        state      TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      -- A project points at repos rather than owning them: the same repository
+      -- can serve two projects, and deleting a project must not unregister it.
+      CREATE TABLE project_repos (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        repo_id    TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+        PRIMARY KEY (project_id, repo_id)
+      );
+
+      -- The project's own store of what is known about it. Typed rows rather
+      -- than a free-text blob, so the same "no prose smuggling channel" rule the
+      -- extract boundary enforces holds for anything Cleopatra writes here.
+      CREATE TABLE project_facts (
+        id         TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        kind       TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        body       TEXT NOT NULL,
+        source     TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_project_facts ON project_facts(project_id, updated_at);
+
+      -- A link may belong to a project. Null is the general link book.
+      ALTER TABLE links ADD COLUMN project_id TEXT;
+
+      -- Conversations, at last. A chat that is not written down is a chat that
+      -- did not happen the moment the page reloads.
+      CREATE TABLE conversations (
+        id          TEXT PRIMARY KEY,
+        title       TEXT NOT NULL,
+        surface     TEXT NOT NULL,
+        project_id  TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        session_key TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+      CREATE INDEX idx_conversations_recent ON conversations(updated_at DESC);
+
+      CREATE TABLE messages (
+        id              TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        role            TEXT NOT NULL,
+        text            TEXT NOT NULL,
+        meta            TEXT,
+        at              TEXT NOT NULL
+      );
+      CREATE INDEX idx_messages_conversation ON messages(conversation_id, at);
+
+      -- Work that outlives the request that started it (and the tab that asked).
+      -- Generating a tool takes minutes; a page reload must not be what decides
+      -- whether it finishes.
+      CREATE TABLE activities (
+        id         TEXT PRIMARY KEY,
+        kind       TEXT NOT NULL,
+        label      TEXT NOT NULL,
+        state      TEXT NOT NULL,
+        detail     TEXT,
+        ref        TEXT,
+        project_id TEXT,
+        steps      TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_activities_recent ON activities(updated_at DESC);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
+
+/** JSON that came out of our own column. Corrupt is possible; throwing is not. */
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function toProject(r: Record<string, unknown>): ProjectRow {
+  return {
+    id: String(r['id']), name: String(r['name']), summary: String(r['summary']),
+    state: String(r['state']), createdAt: String(r['created_at']), updatedAt: String(r['updated_at']),
+  };
+}
+
+function toConversation(r: Record<string, unknown>): ConversationRow {
+  return {
+    id: String(r['id']), title: String(r['title']), surface: String(r['surface']),
+    projectId: (r['project_id'] as string | null) ?? null,
+    sessionKey: String(r['session_key']),
+    messages: Number(r['messages'] ?? 0),
+    createdAt: String(r['created_at']), updatedAt: String(r['updated_at']),
+  };
+}
+
+function toActivity(r: Record<string, unknown>): ActivityRow {
+  const steps = safeParse(String(r['steps'] ?? '[]'));
+  return {
+    id: String(r['id']), kind: String(r['kind']), label: String(r['label']),
+    state: String(r['state']) as ActivityRow['state'],
+    detail: (r['detail'] as string | null) ?? null,
+    ref: (r['ref'] as string | null) ?? null,
+    projectId: (r['project_id'] as string | null) ?? null,
+    steps: Array.isArray(steps) ? (steps as ActivityStep[]) : [],
+    createdAt: String(r['created_at']), updatedAt: String(r['updated_at']),
+  };
+}
 
 export class Store {
   private readonly db: Database.Database;
@@ -480,51 +667,51 @@ export class Store {
     }
   }
 
-  // ---- projects and workflows -----------------------------------------------
+  // ---- repos and workflows --------------------------------------------------
 
-  putProject(project: { id: string; name: string; root: string; addedAt: string }): void {
+  putRepo(repo: { id: string; name: string; root: string; addedAt: string }): void {
     this.db.prepare(`
-      INSERT INTO projects (id, name, root, added_at) VALUES (@id, @name, @root, @addedAt)
+      INSERT INTO repos (id, name, root, added_at) VALUES (@id, @name, @root, @addedAt)
       ON CONFLICT(root) DO UPDATE SET name = excluded.name
-    `).run(project);
+    `).run(repo);
   }
 
-  listProjects(): { id: string; name: string; root: string; addedAt: string }[] {
-    const rows = this.db.prepare('SELECT * FROM projects ORDER BY added_at').all() as Record<string, unknown>[];
+  listRepos(): { id: string; name: string; root: string; addedAt: string }[] {
+    const rows = this.db.prepare('SELECT * FROM repos ORDER BY added_at').all() as Record<string, unknown>[];
     return rows.map((r) => ({
       id: String(r['id']), name: String(r['name']),
       root: String(r['root']), addedAt: String(r['added_at']),
     }));
   }
 
-  deleteProject(id: string): boolean {
-    return this.db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes > 0;
+  deleteRepo(id: string): boolean {
+    return this.db.prepare('DELETE FROM repos WHERE id = ?').run(id).changes > 0;
   }
 
   putWorkflow(w: {
-    id: string; projectId: string; task: string; state: string;
+    id: string; repoId: string; task: string; state: string;
     steps: unknown; stoppedBy: string | null; createdAt: string;
   }): void {
     this.db.prepare(`
-      INSERT INTO workflows (id, project_id, task, state, steps, stopped_by, created_at, updated_at)
-      VALUES (@id, @projectId, @task, @state, @steps, @stoppedBy, @createdAt, @updatedAt)
+      INSERT INTO workflows (id, repo_id, task, state, steps, stopped_by, created_at, updated_at)
+      VALUES (@id, @repoId, @task, @state, @steps, @stoppedBy, @createdAt, @updatedAt)
       ON CONFLICT(id) DO UPDATE SET
         state = excluded.state, steps = excluded.steps,
         stopped_by = excluded.stopped_by, updated_at = excluded.updated_at
     `).run({ ...w, steps: JSON.stringify(w.steps), updatedAt: now() });
   }
 
-  listWorkflows(projectId?: string): {
-    id: string; projectId: string; task: string; state: string;
+  listWorkflows(repoId?: string): {
+    id: string; repoId: string; task: string; state: string;
     steps: unknown; stoppedBy: string | null; createdAt: string; updatedAt: string;
   }[] {
-    const rows = (projectId
-      ? this.db.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY created_at DESC').all(projectId)
+    const rows = (repoId
+      ? this.db.prepare('SELECT * FROM workflows WHERE repo_id = ? ORDER BY created_at DESC').all(repoId)
       : this.db.prepare('SELECT * FROM workflows ORDER BY created_at DESC').all()) as Record<string, unknown>[];
 
     return rows.map((r) => ({
       id: String(r['id']),
-      projectId: String(r['project_id']),
+      repoId: String(r['repo_id']),
       task: String(r['task']),
       state: String(r['state']),
       steps: JSON.parse(String(r['steps'])) as unknown,
@@ -532,6 +719,217 @@ export class Store {
       createdAt: String(r['created_at']),
       updatedAt: String(r['updated_at']),
     }));
+  }
+
+  // ---- projects: the workspace ----------------------------------------------
+
+  putProject(p: { id: string; name: string; summary: string; state: string; createdAt: string }): void {
+    this.db.prepare(`
+      INSERT INTO projects (id, name, summary, state, created_at, updated_at)
+      VALUES (@id, @name, @summary, @state, @createdAt, @updatedAt)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name, summary = excluded.summary,
+        state = excluded.state, updated_at = excluded.updated_at
+    `).run({ ...p, updatedAt: now() });
+  }
+
+  listProjects(): ProjectRow[] {
+    const rows = this.db.prepare('SELECT * FROM projects ORDER BY updated_at DESC').all() as Record<string, unknown>[];
+    return rows.map(toProject);
+  }
+
+  getProject(id: string): ProjectRow | null {
+    const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row ? toProject(row) : null;
+  }
+
+  deleteProject(id: string): boolean {
+    return this.db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes > 0;
+  }
+
+  linkRepoToProject(projectId: string, repoId: string): void {
+    this.db.prepare(
+      'INSERT OR IGNORE INTO project_repos (project_id, repo_id) VALUES (?, ?)',
+    ).run(projectId, repoId);
+  }
+
+  unlinkRepoFromProject(projectId: string, repoId: string): boolean {
+    return this.db.prepare(
+      'DELETE FROM project_repos WHERE project_id = ? AND repo_id = ?',
+    ).run(projectId, repoId).changes > 0;
+  }
+
+  projectRepoIds(projectId: string): string[] {
+    const rows = this.db.prepare(
+      'SELECT repo_id FROM project_repos WHERE project_id = ?',
+    ).all(projectId) as Record<string, unknown>[];
+    return rows.map((r) => String(r['repo_id']));
+  }
+
+  putProjectFact(f: {
+    id: string; projectId: string; kind: string; title: string;
+    body: string; source: string; createdAt: string;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO project_facts (id, project_id, kind, title, body, source, created_at, updated_at)
+      VALUES (@id, @projectId, @kind, @title, @body, @source, @createdAt, @updatedAt)
+      ON CONFLICT(id) DO UPDATE SET
+        kind = excluded.kind, title = excluded.title,
+        body = excluded.body, updated_at = excluded.updated_at
+    `).run({ ...f, updatedAt: now() });
+  }
+
+  listProjectFacts(projectId: string): ProjectFactRow[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM project_facts WHERE project_id = ? ORDER BY updated_at DESC',
+    ).all(projectId) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: String(r['id']), projectId: String(r['project_id']),
+      kind: String(r['kind']), title: String(r['title']), body: String(r['body']),
+      source: String(r['source']), createdAt: String(r['created_at']), updatedAt: String(r['updated_at']),
+    }));
+  }
+
+  deleteProjectFact(id: string): boolean {
+    return this.db.prepare('DELETE FROM project_facts WHERE id = ?').run(id).changes > 0;
+  }
+
+  // ---- conversations --------------------------------------------------------
+
+  createConversation(c: {
+    id: string; title: string; surface: string; projectId: string | null; sessionKey: string;
+  }): ConversationRow {
+    const at = now();
+    this.db.prepare(`
+      INSERT INTO conversations (id, title, surface, project_id, session_key, created_at, updated_at)
+      VALUES (@id, @title, @surface, @projectId, @sessionKey, @at, @at)
+    `).run({ ...c, at });
+    return { ...c, messages: 0, createdAt: at, updatedAt: at };
+  }
+
+  getConversation(id: string): ConversationRow | null {
+    const row = this.db.prepare(`
+      SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messages
+      FROM conversations c WHERE c.id = ?
+    `).get(id) as Record<string, unknown> | undefined;
+    return row ? toConversation(row) : null;
+  }
+
+  listConversations(filter: { projectId?: string | null; limit?: number } = {}): ConversationRow[] {
+    const limit = Math.min(filter.limit ?? 50, 200);
+    const rows = (filter.projectId === undefined
+      ? this.db.prepare(`
+          SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messages
+          FROM conversations c ORDER BY c.updated_at DESC LIMIT ?
+        `).all(limit)
+      : this.db.prepare(`
+          SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messages
+          FROM conversations c WHERE c.project_id IS ? ORDER BY c.updated_at DESC LIMIT ?
+        `).all(filter.projectId, limit)) as Record<string, unknown>[];
+    return rows.map(toConversation);
+  }
+
+  renameConversation(id: string, title: string): boolean {
+    return this.db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(title, id).changes > 0;
+  }
+
+  deleteConversation(id: string): boolean {
+    return this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id).changes > 0;
+  }
+
+  /**
+   * Appends a message and bumps the conversation.
+   *
+   * One transaction, because a message whose conversation still claims it was
+   * last touched yesterday sorts to the bottom of the list and looks lost.
+   */
+  appendMessage(m: {
+    conversationId: string; role: string; text: string; meta?: unknown;
+  }): MessageRow {
+    const row: MessageRow = {
+      id: randomUUID(), conversationId: m.conversationId, role: m.role,
+      text: m.text, meta: m.meta ?? null, at: now(),
+    };
+    this.db.transaction(() => {
+      this.db.prepare(`
+        INSERT INTO messages (id, conversation_id, role, text, meta, at)
+        VALUES (@id, @conversationId, @role, @text, @meta, @at)
+      `).run({ ...row, meta: row.meta === null ? null : JSON.stringify(row.meta) });
+      this.db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(row.at, m.conversationId);
+    })();
+    return row;
+  }
+
+  listMessages(conversationId: string, limit = 500): MessageRow[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM messages WHERE conversation_id = ? ORDER BY at LIMIT ?',
+    ).all(conversationId, limit) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: String(r['id']), conversationId: String(r['conversation_id']),
+      role: String(r['role']), text: String(r['text']),
+      meta: r['meta'] === null ? null : safeParse(String(r['meta'])),
+      at: String(r['at']),
+    }));
+  }
+
+  // ---- activities -----------------------------------------------------------
+
+  putActivity(a: ActivityRow): void {
+    this.db.prepare(`
+      INSERT INTO activities (id, kind, label, state, detail, ref, project_id, steps, created_at, updated_at)
+      VALUES (@id, @kind, @label, @state, @detail, @ref, @projectId, @steps, @createdAt, @updatedAt)
+      ON CONFLICT(id) DO UPDATE SET
+        label = excluded.label, state = excluded.state, detail = excluded.detail,
+        ref = excluded.ref, steps = excluded.steps, updated_at = excluded.updated_at
+    `).run({ ...a, steps: JSON.stringify(a.steps) });
+  }
+
+  getActivity(id: string): ActivityRow | null {
+    const row = this.db.prepare('SELECT * FROM activities WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row ? toActivity(row) : null;
+  }
+
+  listActivities(limit = 50): ActivityRow[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM activities ORDER BY updated_at DESC LIMIT ?',
+    ).all(Math.min(limit, 200)) as Record<string, unknown>[];
+    return rows.map(toActivity);
+  }
+
+  /**
+   * How much happened on each of the last `days` days, oldest first.
+   *
+   * For the sparkline on Home. Counted in the database rather than by pulling
+   * rows into the process, because "everything, then group it in JavaScript"
+   * stops being free at exactly the point the number is worth plotting.
+   */
+  activityCountsByDay(days = 7): { day: string; count: number }[] {
+    const rows = this.db.prepare(`
+      SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
+      FROM activities WHERE created_at >= ?
+      GROUP BY day
+    `).all(new Date(Date.now() - days * 86_400_000).toISOString()) as Record<string, unknown>[];
+
+    const counted = new Map(rows.map((r) => [String(r['day']), Number(r['count'])]));
+    // Every day present, including the empty ones. A sparkline that silently
+    // omits quiet days draws a straight line through a week that had a gap.
+    return Array.from({ length: days }, (_, i) => {
+      const at = new Date(Date.now() - (days - 1 - i) * 86_400_000);
+      const day = at.toISOString().slice(0, 10);
+      return { day, count: counted.get(day) ?? 0 };
+    });
+  }
+
+  /**
+   * Anything still `running` when the process died is not running now.
+   *
+   * Called once at boot. Without it a crash mid-generation leaves a spinner on
+   * the dashboard forever, which is a worse lie than saying it failed.
+   */
+  failStaleActivities(reason: string): number {
+    return this.db.prepare(
+      "UPDATE activities SET state = 'failed', detail = ?, updated_at = ? WHERE state = 'running'",
+    ).run(reason, now()).changes;
   }
 
   // ---- generated tools ------------------------------------------------------
@@ -578,25 +976,35 @@ export class Store {
   upsertLink(row: {
     id: string; url: string; label: string | null; title: string;
     category: string; service: string; icon: string; classified: boolean;
+    projectId?: string | null;
   }): void {
     // Re-pasting a link updates it rather than making a second copy — the url is
     // the identity, and a duplicate list is a list nobody trusts.
     this.db.prepare(`
-      INSERT INTO links (id, url, label, title, category, service, icon, classified, added_at)
-      VALUES (@id, @url, @label, @title, @category, @service, @icon, @classified, @addedAt)
+      INSERT INTO links (id, url, label, title, category, service, icon, classified, project_id, added_at)
+      VALUES (@id, @url, @label, @title, @category, @service, @icon, @classified, @projectId, @addedAt)
       ON CONFLICT(url) DO UPDATE SET
         label = excluded.label, title = excluded.title, category = excluded.category,
-        service = excluded.service, icon = excluded.icon, classified = excluded.classified
-    `).run({ ...row, classified: row.classified ? 1 : 0, addedAt: now() });
+        service = excluded.service, icon = excluded.icon, classified = excluded.classified,
+        project_id = excluded.project_id
+    `).run({
+      ...row,
+      classified: row.classified ? 1 : 0,
+      projectId: row.projectId ?? null,
+      addedAt: now(),
+    });
   }
 
-  listLinks(): {
+  listLinks(filter: { projectId?: string | null } = {}): {
     id: string; url: string; label: string | null; title: string;
-    category: string; service: string; icon: string; classified: boolean; addedAt: string;
+    category: string; service: string; icon: string; classified: boolean;
+    projectId: string | null; addedAt: string;
   }[] {
-    const rows = this.db
-      .prepare('SELECT * FROM links ORDER BY category, added_at DESC')
-      .all() as Record<string, unknown>[];
+    const rows = (filter.projectId === undefined
+      ? this.db.prepare('SELECT * FROM links ORDER BY category, added_at DESC').all()
+      : this.db.prepare(
+        'SELECT * FROM links WHERE project_id IS ? ORDER BY category, added_at DESC',
+      ).all(filter.projectId)) as Record<string, unknown>[];
 
     return rows.map((r) => ({
       id: String(r['id']),
@@ -607,6 +1015,7 @@ export class Store {
       service: String(r['service']),
       icon: String(r['icon']),
       classified: Number(r['classified']) === 1,
+      projectId: (r['project_id'] as string | null) ?? null,
       addedAt: String(r['added_at']),
     }));
   }

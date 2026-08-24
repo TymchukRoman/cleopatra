@@ -76,3 +76,41 @@ describe('classify', () => {
     expect(classify({ num_turns: 'not a number' }).kind).toBe('ignore');
   });
 });
+
+/**
+ * Tool use, surfaced (issue 7).
+ *
+ * "Every action should have a visible response" starts here: the stream already
+ * says which tool is being called, and the gateway was throwing that away and
+ * showing an empty pane instead. A run that spends forty seconds reading three
+ * pages looked identical to one that had crashed.
+ */
+describe('tool activity', () => {
+  it('names the tools an assistant turn calls', () => {
+    const e = classify({
+      type: 'assistant',
+      session_id: 's1',
+      message: {
+        content: [
+          { type: 'text', text: 'Let me look.' },
+          { type: 'tool_use', id: 'tu_1', name: 'mcp__cleo__fetch_page', input: { url: 'https://x' } },
+        ],
+      },
+    });
+
+    expect(e.kind).toBe('assistant');
+    if (e.kind === 'assistant') {
+      expect(e.toolUses).toEqual(['mcp__cleo__fetch_page']);
+      // The text still arrives; naming the tool must not cost the prose.
+      expect(e.text).toBe('Let me look.');
+    }
+  });
+
+  it('reports no tools for an ordinary answer, rather than an empty-string entry', () => {
+    const e = classify({
+      type: 'assistant', session_id: 's1',
+      message: { content: [{ type: 'text', text: 'hello' }] },
+    });
+    if (e.kind === 'assistant') expect(e.toolUses).toEqual([]);
+  });
+});

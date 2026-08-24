@@ -59,6 +59,13 @@ function sumTokens(u: RunUsage): number {
 export interface AccumulatorHooks {
   /** Called for each text delta, for streaming replies into a channel. */
   onDelta?: (text: string) => void;
+  /**
+   * Called when the run does something worth saying out loud — a tool call, a
+   * new turn. This is what a chat pane shows while there is no text yet, and
+   * without it a forty-second run of tool calls is indistinguishable from a
+   * crash (issue 7).
+   */
+  onStep?: (step: { kind: 'tool' | 'turn'; name: string }) => void;
 }
 
 /**
@@ -102,6 +109,7 @@ export function createRunAccumulator(caps: RunCaps, hooks: AccumulatorHooks = {}
         case 'assistant':
           turns += 1;
           sessionId = event.sessionId ?? sessionId;
+          for (const tool of event.toolUses) hooks.onStep?.({ kind: 'tool', name: tool });
           if (event.text) completedText += event.text;
           if (event.usage) usage = event.usage;
           if (turns > caps.maxTurns) breach = 'max_turns';
@@ -186,6 +194,7 @@ export interface RunOptions {
    */
   env?: Record<string, string>;
   onDelta?: (text: string) => void;
+  onStep?: AccumulatorHooks['onStep'];
 }
 
 /** Native tools are denied on every invocation; capability arrives via MCP (D-31). */
@@ -283,7 +292,10 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
   mkdirSync(cwd, { recursive: true });
 
   return new Promise((resolve, reject) => {
-    const acc = createRunAccumulator(caps, { onDelta: opts.onDelta ?? (() => {}) });
+    const acc = createRunAccumulator(caps, {
+      onDelta: opts.onDelta ?? ((): void => {}),
+      onStep: opts.onStep ?? ((): void => {}),
+    });
     // shell:false deliberately. `claude` is a native executable, and spawning
     // through cmd.exe mangles any argument containing spaces or quotes — which
     // silently corrupted the first round of Phase S fixtures.

@@ -2,7 +2,9 @@ import type { ReactElement } from 'react';
 import { go } from './nav.js';
 import { Capabilities } from './Capabilities.js';
 import { Sun } from './design/motifs.js';
-import type { CapabilityReport, Health, Summary } from './api.js';
+import { Orb, ORB_WORDS, orbState } from './design/Orb.js';
+import { useActivities } from './activity.js';
+import type { CapabilityReport, Health, Summary, Activity } from './api.js';
 
 /**
  * Home.
@@ -12,12 +14,15 @@ import type { CapabilityReport, Health, Summary } from './api.js';
  * meter and a list, none of them answering the question you actually open it
  * with, which is *does anything need me*.
  *
- * So it opens with an answer. The gold-filled button is the design system's one
- * per view, and it is spent on whatever is genuinely next: reviewing an approval
- * when one is waiting, finishing setup when nothing is configured, and otherwise
- * simply talking to her. The frame — the chamfered pylon silhouette, reserved
- * for one premium moment — holds the state of things, because that is the
- * premium moment on this screen.
+ * So it opens with an answer, twice over: the orb says it from across the room
+ * and the sentence beside it says it in words. The gold-filled button is the
+ * design system's one per view, spent on whatever is genuinely next — reviewing
+ * an approval when one is waiting, finishing setup when nothing is configured,
+ * and otherwise simply talking to her.
+ *
+ * The orb came back here (roadmap 5.3). D-45 deleted it with the neon system and
+ * recorded that nothing had replaced what it encoded; this pays that back, in
+ * the new system's vocabulary rather than the old one's.
  *
  * Everything here is measured. No tile invents a value to fill the row.
  */
@@ -28,28 +33,6 @@ function greeting(at: Date): string {
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
-}
-
-/** Sentence case, no exclamation marks — the voice is calm authority. */
-function stateOfThings(input: {
-  summary: Summary | null;
-  health: Health | null;
-  pendingApprovals: number;
-}): string {
-  if (input.pendingApprovals > 0) {
-    const n = input.pendingApprovals;
-    return `${n} ${n === 1 ? 'decision is' : 'decisions are'} waiting on you. Nothing runs until you answer.`;
-  }
-  if (input.health?.setupRequired) {
-    return 'Nothing is configured yet. Set a password and she will start from there.';
-  }
-  if (input.summary?.failed) {
-    return 'Something that was working has stopped. The details are below.';
-  }
-  if ((input.summary?.ready ?? 0) === 0) {
-    return 'Nothing is set up yet, which is the expected state on a fresh install.';
-  }
-  return 'Nothing needs you. She is watching, and will speak when there is something worth saying.';
 }
 
 interface NextAction {
@@ -68,19 +51,111 @@ function nextAction(pendingApprovals: number, health: Health | null): NextAction
   return { label: 'Start a chat', onSelect: () => go('chat') };
 }
 
+/**
+ * Seven days of activity.
+ *
+ * A sparkline earns its place here because the question it answers — has she
+ * been doing anything — is one a number cannot answer and a chart with axes
+ * would over-answer. Thin mark, recessive baseline, no gridlines, one labelled
+ * end: the shape is the whole message.
+ */
+function Sparkline({ history }: { history: { day: string; count: number }[] }): ReactElement | null {
+  const peak = Math.max(...history.map((d) => d.count), 0);
+
+  /**
+   * Nothing to plot is not a flat line at zero.
+   *
+   * It rendered as a gold rule straight across the card — the boldest mark on
+   * the screen, drawing the eye to the absence of information. A week with no
+   * activity is a sentence, not a chart.
+   */
+  if (history.length < 2 || peak === 0) {
+    return <p className="sparkline__none">Nothing in the last seven days.</p>;
+  }
+
+  const step = 100 / (history.length - 1);
+  const points = history.map((d, i) => `${i * step},${28 - (d.count / peak) * 26}`);
+  const total = history.reduce((sum, d) => sum + d.count, 0);
+  const last = history.at(-1)!;
+
+  return (
+    <div className="sparkline">
+      <svg className="sparkline__svg" viewBox="0 0 100 32" preserveAspectRatio="none"
+        role="img" aria-label={`${total} things over seven days, ${last.count} of them today.`}
+      >
+        <line className="sparkline__base" x1="0" y1="30" x2="100" y2="30" vectorEffect="non-scaling-stroke" />
+        <polyline className="sparkline__line" points={points.join(' ')} vectorEffect="non-scaling-stroke" />
+        {/* No point markers. The viewBox is stretched to the card's width, which
+            turns any circle into an ellipse — and the last value is already
+            labelled in words below, which is the selective label that matters. */}
+      </svg>
+      <div className="sparkline__labels">
+        <span>7 days · {total} in total</span>
+        <span className="clp-num">{last.count} today</span>
+      </div>
+    </div>
+  );
+}
+
+function when(iso: string): string {
+  const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+/**
+ * The live activity rail: what she has been doing, most recent first.
+ *
+ * Renders nothing when there is nothing. The sparkline above already says the
+ * week was quiet, and two sentences in a row both reporting an absence reads as
+ * a card apologising for itself.
+ */
+function Rail({ activities }: { activities: Activity[] }): ReactElement | null {
+  if (activities.length === 0) return null;
+
+  return (
+    <div className="rail">
+      {activities.slice(0, 6).map((activity) => (
+        <div className="rail__row" key={activity.id}>
+          <span className="clp-badge clp-badge--soft" data-state={activity.state}>{activity.state}</span>
+          <span className="rail__what">{activity.label}</span>
+          <span className="rail__detail">
+            {activity.state === 'running'
+              ? activity.steps.at(-1)?.text ?? 'starting'
+              : activity.detail ?? ''}
+          </span>
+          <span className="rail__when clp-num">{when(activity.updatedAt)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export interface HomeProps {
   health: Health | null;
   summary: Summary | null;
   caps: CapabilityReport[];
   taskCount: number;
   pendingApprovals: number;
+  history: { day: string; count: number }[];
   onChanged: () => void;
 }
 
 export function Home(props: HomeProps): ReactElement {
-  const { health, summary, caps, taskCount, pendingApprovals, onChanged } = props;
+  const { health, summary, caps, taskCount, pendingApprovals, history, onChanged } = props;
+  const { all, running } = useActivities();
   const action = nextAction(pendingApprovals, health);
   const now = new Date();
+
+  const state = orbState({
+    online: health?.ok ?? false,
+    pendingApprovals,
+    running: running.length,
+    failed: summary?.failed ?? 0,
+  });
+  const words = ORB_WORDS[state];
 
   const stats: { label: string; value: string; hint?: string; to: () => void }[] = [
     { label: 'Ready', value: String(summary?.ready ?? 0), hint: 'capabilities', to: () => go('settings') },
@@ -109,6 +184,27 @@ export function Home(props: HomeProps): ReactElement {
         </button>
       </header>
 
+      <div className="clp-frame home__frame">
+        <div className="clp-frame__inner">
+          {/* The orb at hero scale with its state written beneath it, as
+              Design §8 lays out. A column rather than a row: the orb reading as
+              the hero is the whole point, and beside a paragraph it reads as an
+              illustration next to the real content. */}
+          <div className="home__hero">
+            <Orb state={state} size={148} />
+            {/* Colour and motion are never the only channel (D-19 §4). */}
+            <div className="orb-state">
+              <span className="orb-state__label">{words.label}</span>
+              <span className="orb-state__detail">
+                {state === 'thinking'
+                  ? `${running.length} thing${running.length === 1 ? '' : 's'} running right now.`
+                  : words.detail}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="home__stats">
         {stats.map((stat) => (
           <button type="button" key={stat.label} className="clp-card clp-card--hover home__stat" onClick={stat.to}>
@@ -121,21 +217,20 @@ export function Home(props: HomeProps): ReactElement {
         ))}
       </div>
 
-      <div className="clp-frame home__frame">
-        <div className="clp-frame__inner">
-          <div className="home__frame-head">
-            <span className="home__motif"><Sun size={22} /></span>
-            <span className="home__frame-title">The state of things</span>
-          </div>
-          <p className="home__frame-body">{stateOfThings({ summary, health, pendingApprovals })}</p>
-          {health && (
-            <p className="home__frame-note">
-              Bound to <span className="clp-num">{health.bind.health === 'green' ? 'loopback' : 'loopback only'}</span>
-              {' — '}{health.bind.reason}
-            </p>
-          )}
+      <section className="clp-card home__rail-card">
+        <div className="home__frame-head">
+          <span className="home__motif"><Sun size={22} /></span>
+          <span className="home__frame-title">Lately</span>
         </div>
-      </div>
+        <Sparkline history={history} />
+        <Rail activities={all} />
+        {health && (
+          <p className="home__frame-note">
+            Bound to <span className="clp-num">{health.bind.health === 'green' ? 'loopback' : 'loopback only'}</span>
+            {' — '}{health.bind.reason}
+          </p>
+        )}
+      </section>
 
       {summary && <Capabilities caps={caps} summary={summary} onChanged={onChanged} />}
     </div>

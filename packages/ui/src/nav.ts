@@ -4,19 +4,25 @@ import { Icon } from './design/icons.js';
 /**
  * Navigation (Design §4, D-20 as amended).
  *
- * Eleven destinations in four groups. "Exactly six" left two specified surfaces
+ * Twelve destinations in four groups. "Exactly six" left two specified surfaces
  * homeless — job *definitions* (Tasks shows runs) and the Digest, which Home
- * absorbs — and Tools, Projects and Links each earned one by being a feature
- * rather than a panel. Grouping is what keeps eleven scannable; a feature with
+ * absorbs — and Tools, Repos and Links each earned one by being a feature
+ * rather than a panel. Grouping is what keeps twelve scannable; a feature with
  * no destination is a feature nobody can reach.
  *
- * Routing is a hash, not a router library. One user, eleven screens, no nesting
- * past one level: a dependency here would be more machinery than navigation.
+ * Projects and Repos are deliberately separate destinations rather than one.
+ * A repo is a folder agents may write in; a project is the workspace built
+ * around a piece of work, which may point at several repos, or none. They were
+ * briefly the same word and it made both of them unfindable.
+ *
+ * Routing is a hash, not a router library, with one optional segment for the
+ * project page: `#/projects/<id>`. One user, twelve screens, one level of
+ * nesting — a router dependency here would be more machinery than navigation.
  */
 
 export type ViewId =
   | 'home' | 'chat' | 'approvals' | 'tools'
-  | 'projects'
+  | 'projects' | 'repos'
   | 'tasks' | 'jobs' | 'memory' | 'links' | 'logs'
   | 'settings';
 
@@ -38,8 +44,9 @@ export const DESTINATIONS: Destination[] = [
   { id: 'chat', label: 'Chat', group: 'Overview', icon: Icon.chat },
   { id: 'approvals', label: 'Approvals', group: 'Overview', icon: Icon.seal },
 
-  { id: 'tools', label: 'Tools', group: 'Build', icon: Icon.tools },
   { id: 'projects', label: 'Projects', group: 'Build', icon: Icon.project },
+  { id: 'repos', label: 'Repos', group: 'Build', icon: Icon.repo },
+  { id: 'tools', label: 'Tools', group: 'Build', icon: Icon.tools },
 
   { id: 'tasks', label: 'Tasks', group: 'Ledger', icon: Icon.tasks },
   { id: 'jobs', label: 'Jobs', group: 'Ledger', icon: Icon.clock },
@@ -52,13 +59,19 @@ export const DESTINATIONS: Destination[] = [
 
 const IDS = new Set(DESTINATIONS.map((d) => d.id));
 
-export function currentView(hash: string = window.location.hash): ViewId {
-  const id = hash.replace(/^#\/?/, '') as ViewId;
-  return IDS.has(id) ? id : 'home';
+/** The hash, split into a destination and an optional id. */
+export function currentRoute(hash: string = window.location.hash): { view: ViewId; id: string | null } {
+  const [head, tail] = hash.replace(/^#\/?/, '').split('/');
+  const view = (head ?? '') as ViewId;
+  return { view: IDS.has(view) ? view : 'home', id: tail ?? null };
 }
 
-export function go(id: ViewId): void {
-  window.location.hash = `#/${id}`;
+export function currentView(hash: string = window.location.hash): ViewId {
+  return currentRoute(hash).view;
+}
+
+export function go(id: ViewId, sub?: string): void {
+  window.location.hash = sub ? `#/${id}/${sub}` : `#/${id}`;
 }
 
 /** Grouped for rendering, preserving declaration order. */

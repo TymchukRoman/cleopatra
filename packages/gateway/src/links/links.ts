@@ -34,6 +34,8 @@ export interface LinkRecord {
   icon: string;
   /** False when it was filed without a model ever seeing it. */
   classified: boolean;
+  /** Null for the general link book; set when the link belongs to a project. */
+  projectId: string | null;
   addedAt: string;
 }
 
@@ -55,7 +57,7 @@ const SYSTEM = [
 ].join('\n');
 
 /** A sensible record when nothing could be learned about the link. */
-function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'addedAt'> {
+function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'addedAt' | 'projectId'> {
   let host = url;
   try { host = new URL(url).host.replace(/^www\./, ''); } catch { /* keep the raw string */ }
 
@@ -73,8 +75,8 @@ function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'a
 export class LinkBook {
   constructor(private readonly deps: LinkBookDeps) {}
 
-  list(): LinkRecord[] {
-    return this.deps.store.listLinks() as LinkRecord[];
+  list(filter: { projectId?: string | null } = {}): LinkRecord[] {
+    return this.deps.store.listLinks(filter) as LinkRecord[];
   }
 
   remove(id: string): boolean {
@@ -87,7 +89,15 @@ export class LinkBook {
    * `taskId` is only for the sandbox run's label, so a fetch can be traced in the
    * ledger like any other container.
    */
-  async add(input: { url: string; label?: string | undefined; taskId?: string }): Promise<LinkRecord> {
+  async add(input: {
+    url: string;
+    label?: string | undefined;
+    taskId?: string;
+    projectId?: string | null;
+    /** Narration for the activity card. Filing a link has four visible stages. */
+    onStep?: (text: string) => void;
+  }): Promise<LinkRecord> {
+    const report = input.onStep ?? ((): void => {});
     const url = input.url.trim();
     let parsed: URL;
     try {
@@ -100,13 +110,20 @@ export class LinkBook {
     }
 
     const base = fallback(parsed.toString(), input.label ?? null);
-    const record: LinkRecord = { ...base, id: randomUUID(), addedAt: new Date().toISOString() };
+    const record: LinkRecord = {
+      ...base,
+      id: randomUUID(),
+      projectId: input.projectId ?? null,
+      addedAt: new Date().toISOString(),
+    };
 
-    const classified = await this.classify(parsed.toString(), input.taskId ?? 'link');
+    report(`Opening ${parsed.host}`);
+    const classified = await this.classify(parsed.toString(), input.taskId ?? 'link', report);
     const finished = classified
       ? { ...record, ...classified, label: input.label ?? null, classified: true }
       : record;
 
+    report(classified ? `Filed under ${finished.category}` : 'Could not read it — filing it anyway');
     this.deps.store.upsertLink(finished);
     return finished;
   }
@@ -117,9 +134,12 @@ export class LinkBook {
    * Every failure here is ordinary: no Docker, a page behind a login, a model
    * that is not running. None of them is a reason to refuse the link.
    */
-  private async classify(url: string, taskId: string): Promise<LinkExtractShape | null> {
+  private async classify(
+    url: string, taskId: string, report: (text: string) => void,
+  ): Promise<LinkExtractShape | null> {
     try {
       const page = await this.deps.web.page(url, taskId);
+      report('Working out what it is');
 
       const raw = await this.deps.model.complete({
         system: SYSTEM,
