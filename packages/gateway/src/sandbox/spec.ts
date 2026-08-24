@@ -79,9 +79,17 @@ export function buildContainerSpec(image: ImageName, options: SpecOptions): Dock
     ExposedPorts: {},
 
     HostConfig: {
-      // Destroyed after the run — ephemeral per task is the strongest cheap
-      // pattern, and it means nothing accumulates to be forgotten about.
-      AutoRemove: true,
+      /**
+       * Removed explicitly rather than by the daemon's reaper.
+       *
+       * `AutoRemove: true` races `wait()`: a container that exits quickly can be
+       * reaped before the exit code is read, and the call comes back
+       * "no such container". It showed up as a flaky sandbox test under load —
+       * and a flaky test in a security suite is one people learn to re-run.
+       * `runtime.ts` removes it in a finally block, so it is still ephemeral per
+       * task, just deterministically so.
+       */
+      AutoRemove: false,
       ReadonlyRootfs: true,
       // Exactly one writable path, and it is a named volume rather than a bind:
       // no host directory is reachable from inside at all.

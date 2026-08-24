@@ -133,17 +133,43 @@ export class ToolRegistry {
     this.tools.set(definition.name, definition as unknown as ToolDefinition<never>);
   }
 
-  /** Grants a runtime-defined tool to one profile. */
+  /**
+   * Grants a runtime-defined tool to one profile.
+   *
+   * The rule is **a grant may not widen what a profile can do** — only give it
+   * another way to do something it could already do. So the profile has to
+   * already declare `sandbox_exec`, since a generated tool is sandboxed code
+   * execution and nothing more.
+   *
+   * Stated as a capability rather than a name, because the earlier version
+   * refused only `hostExec` and that left `web-research`: a profile with no code
+   * execution whose entire job is reading attacker-authored pages. Granting it
+   * one would have handed exactly that combination to exactly that profile.
+   */
   grant(profile: ProfileName, name: string): void {
     if (PROFILES[profile].hostExec) {
-      // Not a judgement call at the call site. A profile that can already run
-      // host commands gains nothing from a sandboxed tool, and letting one in
-      // would make "what can host-work do" unanswerable from the table.
       throw new Error(`Generated tools are not granted to "${profile}", which has host execution.`);
+    }
+    if (!PROFILES[profile].tools.includes('sandbox_exec')) {
+      throw new Error(
+        `"${profile}" cannot already run sandboxed code, so granting it a generated tool ` +
+          `would widen what it can do rather than how it does it.`,
+      );
     }
     const set = this.granted.get(profile) ?? new Set<string>();
     set.add(name);
     this.granted.set(profile, set);
+  }
+
+  /**
+   * Everything a profile can reach: the table plus anything granted.
+   *
+   * Public so the invariant tests can assert over the real answer. While this
+   * was private, the table was an incomplete picture and the tests kept
+   * insisting it was the whole one.
+   */
+  reachableNames(profile: ProfileName): string[] {
+    return this.namesFor(profile);
   }
 
   revoke(profile: ProfileName, name: string): void {

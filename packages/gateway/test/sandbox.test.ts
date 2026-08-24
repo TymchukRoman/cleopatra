@@ -63,7 +63,17 @@ describe('container spec — the security properties (Concerns §5)', () => {
     expect(IMAGES['cleo-exec'].network).toBe('allowlist');
   });
 
-  it('marks every image as auto-removed, so nothing accumulates', () => {
-    expect(spec().HostConfig?.AutoRemove).toBe(true);
+  it('does not leave removal to the daemon, which races the exit code', () => {
+    /**
+     * This asserted `AutoRemove: true` and read as an obviously good thing —
+     * nothing accumulates. In practice the reaper races `wait()`: a container
+     * that exits quickly is removed before its exit code is read, and the call
+     * comes back "no such container". It surfaced as a flaky sandbox test under
+     * load, which in a security suite is a test people learn to re-run.
+     *
+     * Still ephemeral per task; `runtime.ts` removes it in a finally block, so
+     * the cleanup happens after the result is in hand rather than beside it.
+     */
+    expect(spec().HostConfig?.AutoRemove).toBe(false);
   });
 });

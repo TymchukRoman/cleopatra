@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -103,5 +103,55 @@ describe('removing', () => {
     const project = projects.add({ name: 'demo', root: repo });
     expect(projects.remove(project.id)).toBe(true);
     expect(projects.list()).toHaveLength(0);
+  });
+});
+
+describe('symlinks do not become an exit (found by security review)', () => {
+  /**
+   * `path.resolve` and `path.relative` never touch the filesystem, so the
+   * confinement check was purely lexical: a junction at `<project>/esc` pointing
+   * at the owner's home directory resolves to a path that is *lexically* inside
+   * the project, passes, and is then read straight through.
+   *
+   * It is reachable: an agent can create one with `project_exec`, since `mklink`
+   * and `ln -s` are not destructive, not installers, and not system mutation —
+   * the classifier has no reason to stop them.
+   */
+  it('refuses to read through a directory junction that leaves the project', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'cleo-outside-'));
+    writeFileSync(join(outside, 'secret.txt'), 'SECRET');
+
+    const project = projects.add({ name: 'demo', root: repo });
+    symlinkSync(outside, join(repo, 'esc'), 'junction');
+
+    expect(() => projects.resolve(project.id, 'esc/secret.txt')).toThrow(PathEscapesProject);
+  });
+
+  it('refuses to read through a file symlink that leaves the project', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'cleo-outside-'));
+    writeFileSync(join(outside, 'secret.txt'), 'SECRET');
+
+    const project = projects.add({ name: 'demo', root: repo });
+    symlinkSync(join(outside, 'secret.txt'), join(repo, 'leak'), 'file');
+
+    expect(() => projects.resolve(project.id, 'leak')).toThrow(PathEscapesProject);
+  });
+
+  it('still allows a path that does not exist yet', () => {
+    // A write to a new file is the common case, and realpath fails on it. The
+    // check has to walk up to the deepest ancestor that does exist.
+    const project = projects.add({ name: 'demo', root: repo });
+    expect(projects.resolve(project.id, 'src/brand/new/file.ts')).toContain('file.ts');
+  });
+
+  it('still allows a symlink that stays inside the project', () => {
+    // Repositories legitimately contain them. Refusing every symlink would be a
+    // rule people work around rather than one they keep.
+    const project = projects.add({ name: 'demo', root: repo });
+    mkdirSync(join(repo, 'pkg'), { recursive: true });
+    writeFileSync(join(repo, 'pkg', 'real.ts'), 'x');
+    symlinkSync(join(repo, 'pkg'), join(repo, 'alias'), 'junction');
+
+    expect(projects.resolve(project.id, 'alias/real.ts')).toContain('real.ts');
   });
 });

@@ -80,3 +80,47 @@ describe('PROFILES — the invariant made into data (D-02)', () => {
     }
   });
 });
+
+describe('runtime grants cannot widen a profile (found by security review)', () => {
+  /**
+   * `grant` added tools the PROFILES table does not list, and the invariant
+   * tests above read the table. So the table stopped being the whole answer to
+   * "what can this profile do" while the tests kept saying it was.
+   *
+   * The guard only refused `hostExec` profiles, which left `web-research` — a
+   * profile that reads attacker-authored pages and has no code execution at all.
+   * Granting it a generated tool would hand exactly that combination to the one
+   * profile whose whole job is reading hostile input.
+   */
+  it('refuses a profile that cannot already execute sandboxed code', () => {
+    const registry = new ToolRegistry();
+    // Capability, not a name: web-research is refused because it lacks
+    // sandbox_exec, so the rule holds if the table is ever rearranged.
+    expect(() => registry.grant('web-research', 'generated_thing')).toThrow(/sandbox/i);
+    expect(() => registry.grant('router', 'generated_thing')).toThrow(/sandbox/i);
+  });
+
+  it('refuses a profile with host execution', () => {
+    const registry = new ToolRegistry();
+    expect(() => registry.grant('host-work', 'generated_thing')).toThrow(/host execution/i);
+  });
+
+  it('allows code-work, which already has sandbox_exec', () => {
+    const registry = new ToolRegistry();
+    expect(() => registry.grant('code-work', 'generated_thing')).not.toThrow();
+  });
+
+  it('keeps the invariant over everything a profile can reach, not just the table', () => {
+    // The assertion the earlier tests could not make: granted names are included.
+    const registry = new ToolRegistry();
+    registry.grant('code-work', 'generated_thing');
+
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      if (!profile.hostExec) continue;
+      expect(
+        registry.reachableNames(name as keyof typeof PROFILES),
+        `host-executing profile "${name}" reached a granted tool`,
+      ).toEqual(profile.tools);
+    }
+  });
+});

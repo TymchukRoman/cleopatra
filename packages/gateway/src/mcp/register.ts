@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
-import { join, resolve, relative, isAbsolute } from 'node:path';
+import { join } from 'node:path';
+import { confineToRoot } from '../fs/confine.js';
 import { ToolRegistry, PROFILES } from './tools.js';
 import { HostExec } from '../tiers/host-exec.js';
 import { WebFetch, FetchFailed } from './fetch-tool.js';
@@ -50,14 +51,17 @@ const PAGE_TEXT_LIMIT = 40_000;
  *
  * Validates rather than clamps: silently rewriting `../../Windows` into something
  * harmless hides that it was attempted, and the attempt is the interesting part.
+ *
+ * Checked against the real path. The lexical version this replaced passed any
+ * symlink pointing out of the workspace, because `path.resolve` never consults
+ * the filesystem — the same flaw a security review found in the project tools.
  */
 function insideWorkspace(workspace: string, path: string): string {
-  const target = resolve(isAbsolute(path) ? path : join(workspace, path));
-  const rel = relative(resolve(workspace), target);
-  if (rel.startsWith('..') || isAbsolute(rel)) {
+  try {
+    return confineToRoot(workspace, path, 'the workspace');
+  } catch {
     throw new Error(`Path escapes the workspace: ${path}`);
   }
-  return target;
 }
 
 export function registerTools(registry: ToolRegistry, options: RegisterOptions): void {

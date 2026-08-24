@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { resolve, relative, isAbsolute, join } from 'node:path';
+import { resolve, join } from 'node:path';
+import { confineToRoot } from '../fs/confine.js';
 import type { Store } from '../store/store.js';
 
 /**
@@ -82,20 +83,19 @@ export class ProjectBook {
   /**
    * Resolves a path inside a project, or refuses.
    *
-   * Validates rather than clamps — the same choice `mcp/register.ts` makes about
-   * the workspace. Silently rewriting `../../../Windows` into something harmless
-   * hides that it was attempted, and the attempt is the interesting part.
+   * Confinement is checked against the **real** path, not the textual one. A
+   * lexical check passes a junction pointing at the owner's home directory,
+   * because `path.resolve` never touches the filesystem — and an agent can
+   * create one, since `mklink` is neither destructive nor an installer.
    */
   resolve(projectId: string, path: string): string {
     const project = this.get(projectId);
     if (!project) throw new Error(`No project with id ${projectId}.`);
 
-    const target = resolve(isAbsolute(path) ? path : join(project.root, path));
-    const rel = relative(project.root, target);
-
-    if (rel.startsWith('..') || isAbsolute(rel)) {
+    try {
+      return confineToRoot(project.root, path, `the "${project.name}" project`);
+    } catch {
       throw new PathEscapesProject(path, project.name);
     }
-    return target;
   }
 }
