@@ -61,6 +61,11 @@ something a decision governs, update the decision — do not silently diverge.
   parsing `stream-json` and killing the child.
 - `--effort low|medium|high|xhigh|max` exists — the router maps onto it directly.
 - `--strict-mcp-config` is what makes D-31 airtight.
+- **The deny list in `runner-settings.json` rots.** It removes every native tool
+  by name, and 2.1.241 added `Workflow`, which was then available to every run.
+  The runner refuses such a run at `system/init`; `cleo doctor` reports the
+  effective toolset so an upgrade is caught before work fails. **Re-run
+  `cleo doctor` after every CLI upgrade.**
 - **Never use `--bare`** — it forces `ANTHROPIC_API_KEY` auth and breaks the
   subscription login this project depends on. It also drops the MCP config, so a
   `--bare` run has no capability at all (D-31). Nothing in this tree passes it,

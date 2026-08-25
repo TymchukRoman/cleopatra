@@ -1498,6 +1498,37 @@ gaps that had nothing in common except being invisible from inside the code:
   retries with a slightly different name until something sticks; handed "the
   floor is every fifteen minutes", it changes the schedule.
 
+**Amended again — what using it found.**
+
+The first audit was structural: it read the code and asked what was unreachable.
+The second was the owner using the thing, which found a different class of
+problem entirely — mechanisms that were wired, tested, and *pointed at the wrong
+place*.
+
+- **`chooseProfile` tested for a URL before anything else**, so every "watch this
+  page" request landed in `web-research`, the one profile with no `watch_for`.
+  She answered that she could not monitor anything, which was true of the
+  profile she had been given and false of her. Nearly every request of that shape
+  carries a URL, so the URL was the worst available signal for it.
+- **`SteerableRun.stop()` set a flag nothing consulted.** The websocket answered
+  `{accepted: true}` and the run finished anyway.
+- **`TaskQueue.enqueue` is called from nowhere**, so the "Tasks" screen listed
+  only channel messages while the real record lived in `activities`.
+- **The scheduler created no activity**, so unattended work was invisible while
+  it happened — the brain sat at rest during a watch sweep.
+
+The rule that covers all four: **a mechanism is not finished when it works, only
+when something calls it and a surface shows it.** Every one of these had tests
+that passed.
+
+And one that is a standing hazard rather than a bug: `runner-settings.json` is an
+enumeration, and CLI 2.1.241 added a `Workflow` tool it had never heard of. The
+fail-closed assertion caught it, which is the system working — but the owner's
+first symptom was their work being refused after the answer had already streamed
+to them. The check now runs at `system/init` so a bad lock refuses before a token
+is produced, and `cleo doctor` asks the CLI what it would actually offer, so the
+next upgrade is a red line in a report rather than a mystery.
+
 **What was deliberately *not* built, and why:**
 
 - **Credentialed HTTP endpoints.** `http_request` calls endpoints the owner
@@ -1505,6 +1536,15 @@ gaps that had nothing in common except being invisible from inside the code:
   whoever serves it, and the profile table's rule is that credentials are
   unavailable to anything reading untrusted content. An API needing a key is
   served by a generated tool (D-43), which runs sandboxed and holds its own.
+- **Deleting a built-in job.** They are code, not rows, so a "delete" would be
+  undone by the next restart. They pause instead — except `approval-expiry` and
+  `heartbeat`, which refuse: both fail *quietly* when off (approvals wait
+  forever, reminders never fire), and the owner would not find out until they
+  needed the thing that had stopped.
+- **A document viewer in the Library.** One per format is a lot of code, and
+  every one of them is a place where file content reaches a page holding a live
+  session. Artifacts open in whatever the owner already uses, and the row
+  carries enough to decide whether to open it.
 - **Generated tools in `host-work`.** The obvious repair for "she cannot reach a
   tool I made in ordinary conversation" is to widen the grant, which
   `ToolRegistry.grant()` refuses and correctly: a generated tool is sandboxed
