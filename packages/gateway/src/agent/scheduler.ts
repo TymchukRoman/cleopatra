@@ -3,6 +3,7 @@ import type { Logger } from 'pino';
 
 import { composeDigest, type DigestInput } from '../jobs/digest.js';
 import { shouldAutoPause, type JobHealth } from '../jobs/automations.js';
+import { jobEnabled, jobExpression, isEssential } from '../jobs/job-settings.js';
 import { dream, type Observation } from '../memory/dreaming.js';
 import type { TrackerBook } from '../jobs/followups.js';
 import type { MemoryStore } from '../memory/memory-store.js';
@@ -33,6 +34,17 @@ import type { StorageSync } from '../sync/storage-sync.js';
  *   (Concerns §16).
  */
 
+/**
+ * What a job is called on a card.
+ *
+ * The internal name is a slug — `watches`, `digest` — and the description is a
+ * sentence. Home shows the label, so it gets the sentence with the name in
+ * brackets rather than either alone.
+ */
+function describeJob(name: string, description: string): string {
+  return description ? `${description} (${name})` : name;
+}
+
 export interface SchedulerDeps {
   store: Store;
   approvals: ApprovalBook;
@@ -47,10 +59,28 @@ export interface SchedulerDeps {
   /** Cron for the digest, built from the owner's preferences. */
   digestExpression?: string;
   /** Polls watched pages. Absent when the sandbox is unavailable. */
-  watcher?: { sweep: () => Promise<void> };
+  watcher?: { sweep: (report?: (text: string) => void) => Promise<void> };
   /** The owner's own automations (D-49), and how to run one. */
   jobBook?: import('../jobs/job-book.js').JobBook;
   runCustomJob?: (job: { name: string; prompt: string }) => Promise<string>;
+  /**
+   * Narrates a job while it runs (D-49).
+   *
+   * Unattended work was completely invisible while it happened: the scheduler
+   * created no activity, so the brain stayed at rest, Home said "nothing
+   * running", and the only evidence a watch sweep had ever occurred was a
+   * notification if something changed. Optional so a scheduler can be built
+   * without one in tests.
+   */
+  activities?: import('../activity/activity.js').ActivityBook;
+  /**
+   * Writes an automation's answer into the Library, returning the path (D-49).
+   *
+   * Injected rather than done here: the scheduler has no business knowing where
+   * the workspace is, and a test should be able to watch a job deliver without
+   * a filesystem.
+   */
+  writeArtifact?: (jobName: string, text: string) => string | null;
 }
 
 export interface ScheduledJob {
@@ -59,7 +89,7 @@ export interface ScheduledJob {
   description: string;
   cron: Cron;
   /** Kept so the owner can run it now, out of schedule. */
-  run: () => Promise<void>;
+  run: (report: (text: string) => void) => Promise<void>;
   /** True for the owner's own automations, which can be re-synced (D-49). */
   custom?: boolean;
 }
@@ -75,12 +105,57 @@ export class Scheduler {
 
   private add(
     name: string, expression: string, description: string,
-    run: () => Promise<void>, custom = false,
+    /**
+     * `report` puts a line on the activity card while the job runs.
+     *
+     * Every job takes it and most ignore it. The ones that take a while — the
+     * watch sweep opens a container per page — are the reason unattended work
+     * looked frozen: a card that says "running" for ninety seconds and nothing
+     * else is indistinguishable from a card that is stuck.
+     */
+    run: (report: (text: string) => void) => Promise<void>,
+    custom = false,
   ): void {
-    const cron = new Cron(expression, { timezone: this.deps.timezone, protect: true }, () => {
+    /**
+     * The owner's schedule, if they set one (D-49).
+     *
+     * Read here rather than at each `this.add(...)` call, so a built-in cannot
+     * be added in a way that quietly ignores the override.
+     */
+    const effective = custom ? expression : jobExpression(this.deps.store, name, expression);
+
+    const cron = new Cron(effective, { timezone: this.deps.timezone, protect: true }, () => {
       void (async () => {
+        /**
+         * Narrated while it happens (D-49).
+         *
+         * Everything unattended used to run in complete silence — no activity
+         * row, so the brain stayed at rest and Home said "nothing running"
+         * while a watch sweep was opening containers. The row is what every
+         * surface reads to know she is busy, so creating it *is* the feature.
+         *
+         * Skipped for the heartbeat, which fires every five minutes and would
+         * otherwise fill the ledger with rows nobody wants to read.
+         */
+        /**
+         * Paused individually, not only globally (D-49).
+         *
+         * Checked in the wrapper rather than inside each job, so a job added
+         * later cannot forget to honour it. Essential jobs always report
+         * enabled — see `job-settings.ts` for which and why.
+         */
+        if (!custom && !jobEnabled(this.deps.store, name)) return;
+
+        const narrate = this.deps.activities && name !== 'heartbeat' && name !== 'approval-expiry';
+        const activity = narrate
+          ? this.deps.activities!.start({ kind: 'job', label: describeJob(name, description) })
+          : null;
+
         try {
-          await run();
+          await run((text) => {
+            if (activity) this.deps.activities!.step(activity.id, text);
+          });
+          if (activity) this.deps.activities!.finish(activity.id, { detail: 'Done.' });
           /**
            * Written down on success, so a job that stopped firing is visible.
            *
@@ -97,10 +172,13 @@ export class Scheduler {
           this.deps.log.error({ job: name, error: String(err) }, 'scheduled job failed');
           this.deps.store.appendAudit({ taskId: null, action: 'job.failed', detail: { job: name } });
           this.deps.store.setSetting(`job.lastError.${name}`, String(err).slice(0, 300));
+          if (activity) {
+            this.deps.activities!.fail(activity.id, String(err).slice(0, 300));
+          }
         }
       })();
     });
-    this.jobs.push({ name, expression, description, cron, run, custom });
+    this.jobs.push({ name, expression: effective, description, cron, run, custom });
   }
 
   /**
@@ -115,12 +193,21 @@ export class Scheduler {
    * `add` swallows the error into the log, and a manual run needs to be able to
    * fail visibly at the caller.
    */
-  async runNow(name: string): Promise<boolean> {
+  async runNow(name: string, report?: (text: string) => void): Promise<boolean> {
     const job = this.jobs.find((j) => j.name === name);
     if (!job) return false;
 
     this.deps.store.appendAudit({ taskId: null, action: 'job.ran', detail: { job: name, by: 'owner' } });
-    await job.run();
+
+    /**
+     * No activity of its own — the caller already made one.
+     *
+     * `POST /api/jobs/:name/run` wraps this in `activities.run(...)`, so
+     * starting a second here produced two cards for one press: "Running
+     * watches" and "Checks watched pages for changes (watches)", both done, one
+     * run. The steps go to the caller's card through `report` instead.
+     */
+    await job.run((text) => report?.(text));
     return true;
   }
 
@@ -144,14 +231,37 @@ export class Scheduler {
     for (const job of deps.jobBook.list()) {
       if (!job.enabled) continue;
 
-      this.add(job.name, job.expression, job.prompt.slice(0, 80), async () => {
+      this.add(job.name, job.expression, job.prompt.slice(0, 80), async (report) => {
         if (this.paused()) return;
 
+        report('Thinking');
         // Its own answer, recorded and delivered. A job whose output goes
         // nowhere is a timer that spends quota.
         const text = await deps.runCustomJob!({ name: job.name, prompt: job.prompt });
         deps.jobBook!.recordRun(job.name, text);
-        if (text.trim()) {
+        if (!text.trim()) return;
+
+        /**
+         * Where the answer goes (D-49).
+         *
+         * A weekly summary that exists only as a Telegram message cannot be
+         * searched, diffed, or opened next month. `artifact` writes it into the
+         * Library instead; `both` does each, which is what people want for
+         * anything they will act on now and keep afterwards.
+         */
+        const deliver = job.deliver ?? 'notify';
+
+        if (deliver === 'artifact' || deliver === 'both') {
+          report('Writing it down');
+          const path = deps.writeArtifact?.(job.name, text);
+          if (path) {
+            deps.store.appendAudit({
+              taskId: null, action: 'automation.artifact', detail: { job: job.name, path },
+            });
+          }
+        }
+
+        if (deliver === 'notify' || deliver === 'both') {
           await deps.notifier.notify({ text: `⏱ ${job.name}
 
 ${text}` }, 'automation');
@@ -170,7 +280,7 @@ ${text}` }, 'automation');
      * advanced by something that ticks — computing it lazily on read would mean an
      * approval only expires when somebody happens to open the dashboard.
      */
-    this.add('approval-expiry', '* * * * *', 'Ages pending approvals', async () => {
+    this.add('approval-expiry', '* * * * *', 'Ages pending approvals', async (report) => {
       await deps.approvalFlow.tick();
     });
 
@@ -180,7 +290,7 @@ ${text}` }, 'automation');
      * Runs while paused? No — but it does keep *counting*, so resuming does not
      * lose what fell due in between.
      */
-    this.add('heartbeat', '*/5 * * * *', 'Raises anything that has come due', async () => {
+    this.add('heartbeat', '*/5 * * * *', 'Raises anything that has come due', async (report) => {
       if (this.paused()) return;
 
       for (const item of deps.trackers.due()) {
@@ -237,9 +347,9 @@ ${text}` }, 'automation');
      * owner's own desktop.
      */
     if (deps.watcher) {
-      this.add('watches', '*/15 * * * *', 'Checks watched pages for changes', async () => {
+      this.add('watches', '*/15 * * * *', 'Checks watched pages for changes', async (report) => {
         if (this.paused()) return;
-        await deps.watcher!.sweep();
+        await deps.watcher!.sweep(report);
         /**
          * Trimmed here rather than on its own timer.
          *
@@ -252,7 +362,7 @@ ${text}` }, 'automation');
     }
 
     /** The morning digest, at the owner's chosen time. Skipped when it is empty. */
-    this.add('digest', this.deps.digestExpression ?? '30 7 * * *', 'Morning digest', async () => {
+    this.add('digest', this.deps.digestExpression ?? '30 7 * * *', 'Morning digest', async (report) => {
       if (this.paused()) return;
 
       const health = this.digestHealth();
@@ -321,7 +431,7 @@ ${text}` }, 'automation');
      * at most one: a consolidation that produces fifteen separate approvals is a
      * consolidation nobody completes.
      */
-    this.add('dreaming', '0 23 * * 0', 'Weekly memory consolidation', async () => {
+    this.add('dreaming', '0 23 * * 0', 'Weekly memory consolidation', async (report) => {
       if (this.paused()) return;
 
       const result = dream(this.observations(), deps.memory, deps.proposals);
@@ -336,7 +446,7 @@ ${text}` }, 'automation');
     });
 
     /** Backups, nightly. Local-only is a supported mode and reports as such (D-40). */
-    this.add('backup', '0 3 * * *', 'Nightly backup', async () => {
+    this.add('backup', '0 3 * * *', 'Nightly backup', async (report) => {
       const result = await deps.sync.push('nightly');
       deps.store.appendAudit({
         taskId: null, action: 'backup.attempt',
@@ -364,6 +474,11 @@ ${text}` }, 'automation');
         description: j.description,
         expression: j.expression,
         nextRun: j.cron.nextRun()?.toISOString() ?? null,
+        /** False when the owner paused this one on its own (D-49). */
+        enabled: j.custom ? true : jobEnabled(this.deps.store, j.name),
+        /** Essential jobs refuse to be paused; the UI needs to know before asking. */
+        essential: !j.custom && isEssential(j.name),
+        custom: j.custom,
         ...health,
       };
     });
@@ -405,6 +520,20 @@ ${text}` }, 'automation');
   stop(): void {
     for (const job of this.jobs) job.cron.stop();
     this.jobs.length = 0;
+  }
+
+  /**
+   * Rebuilds the table, picking up changed schedules (D-49).
+   *
+   * A cron expression is read once, when the job is registered, so changing a
+   * built-in's schedule does nothing at all until the table is built again.
+   * Stopping and starting is the whole of it — every job is registered from
+   * settings and code, never from in-memory state, which is what makes this
+   * safe to do while the service is running.
+   */
+  restart(): ScheduledJob[] {
+    this.stop();
+    return this.start();
   }
 
   private digestHealth(): JobHealth {

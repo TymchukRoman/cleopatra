@@ -66,6 +66,18 @@ export class TooManyJobs extends Error {
   }
 }
 
+/**
+ * Where an automation's answer goes (D-49).
+ *
+ * `notify` sends it to the chat channels, which is right for "three things are
+ * due" and wrong for anything worth keeping — a weekly summary that exists only
+ * as a Telegram message cannot be searched, diffed, or opened next month.
+ * `artifact` writes a file into the Library instead; `both` does each.
+ */
+export type Delivery = 'notify' | 'artifact' | 'both';
+
+export const DELIVERIES: Delivery[] = ['notify', 'artifact', 'both'];
+
 export interface CustomJob {
   name: string;
   expression: string;
@@ -74,6 +86,7 @@ export interface CustomJob {
   createdAt: string;
   lastRunAt: string | null;
   lastResult: string | null;
+  deliver: Delivery;
 }
 
 /** A name that is safe as an identifier and readable in a list. */
@@ -156,14 +169,27 @@ export class JobBook {
   ) {}
 
   list(): CustomJob[] {
-    return this.store.listCustomJobs();
+    return this.store.listCustomJobs().map((j) => ({
+      ...j,
+      deliver: (DELIVERIES as string[]).includes(j.deliver) ? j.deliver as Delivery : 'notify',
+    }));
+  }
+
+  /** Changes where an existing job's answer goes. */
+  setDelivery(name: string, deliver: Delivery): boolean {
+    const job = this.get(name);
+    if (!job) return false;
+    this.store.putCustomJob({ ...job, deliver });
+    return true;
   }
 
   get(name: string): CustomJob | null {
     return this.list().find((j) => j.name === name) ?? null;
   }
 
-  create(input: { name: string; prompt: string; expression: string }): CustomJob {
+  create(input: {
+    name: string; prompt: string; expression: string; deliver?: Delivery;
+  }): CustomJob {
     const name = input.name.trim().toLowerCase();
     const prompt = input.prompt.trim();
 
@@ -191,6 +217,8 @@ export class JobBook {
       createdAt: new Date().toISOString(),
       lastRunAt: null,
       lastResult: null,
+      // The old behaviour, for anyone who does not say otherwise.
+      deliver: input.deliver && DELIVERIES.includes(input.deliver) ? input.deliver : 'notify',
     };
     this.store.putCustomJob(job);
     return job;

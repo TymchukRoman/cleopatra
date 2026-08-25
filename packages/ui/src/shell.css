@@ -1423,3 +1423,86 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   padding-block: var(--sp-2);
   font-family: var(--font-ui); line-height: 1.5;
 }
+
+/* ── The Library ────────────────────────────────────────────────────────────
+   Rows describe a file well enough to decide whether to open it. Opening hands
+   it to the operating system — a viewer per format would be a lot of code and
+   a lot of places for file content to reach a live page.                    */
+
+.artifact-list { gap: var(--sp-2); list-style: none; padding-inline-start: 0; }
+.artifact {
+  display: flex; align-items: flex-start; gap: var(--sp-3);
+  width: 100%; padding: var(--sp-3); text-align: left;
+  border: 1px solid var(--border-1); cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.artifact:hover:not(:disabled) { border-color: var(--border-gold); background: var(--hover-wash); }
+.artifact:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.artifact:disabled { opacity: .6; cursor: progress; }
+
+.artifact__mark { flex: none; color: var(--accent); font-size: 1.05rem; line-height: 1.35; }
+.artifact__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.artifact__name {
+  color: var(--text-1); font-size: .94rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.artifact__facts { color: var(--text-3); font-size: .76rem; }
+.artifact__path { color: var(--text-3); font-size: .72rem; opacity: .8; }
+.artifact__source { flex: none; color: var(--text-3); font-size: .64rem; }
+
+/* ── Per-job control ────────────────────────────────────────────────────────
+   Pausing used to be all-or-nothing, and the schedules were constants in the
+   source. Both are now the owner's, except the two that would fail silently. */
+
+.clp-table tr.is-paused { opacity: .6; }
+.clp-table tr.is-paused .clp-num:first-child { text-decoration: none; }
+
+.jobs-row__actions { display: flex; gap: var(--sp-2); white-space: nowrap; }
+.jobs-row__error {
+  display: block; margin-block-start: 2px;
+  color: var(--danger); font-size: .76rem;
+}
+
+.jobs-row__schedule {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--accent-text); font-size: .84rem; text-align: left;
+}
+.jobs-row__schedule:hover { text-decoration: underline; }
+
+.jobs-row__schedule-edit {
+  display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center;
+}
+.jobs-row__schedule-edit .clp-input { min-width: 8rem; }
+.clp-input--sm { height: 30px; font-size: .82rem; }
+
+/* ── Activity ───────────────────────────────────────────────────────────────
+   Was "Tasks", which listed the one thing that ever became a task. Now it is
+   the record: what ran, which model, what it cost.                          */
+
+.act-list { gap: var(--sp-2); list-style: none; padding-inline-start: 0; }
+.act { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-1); }
+.act--running { border-inline-start: 2px solid var(--accent); }
+.act--failed { border-inline-start: 2px solid var(--danger); }
+
+.act__head { display: flex; gap: var(--sp-2); align-items: baseline; }
+.act__label { flex: 1; min-width: 0; color: var(--text-1); font-size: .92rem; }
+.act__when { color: var(--text-3); font-size: .76rem; }
+.act__step { margin: 0; color: var(--accent-text); font-size: .82rem; }
+.act__detail { margin: 0; color: var(--text-2); font-size: .82rem; }
+
+.act__receipt {
+  align-self: flex-start; border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--text-3); font-size: .74rem; text-align: left;
+}
+.act__receipt:hover { color: var(--accent-text); }
+
+.act__why {
+  margin: var(--sp-1) 0 0; padding: var(--sp-2);
+  background: var(--surface-2); border-radius: var(--r-sm);
+  display: flex; flex-direction: column; gap: var(--sp-1);
+}
+.act__why div { display: flex; gap: var(--sp-2); }
+.act__why dt { flex: none; width: 8rem; color: var(--text-3); font-size: .74rem; }
+.act__why dd { margin: 0; color: var(--text-2); font-size: .78rem; }
+
+.act-queue { margin-block-end: var(--sp-4); }

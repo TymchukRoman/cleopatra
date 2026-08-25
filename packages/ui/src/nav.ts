@@ -4,7 +4,7 @@ import { Icon } from './design/icons.js';
 /**
  * Navigation (Design §4, D-20 as amended).
  *
- * Fifteen destinations in four groups. "Exactly six" left two specified surfaces
+ * Sixteen destinations in four groups. "Exactly six" left two specified surfaces
  * homeless — job *definitions* (Tasks shows runs) and the Digest, which Home
  * absorbs — and Tools, Repos and Links each earned one by being a feature
  * rather than a panel. Grouping is what keeps twelve scannable; a feature with
@@ -17,7 +17,7 @@ import { Icon } from './design/icons.js';
  *
  * Routing is a hash, not a router library, with one optional segment used by
  * the project page (`#/projects/<id>`) and by search (`#/search/<query>`, so a
- * search survives a reload and can be linked to). One user, fifteen screens,
+ * search survives a reload and can be linked to). One user, sixteen screens,
  * one level of nesting — a router dependency here would be more machinery than
  * navigation.
  */
@@ -25,7 +25,7 @@ import { Icon } from './design/icons.js';
 export type ViewId =
   | 'home' | 'chat' | 'approvals' | 'search' | 'tools'
   | 'projects' | 'repos'
-  | 'tasks' | 'jobs' | 'watches' | 'digest' | 'memory' | 'links' | 'logs'
+  | 'tasks' | 'jobs' | 'watches' | 'digest' | 'library' | 'memory' | 'links' | 'logs'
   | 'settings';
 
 export type NavGroup = 'Overview' | 'Build' | 'Ledger' | null;
@@ -59,7 +59,15 @@ export const DESTINATIONS: Destination[] = [
   { id: 'repos', label: 'Repos', group: 'Build', icon: Icon.repo },
   { id: 'tools', label: 'Tools', group: 'Build', icon: Icon.tools },
 
-  { id: 'tasks', label: 'Tasks', group: 'Ledger', icon: Icon.tasks },
+  /**
+   * Renamed from "Tasks", which the owner asked the meaning of — fairly.
+   *
+   * A `task` is a durable queue row and only channel messages ever became one:
+   * `TaskQueue.enqueue` is called from nowhere. So the screen listed a single
+   * Telegram message while the real record of her work — chats, jobs, watches,
+   * tool runs — lived in `activities` and had no destination at all.
+   */
+  { id: 'tasks', label: 'Activity', group: 'Ledger', icon: Icon.tasks },
   { id: 'jobs', label: 'Jobs', group: 'Ledger', icon: Icon.clock },
   /**
    * Watches, out of the tracker list and onto a screen of their own.
@@ -80,6 +88,14 @@ export const DESTINATIONS: Destination[] = [
    * which are most of them, left no trace at all.
    */
   { id: 'digest', label: 'Mornings', group: 'Ledger', icon: Icon.sun },
+  /**
+   * The Library, beside Links and Memory — the three places things are kept.
+   *
+   * Links are addresses, Memory is what she has learned, and this is the files.
+   * Until it existed, anything she wrote to disk was findable only by knowing
+   * the path.
+   */
+  { id: 'library', label: 'Library', group: 'Ledger', icon: Icon.book },
   { id: 'memory', label: 'Memory', group: 'Ledger', icon: Icon.memory },
   { id: 'links', label: 'Links', group: 'Ledger', icon: Icon.link },
   { id: 'logs', label: 'Logs', group: 'Ledger', icon: Icon.logs },

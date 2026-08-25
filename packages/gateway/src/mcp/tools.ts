@@ -72,6 +72,9 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // Endpoints the owner registered (D-49). By name, never by URL — see
       // mcp/endpoints.ts for why that is the whole control.
       'list_endpoints', 'http_request',
+      // Making a tool from the chat box (D-43). The generation runs as this
+      // same profile, which is why `create_tool` refuses to be re-entered.
+      'list_tools', 'create_tool',
     ],
     network: 'full',
   },

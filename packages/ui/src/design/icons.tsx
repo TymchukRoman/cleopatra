@@ -56,6 +56,13 @@ export const Icon = {
       <circle cx="12" cy="12" r="2.8" />
     </Glyph>
   ),
+  /** A codex — the Library's mark. Pages, not a screen. */
+  book: ({ size }: IconProps = {}) => (
+    <Glyph size={size}>
+      <path d="M4 4.5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4Z" />
+      <path d="M20 4.5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6Z" />
+    </Glyph>
+  ),
   chat: ({ size }: IconProps = {}) => (
     <Glyph size={size}><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-5.5A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8Z" /></Glyph>
   ),

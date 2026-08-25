@@ -88,12 +88,29 @@ export class Watcher {
    * watches firing at once would be a dozen containers on a machine that is also
    * the owner's desktop.
    */
-  async sweep(): Promise<void> {
+  async sweep(report: (text: string) => void = () => {}): Promise<void> {
     const watches = this.deps.trackers
       .open()
       .filter((t) => t.kind === 'watch' && isWatchable(t.what));
 
-    for (const tracker of watches) await this.check(tracker);
+    if (watches.length === 0) {
+      report('Nothing to check');
+      return;
+    }
+
+    let n = 0;
+    for (const tracker of watches) {
+      n += 1;
+      /**
+       * Said out loud as it goes.
+       *
+       * A sweep opens a container per page and can take a minute; a card
+       * reading "running" for that long with no detail is indistinguishable
+       * from one that is stuck.
+       */
+      report(`Checking ${n} of ${watches.length}: ${tracker.what}`);
+      await this.check(tracker);
+    }
   }
 
   private async check(tracker: Tracker): Promise<void> {

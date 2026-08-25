@@ -19,13 +19,14 @@ import { ReposView } from './views/ReposView.js';
 import { RepoPage } from './views/RepoPage.js';
 import { SettingsView } from './views/SettingsView.js';
 import { Loading } from './views/shared.js';
-import { TasksView } from './views/TasksView.js';
+import { ActivityView } from './views/ActivityView.js';
 import { LogsView } from './views/LogsView.js';
 import { JobsView } from './views/JobsView.js';
 import { MemoryView } from './views/MemoryView.js';
 import { WatchesView } from './views/WatchesView.js';
 import { SearchView } from './views/SearchView.js';
 import { DigestView } from './views/DigestView.js';
+import { LibraryView } from './views/LibraryView.js';
 import { useGlobalKeys, SHORTCUTS, GO_KEYS } from './keys.js';
 import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
@@ -466,10 +467,11 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'projects' && <ProjectsView id={routeId} />}
           {/* Finding a repo and working in one are different screens. */}
           {!booting && view === 'repos' && (routeId ? <RepoPage id={routeId} /> : <ReposView />)}
-          {!booting && view === 'tasks' && <TasksView />}
+          {!booting && view === 'tasks' && <ActivityView />}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'watches' && <WatchesView />}
           {!booting && view === 'digest' && <DigestView />}
+          {!booting && view === 'library' && <LibraryView />}
           {!booting && view === 'search' && <SearchView />}
           {!booting && view === 'memory' && <MemoryView caps={caps} />}
           {!booting && view === 'links' && <LinksView />}

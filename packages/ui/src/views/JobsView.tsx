@@ -34,6 +34,14 @@ function AutomationAdd({ onAdded }: { onAdded: () => void }): ReactElement {
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
   const [expression, setExpression] = useState(SCHEDULE_PRESETS[0]!.expression);
+  /**
+   * Where the answer goes (D-49).
+   *
+   * `notify` is the default because it is the old behaviour and the right one
+   * for "three things are due today". A weekly summary is the other case: as a
+   * chat message it cannot be searched, diffed, or opened next month.
+   */
+  const [deliver, setDeliver] = useState<'notify' | 'artifact' | 'both'>('notify');
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -42,7 +50,7 @@ function AutomationAdd({ onAdded }: { onAdded: () => void }): ReactElement {
     setBusy(true);
     setProblem(null);
     try {
-      await agenda.addAutomation({ name: name.trim(), prompt: prompt.trim(), expression });
+      await agenda.addAutomation({ name: name.trim(), prompt: prompt.trim(), expression, deliver });
       setName(''); setPrompt('');
       setOpen(false);
       onAdded();
@@ -80,6 +88,16 @@ function AutomationAdd({ onAdded }: { onAdded: () => void }): ReactElement {
           {!SCHEDULE_PRESETS.some((p) => p.expression === expression) && (
             <option value={expression}>{expression}</option>
           )}
+        </select>
+      </label>
+
+      <label className="clp-field">
+        <span className="clp-field__label">Where the answer goes</span>
+        <select className="clp-input" value={deliver}
+                onChange={(e) => setDeliver(e.target.value as typeof deliver)}>
+          <option value="notify">Message me</option>
+          <option value="artifact">Save it to the Library</option>
+          <option value="both">Both</option>
         </select>
       </label>
 
@@ -215,6 +233,102 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
   );
 }
 
+/**
+ * Changing when a built-in runs (D-49).
+ *
+ * The schedules were constants in the source: "the digest at 07:30" was a
+ * decision made once, for everyone, and the only way past it was an edit and a
+ * rebuild. The presets are the shapes people actually want; the expression is
+ * still shown and still editable for the case they do not.
+ */
+function ScheduleCell({ job, onChanged }: {
+  job: { name: string; expression: string; essential?: boolean };
+  onChanged: () => void;
+}): ReactElement {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(job.expression);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save(): Promise<void> {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await agenda.setJob(job.name, { expression: draft.trim() });
+      setEditing(false);
+      onChanged();
+    } catch (err) {
+      // The floor, the unreadable expression, the essential job — all arrive
+      // here as sentences, and all of them are worth reading.
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <button type="button" className="jobs-row__schedule" onClick={() => setEditing(true)}>
+        {describeCron(job.expression)}
+      </button>
+    );
+  }
+
+  return (
+    <form className="jobs-row__schedule-edit"
+          onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <select className="clp-input clp-input--sm" value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              aria-label={`Schedule for ${job.name}`}>
+        {[...SCHEDULE_PRESETS, ...(SCHEDULE_PRESETS.some((p) => p.expression === job.expression)
+          ? [] : [{ label: describeCron(job.expression), expression: job.expression }])]
+          .map((preset) => (
+            <option key={preset.expression} value={preset.expression}>{preset.label}</option>
+          ))}
+      </select>
+      <input className="clp-input clp-input--sm" value={draft} aria-label="Cron expression"
+             onChange={(e) => setDraft(e.target.value)} />
+      <button className="clp-btn clp-btn--secondary clp-btn--sm" type="submit" disabled={busy}>
+        Save
+      </button>
+      <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
+              onClick={() => { setEditing(false); setDraft(job.expression); setProblem(null); }}>
+        Cancel
+      </button>
+      {problem && <span className="clp-field__error">{problem}</span>}
+    </form>
+  );
+}
+
+/**
+ * A cron expression in words, for the common shapes.
+ *
+ * The gateway sends `describes` for the owner's own automations; the built-ins
+ * are named in code and there is nowhere to attach one, so the same few shapes
+ * are recognised here. Anything unfamiliar shows the expression, which is
+ * honest rather than a confident sentence about the wrong schedule.
+ */
+function describeCron(expression: string): string {
+  const parts = expression.trim().split(/\s+/);
+  if (parts.length !== 5) return expression;
+
+  const [min, hour, dom, mon, dow] = parts as [string, string, string, string, string];
+  const at = (h: string, m: string): string => `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const plain = /^\d+$/;
+
+  if (plain.test(min) && plain.test(hour) && dom === '*' && mon === '*') {
+    if (dow === '*') return `daily at ${at(hour, min)}`;
+    if (plain.test(dow)) return `${DAYS[Number(dow) % 7]}s at ${at(hour, min)}`;
+    if (dow === '1-5') return `weekdays at ${at(hour, min)}`;
+  }
+  if (min === '*' && hour === '*') return 'every minute';
+  const every = /^\*\/(\d+)$/.exec(min);
+  if (every && hour === '*') return `every ${every[1]} minutes`;
+  if (plain.test(min) && hour === '*') return `hourly at ${min} past`;
+  return expression;
+}
+
 export function JobsView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => agenda.jobs());
   const [busy, setBusy] = useState<string | null>(null);
@@ -282,15 +396,27 @@ export function JobsView(): ReactElement {
       ) : (
         <table className="clp-table">
           <thead>
-            <tr><th>Job</th><th>What it does</th><th>Next</th><th /></tr>
+            <tr><th>Job</th><th>What it does</th><th>Schedule</th><th>Next</th><th /></tr>
           </thead>
           <tbody>
             {data.jobs.map((j) => (
-              <tr key={j.name}>
-                <td className="clp-num">{j.name}</td>
-                <td>{j.description}</td>
-                <td className="clp-num">{when(j.nextRun)}</td>
+              <tr key={j.name} className={j.enabled === false ? 'is-paused' : undefined}>
+                <td className="clp-num">
+                  {j.name}
+                  {j.enabled === false && <span className="clp-badge clp-badge--warn">paused</span>}
+                  {j.overdue && <span className="clp-badge clp-badge--danger">not running</span>}
+                </td>
                 <td>
+                  {j.description}
+                  {/* Last error, where the owner is already looking rather than
+                      in a log they have to know to open. */}
+                  {j.lastError && <span className="jobs-row__error">{j.lastError}</span>}
+                </td>
+                <td>
+                  <ScheduleCell job={j} onChanged={reload} />
+                </td>
+                <td className="clp-num">{j.enabled === false ? '—' : when(j.nextRun)}</td>
+                <td className="jobs-row__actions">
                   {/* The moment you want this is right after configuring
                       something, rather than at seven tomorrow morning. */}
                   <button
@@ -303,6 +429,26 @@ export function JobsView(): ReactElement {
                     )}
                   >
                     Run now
+                  </button>
+
+                  {/*
+                    * Two jobs refuse to be paused, and the button says so rather
+                    * than being absent: a control that is missing reads as a gap,
+                    * and one that explains itself reads as a decision.
+                    */}
+                  <button
+                    className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
+                    disabled={busy === j.name || j.essential}
+                    title={j.essential
+                      ? 'This one cannot be paused — other things would stop working silently.'
+                      : undefined}
+                    onClick={() => void act(
+                      j.name,
+                      () => agenda.setJob(j.name, { enabled: j.enabled === false }),
+                      j.enabled === false ? `${j.name} runs again.` : `${j.name} is paused.`,
+                    )}
+                  >
+                    {j.enabled === false ? 'Resume' : 'Pause'}
                   </button>
                 </td>
               </tr>
@@ -337,6 +483,22 @@ export function JobsView(): ReactElement {
                   {a.lastRunAt ? when(a.lastRunAt) : 'not yet'}
                 </td>
                 <td className="automation-actions">
+                  {/* Changed in place: where an answer goes is the thing most
+                      likely to be wrong on the first try, and rewriting the whole
+                      automation to fix it would be absurd. */}
+                  <select
+                    className="clp-input clp-input--sm" value={a.deliver ?? 'notify'}
+                    aria-label={`Where ${a.name} delivers`}
+                    onChange={(e) => void act(
+                      a.name,
+                      () => agenda.setAutomationDelivery(a.name, e.target.value as 'notify'),
+                      `${a.name} now delivers to ${e.target.value}.`,
+                    )}
+                  >
+                    <option value="notify">Message me</option>
+                    <option value="artifact">To the Library</option>
+                    <option value="both">Both</option>
+                  </select>
                   <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
                     onClick={() => void act(a.name, () => agenda.setAutomationEnabled(a.name, !a.enabled),
                       a.enabled ? `${a.name} paused.` : `${a.name} resumed.`)}>

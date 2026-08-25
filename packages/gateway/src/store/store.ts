@@ -572,6 +572,18 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_digests_at ON digests(at DESC);
     `,
   },
+  {
+    version: 17,
+    sql: `
+      -- Where an automation's answer goes (D-49).
+      --
+      -- It went to the chat channels and nowhere else, which is right for "three
+      -- things are due" and wrong for anything you would want to keep: a weekly
+      -- summary that exists only as a Telegram message is one you cannot search,
+      -- diff, or open next month. 'notify' is the old behaviour and the default.
+      ALTER TABLE custom_jobs ADD COLUMN deliver TEXT NOT NULL DEFAULT 'notify';
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -1357,20 +1369,26 @@ export class Store {
   putCustomJob(j: {
     name: string; expression: string; prompt: string; enabled: boolean;
     createdAt: string; lastRunAt: string | null; lastResult: string | null;
+    deliver?: string;
   }): void {
     this.db.prepare(`
-      INSERT INTO custom_jobs (name, expression, prompt, enabled, created_at, last_run_at, last_result)
-      VALUES (@name, @expression, @prompt, @enabled, @createdAt, @lastRunAt, @lastResult)
+      INSERT INTO custom_jobs (
+        name, expression, prompt, enabled, created_at, last_run_at, last_result, deliver
+      )
+      VALUES (
+        @name, @expression, @prompt, @enabled, @createdAt, @lastRunAt, @lastResult, @deliver
+      )
       ON CONFLICT(name) DO UPDATE SET
         expression = excluded.expression, prompt = excluded.prompt,
         enabled = excluded.enabled, last_run_at = excluded.last_run_at,
-        last_result = excluded.last_result
-    `).run({ ...j, enabled: j.enabled ? 1 : 0 });
+        last_result = excluded.last_result, deliver = excluded.deliver
+    `).run({ ...j, enabled: j.enabled ? 1 : 0, deliver: j.deliver ?? 'notify' });
   }
 
   listCustomJobs(): {
     name: string; expression: string; prompt: string; enabled: boolean;
     createdAt: string; lastRunAt: string | null; lastResult: string | null;
+    deliver: string;
   }[] {
     const rows = this.db
       .prepare('SELECT * FROM custom_jobs ORDER BY created_at')
@@ -1384,6 +1402,8 @@ export class Store {
       createdAt: String(r['created_at']),
       lastRunAt: (r['last_run_at'] as string | null) ?? null,
       lastResult: (r['last_result'] as string | null) ?? null,
+      // 'notify' for every job written before delivery was a choice.
+      deliver: String(r['deliver'] ?? 'notify'),
     }));
   }
 

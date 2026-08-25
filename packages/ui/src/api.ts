@@ -133,6 +133,14 @@ export const preferences = {
 
 export interface ScheduledJob {
   name: string; description: string; expression: string; nextRun: string | null;
+  /** False when this one is paused on its own (D-49). */
+  enabled?: boolean;
+  /** True for the two whose absence would break a promise made elsewhere. */
+  essential?: boolean;
+  custom?: boolean;
+  lastRun?: string | null;
+  lastError?: string | null;
+  overdue?: boolean;
 }
 
 export interface Tracker {
@@ -167,6 +175,8 @@ export interface Automation {
   lastResult: string | null;
   /** The schedule in words — a cron you cannot read is one you cannot check. */
   describes: string;
+  /** Where the answer goes (D-49). */
+  deliver?: 'notify' | 'artifact' | 'both';
 }
 
 /**
@@ -266,6 +276,33 @@ export const pins = {
     json<{ pins: Pin[] }>('/api/pins', { method: 'PUT', body: JSON.stringify({ pins: next }) }),
 };
 
+export interface Artifact {
+  path: string;
+  name: string;
+  kind: 'document' | 'table' | 'data' | 'image' | 'archive' | 'other';
+  extension: string;
+  bytes: number;
+  modifiedAt: string;
+  source: 'workspace' | 'tool-runs';
+  /** One line about the contents — rows, lines, keys. */
+  describes?: string;
+}
+
+/**
+ * The Library (D-49).
+ *
+ * `open` hands the file to the operating system rather than rendering it here:
+ * a viewer per format would be a lot of code, and every one of those viewers
+ * would be a place where file content reaches a page holding a live session.
+ */
+export const library = {
+  list: () => json<{ artifacts: Artifact[] }>('/api/library'),
+  open: (artifact: { path: string; source: string }) =>
+    json<{ opened: true }>('/api/library/open', {
+      method: 'POST', body: JSON.stringify(artifact),
+    }),
+};
+
 export const watches = {
   list: () => json<{ watches: Watch[] }>('/api/watches'),
   history: (id: string) => json<{ history: WatchCheck[] }>(`/api/watches/${id}/history`),
@@ -282,17 +319,30 @@ export const agenda = {
   jobs: () => json<{
     jobs: ScheduledJob[]; paused: boolean; trackers: Tracker[]; automations?: Automation[];
   }>('/api/jobs'),
-  addAutomation: (a: { name: string; prompt: string; expression: string }) =>
+  addAutomation: (a: {
+    name: string; prompt: string; expression: string;
+    /** Where the answer goes: a chat message, a file in the Library, or both. */
+    deliver?: 'notify' | 'artifact' | 'both';
+  }) =>
     json<{ job: Automation }>('/api/automations', { method: 'POST', body: JSON.stringify(a) }),
   setAutomationEnabled: (name: string, enabled: boolean) =>
     json<{ ok: true }>(`/api/automations/${name}`, {
       method: 'PATCH', body: JSON.stringify({ enabled }),
+    }),
+  setAutomationDelivery: (name: string, deliver: 'notify' | 'artifact' | 'both') =>
+    json<{ ok: true }>(`/api/automations/${name}`, {
+      method: 'PATCH', body: JSON.stringify({ deliver }),
     }),
   removeAutomation: (name: string) =>
     json<{ ok: true }>(`/api/automations/${name}`, { method: 'DELETE' }),
   setPaused: (paused: boolean) =>
     json<{ paused: boolean }>('/api/jobs/pause', {
       method: 'POST', body: JSON.stringify({ paused }),
+    }),
+  /** Pause a built-in, or change when it runs (D-49). */
+  setJob: (name: string, change: { enabled?: boolean; expression?: string }) =>
+    json<{ job: ScheduledJob }>(`/api/jobs/${name}`, {
+      method: 'PATCH', body: JSON.stringify(change),
     }),
   runJob: (name: string) =>
     json<{ activity: Activity }>(`/api/jobs/${name}/run`, { method: 'POST' }),
@@ -611,6 +661,24 @@ export interface Activity {
   ref: string | null;
   projectId: string | null;
   steps: { at: string; text: string }[];
+  /**
+   * What it cost and why it ran that way (D-08, D-49).
+   *
+   * Absent on anything that predates the receipt, and on work that never
+   * involved a model at all.
+   */
+  receipt?: {
+    engine: string;
+    model: string;
+    effort: string;
+    /** The router's own sentence. */
+    why: string;
+    turns: number;
+    tokens: number;
+    /** Null on a local run, where the CLI's number is fiction. */
+    costUsd: number | null;
+    stoppedBy: string;
+  } | null;
   createdAt: string;
   updatedAt: string;
 }

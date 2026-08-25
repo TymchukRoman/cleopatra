@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import fastifyCookie from '@fastify/cookie';
 import fastifyWebsocket from '@fastify/websocket';
@@ -46,6 +46,7 @@ import { LinkBook } from './links/links.js';
 import { ToolExecutor } from './tools-creator/execute.js';
 import { GeneratedTools } from './tools-creator/registry.js';
 import { ToolGenerator, GenerationFailed } from './tools-creator/generate.js';
+import { registerToolCreationTools } from './tools-creator/tool-tools.js';
 import { ToolSpec, validateValues, type ToolValue } from './tools-creator/spec.js';
 import { RunOptionsChoice, modelChoices, effortChoices, AUTO } from './router/run-options.js';
 import { normaliseTags } from './links/tags.js';
@@ -53,7 +54,12 @@ import { RepoBook, NotARepository } from './repos/repos.js';
 import { registerRepoTools } from './repos/repo-tools.js';
 import { Watcher, isWatchable } from './jobs/watcher.js';
 import { WatchSpec, describeWatch } from './jobs/watch-spec.js';
-import { JobBook, InvalidSchedule, TooManyJobs, describeSchedule } from './jobs/job-book.js';
+import {
+  JobBook, InvalidSchedule, TooManyJobs, describeSchedule, DELIVERIES,
+} from './jobs/job-book.js';
+import {
+  setJobEnabled, setJobExpression, clearJobExpression, EssentialJob,
+} from './jobs/job-settings.js';
 import { registerAutomationTools } from './jobs/automation-tools.js';
 import { ProjectBook } from './projects/projects.js';
 import { registerProjectTools } from './projects/project-tools.js';
@@ -74,6 +80,7 @@ import { TrackerBook } from './jobs/followups.js';
 import { resolveSync, type StorageSync } from './sync/storage-sync.js';
 import { readPreferences, writePreferences, digestExpression } from './store/preferences.js';
 import { search, searchMemory, type ResultKind } from './store/search.js';
+import { listArtifacts, resolveArtifact, NotAnArtifact } from './library/library.js';
 import { NAMESPACES, type NamespaceName } from './memory/memory-store.js';
 import { Agent } from './agent/agent.js';
 import { ApprovalFlow } from './agent/approval-flow.js';
@@ -211,6 +218,8 @@ interface AppDeps {
   jobBook: JobBook;
   /** HTTP endpoints the owner registered, callable by name (D-49). */
   endpointBook: EndpointBook;
+  /** Where tool runs write their output — one of the Library's two roots. */
+  stateDir: string;
 }
 
 export class Gateway {
@@ -461,6 +470,9 @@ export class Gateway {
 
     const scheduler = new Scheduler({
       store, approvals, approvalFlow, trackers, memory, proposals, notifier, sync, log, timezone,
+      // So unattended work is visible while it happens: the brain reads the
+      // running-activity count, and without a row it stayed at rest (D-49).
+      activities,
       // Polls watched pages through the sandboxed fetcher (D-24, D-49).
       watcher: new Watcher({ trackers, web: new WebFetch(sandbox), notifier }),
       jobBook,
@@ -485,6 +497,37 @@ export class Gateway {
         return outcome.ok ? outcome.text : `It did not run: ${outcome.error ?? 'unknown'}`;
       },
       digestExpression: digestExpression(prefs),
+      /**
+       * An automation's answer, written into the Library (D-49).
+       *
+       * Under `automations/` in her workspace, dated, so a weekly job builds a
+       * readable series rather than overwriting one file. Markdown because that
+       * is what the answers already are.
+       */
+      writeArtifact: (jobName, text) => {
+        try {
+          const day = new Date().toISOString().slice(0, 10);
+          const dir = join(WORKSPACE_DIR, 'automations');
+          mkdirSync(dir, { recursive: true });
+
+          const file = join(dir, `${jobName}-${day}.md`);
+          writeFileSync(
+            file,
+            `# ${jobName}
+
+_${new Date().toLocaleString('en-GB')}_
+
+${text}
+`,
+            'utf8',
+          );
+          return `automations/${jobName}-${day}.md`;
+        } catch (err) {
+          // A full disk must not take the notification down with it.
+          log.warn({ err, job: jobName }, 'could not write the automation artifact');
+          return null;
+        }
+      },
     });
 
     /**
@@ -494,6 +537,21 @@ export class Gateway {
      * scheduler — a job written into the table and not synced runs at the next
      * restart, if anyone remembers there was one.
      */
+    /**
+     * Making a tool from the chat box (D-43, D-49).
+     *
+     * Registered after the agent exists, because generating a tool *is* a turn —
+     * the generator drives the same agent everything else does.
+     */
+    const toolGenerator = new ToolGenerator(agent);
+    registerToolCreationTools({
+      registry: toolRegistry,
+      generator: toolGenerator,
+      tools: generatedTools,
+      reverts,
+      notifyOwner: async (text) => { await notifier.notify({ text }, 'tool.created'); },
+    });
+
     registerAutomationTools({
       registry: toolRegistry,
       jobBook,
@@ -520,8 +578,9 @@ export class Gateway {
     const app = Gateway.buildApp({
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
-      generatedTools, toolGenerator: new ToolGenerator(agent),
+      generatedTools, toolGenerator,
       repos, activities, chats, projects, sync, engines, governor, jobBook, endpointBook,
+      stateDir: options.stateDir,
       workflow: new Workflow({ agent, repos, notifier, store, log }),
     }, actualPortRef);
 
@@ -1181,12 +1240,19 @@ export class Gateway {
      * it spends quota while nobody is watching.
      */
     app.post('/api/automations', async (req, reply) => {
-      const body = req.body as { name?: unknown; prompt?: unknown; expression?: unknown } | undefined;
+      const body = req.body as {
+        name?: unknown; prompt?: unknown; expression?: unknown; deliver?: unknown;
+      } | undefined;
       try {
         const job = jobBook.create({
           name: String(body?.name ?? ''),
           prompt: String(body?.prompt ?? ''),
           expression: String(body?.expression ?? ''),
+          // Where the answer goes: a chat message, a file in the Library, or
+          // both (D-49). Anything unrecognised falls back to the old behaviour.
+          ...(typeof body?.deliver === 'string'
+            ? { deliver: body.deliver as import('./jobs/job-book.js').Delivery }
+            : {}),
         });
         // Live immediately: a scheduler you have to restart to add to is a
         // config file with extra steps.
@@ -1203,13 +1269,29 @@ export class Gateway {
 
     app.patch('/api/automations/:name', async (req, reply) => {
       const { name } = req.params as { name: string };
-      const body = req.body as { enabled?: unknown } | undefined;
-      if (typeof body?.enabled !== 'boolean') {
-        return reply.code(400).send({ error: 'Say whether it should be on or off.' });
+      const body = req.body as { enabled?: unknown; deliver?: unknown } | undefined;
+
+      if (typeof body?.enabled !== 'boolean' && typeof body?.deliver !== 'string') {
+        return reply.code(400).send({ error: 'Nothing to change.' });
       }
-      if (!jobBook.setEnabled(name, body.enabled)) {
-        return reply.code(404).send({ error: 'No such automation.' });
+
+      if (typeof body?.enabled === 'boolean') {
+        if (!jobBook.setEnabled(name, body.enabled)) {
+          return reply.code(404).send({ error: 'No such automation.' });
+        }
       }
+
+      // Where the answer goes (D-49): a chat message, a file, or both.
+      if (typeof body?.deliver === 'string') {
+        const deliver = body.deliver as import('./jobs/job-book.js').Delivery;
+        if (!DELIVERIES.includes(deliver)) {
+          return reply.code(400).send({ error: `"${body.deliver}" is not somewhere I can deliver.` });
+        }
+        if (!jobBook.setDelivery(name, deliver)) {
+          return reply.code(404).send({ error: 'No such automation.' });
+        }
+      }
+
       scheduler.syncCustomJobs();
       return { ok: true };
     });
@@ -1240,10 +1322,56 @@ export class Gateway {
       return { paused };
     });
 
+    /**
+     * Pausing and rescheduling a built-in (D-49).
+     *
+     * Pausing used to be all-or-nothing — one setting that stopped everything —
+     * so an owner who wanted the nightly backup to stop nagging about a remote
+     * they had not set up had to silence reminders and watches too.
+     *
+     * Two jobs refuse: `approval-expiry` and `heartbeat`. Both would fail
+     * *quietly*, which is why they are refused rather than merely discouraged —
+     * the owner would not find out until they needed the thing that had stopped.
+     */
+    app.patch('/api/jobs/:name', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      const body = req.body as { enabled?: unknown; expression?: unknown } | undefined;
+
+      if (!scheduler.list().some((j) => j.name === name)) {
+        return reply.code(404).send({ error: 'No job by that name.' });
+      }
+
+      try {
+        if (typeof body?.enabled === 'boolean') {
+          setJobEnabled(store, name, body.enabled);
+          store.appendAudit({
+            taskId: null, action: 'job.enabled', detail: { job: name, enabled: body.enabled },
+          });
+        }
+        if (typeof body?.expression === 'string') {
+          const expression = body.expression.trim();
+          if (expression) setJobExpression(store, name, expression, readPreferences(store).timezone);
+          else clearJobExpression(store, name);
+          // A schedule is read when the job is registered, so the table has to
+          // be rebuilt for a new one to take effect at all.
+          scheduler.restart();
+        }
+      } catch (err) {
+        if (err instanceof EssentialJob || err instanceof InvalidSchedule) {
+          return reply.code(400).send({ error: err.message });
+        }
+        throw err;
+      }
+
+      return { job: scheduler.list().find((j) => j.name === name) };
+    });
+
     app.post('/api/jobs/:name/run', async (req, reply) => {
       const { name } = req.params as { name: string };
-      const activity = activities.run({ kind: 'job', label: `Running ${name}` }, async () => {
-        const ran = await scheduler.runNow(name);
+      const activity = activities.run({ kind: 'job', label: `Running ${name}` }, async (report) => {
+        // The job's own progress lines land on this card rather than on a
+        // second one — `runNow` narrates through the reporter it is given.
+        const ran = await scheduler.runNow(name, report);
         if (!ran) throw new Error(`No job called ${name}.`);
         return { detail: `${name} finished.`, ref: name };
       });
@@ -1464,6 +1592,64 @@ export class Gateway {
 
       store.setSetting('home.pins', JSON.stringify(parsed.data));
       return { pins: parsed.data };
+    });
+
+    /**
+     * The Library — everything she has made or kept that you can open (D-49).
+     *
+     * Files lived in two places and were listed in neither: `workspace_write`
+     * put documents in the workspace, generated tools wrote into `tool-runs/`,
+     * and finding any of it meant knowing the path. A workspace whose output you
+     * cannot find produces write-only work.
+     */
+    const libraryRoots = {
+      workspace: WORKSPACE_DIR,
+      toolRuns: join(deps.stateDir, 'tool-runs'),
+    };
+
+    app.get('/api/library', async () => ({ artifacts: listArtifacts(libraryRoots) }));
+
+    /**
+     * Opens one in whatever the owner normally uses.
+     *
+     * `child_process` and nothing else (D-26) — no GUI automation, no synthesised
+     * clicks. On Windows that is `cmd /c start`, whose first quoted argument is
+     * the *window title*, which is why the empty string is there: without it the
+     * path becomes the title and nothing opens.
+     *
+     * The path is resolved through `resolveArtifact`, which checks it against the
+     * real filesystem. That check is the whole security boundary here: without
+     * it this is an open-any-file endpoint wearing a list.
+     */
+    app.post('/api/library/open', async (req, reply) => {
+      const body = req.body as { path?: unknown; source?: unknown } | undefined;
+      const path = typeof body?.path === 'string' ? body.path : '';
+      const source = body?.source === 'tool-runs' ? 'tool-runs' : 'workspace';
+
+      let full: string;
+      try {
+        full = resolveArtifact(libraryRoots, source, path);
+      } catch (err) {
+        if (err instanceof NotAnArtifact) return reply.code(404).send({ error: err.message });
+        throw err;
+      }
+
+      try {
+        if (process.platform === 'win32') {
+          execFileSync('cmd', ['/c', 'start', '', full], { windowsHide: true, timeout: 10_000 });
+        } else if (process.platform === 'darwin') {
+          execFileSync('open', [full], { timeout: 10_000 });
+        } else {
+          execFileSync('xdg-open', [full], { timeout: 10_000 });
+        }
+      } catch (err) {
+        return reply.code(500).send({
+          error: `I could not open that: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+
+      store.appendAudit({ taskId: null, action: 'library.open', detail: { source, path } });
+      return { opened: true };
     });
 
     app.get('/api/digests', async () => ({ digests: store.listDigests(30) }));
