@@ -147,6 +147,34 @@ export interface TurnOutcome {
 const URL_IN_MESSAGE = /\bhttps?:\/\/\S+/i;
 const ASKS_TO_LOOK = /\b(search|google|look up|look this up|find online|latest news|on the web)\b/i;
 
+/**
+ * Asking her to *set something up* rather than to go and read (D-49).
+ *
+ * Tested before the URL check, and the reason is a bug the owner found: "watch
+ * https://example.com and tell me when it changes" contains a URL, so it routed
+ * to `web-research` — the one profile with no `watch_for`, no
+ * `create_automation` and no `remind_me`. She answered, accurately and
+ * uselessly, that she had no way to monitor anything.
+ *
+ * Nearly every request of this shape carries a URL, which made the URL the
+ * *worst* available signal for it.
+ *
+ * Safe by the same argument as the checks around it: this reads the owner's own
+ * words (Concerns §11), and nothing untrusted enters `host-work` as a result —
+ * `watch_for` stores a tracker, and the page is fetched later by the sandboxed
+ * watcher, which is the only thing that ever opens it (D-24).
+ */
+const ASKS_TO_SET_UP = new RegExp([
+  // Monitoring.
+  '\\b(watch|monitor|keep an eye on|notify me|alert me|let me know when)\\b',
+  // Automating.
+  '\\b(automate|automation|schedule|recurring|every (day|morning|week|monday|hour))\\b',
+  // Remembering.
+  "\\b(remind me|follow ?up|don'?t let me forget)\\b",
+  // Building.
+  '\\b(create|make|build)\\s+(a|an|me)\\b.{0,20}\\b(tool|script|automation|watcher|reminder)\\b',
+].join('|'), 'i');
+
 /** Regex-safe form of a tool name, which may contain hyphens. */
 function escapeName(name: string): string {
   return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -190,6 +218,17 @@ export function chooseProfile(
 ): ProfileName {
   const agent = selectSubAgent(jobProfile);
   if (agent) return agent.profile;
+
+  /**
+   * Setting something up beats reading something, even with a URL in the line.
+   *
+   * "Watch this page" and "read this page" are different requests that look
+   * almost identical, and only one of them is served by the profile that can
+   * fetch. Getting this order wrong is what made every "monitor this" request
+   * land somewhere with no way to monitor anything.
+   */
+  if (ASKS_TO_SET_UP.test(text)) return 'host-work';
+
   // A pasted link is the stronger signal, and `code-work` cannot fetch one.
   if (URL_IN_MESSAGE.test(text) || ASKS_TO_LOOK.test(text)) return 'web-research';
   if (namesGeneratedTool(text, generated)) return 'code-work';

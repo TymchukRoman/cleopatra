@@ -388,7 +388,7 @@ export function JobsView(): ReactElement {
           {data.paused ? 'Resume background work' : 'Pause background work'}
         </button>
       </div>
-      {data.jobs.length === 0 ? (
+      {data.jobs.filter((j) => !j.custom).length === 0 ? (
         <Empty title="Nothing is scheduled">
           The clock is not running. That is a bug rather than a setting — Cleopatra
           schedules her own upkeep at boot.
@@ -399,7 +399,13 @@ export function JobsView(): ReactElement {
             <tr><th>Job</th><th>What it does</th><th>Schedule</th><th>Next</th><th /></tr>
           </thead>
           <tbody>
-            {data.jobs.map((j) => (
+            {/*
+              * Built-ins only. `scheduler.list()` returns the owner's own
+              * automations too — they are registered on the same clock — and
+              * showing them here listed each one twice, once with a Pause
+              * button wired to the wrong mechanism.
+              */}
+            {data.jobs.filter((j) => !j.custom).map((j) => (
               <tr key={j.name} className={j.enabled === false ? 'is-paused' : undefined}>
                 <td className="clp-num">
                   {j.name}

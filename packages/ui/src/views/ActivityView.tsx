@@ -50,7 +50,15 @@ function Row({ item }: { item: Activity }): ReactElement {
       {item.state === 'running' && item.steps.length > 0 && (
         <p className="act__step">{item.steps.at(-1)?.text}</p>
       )}
-      {item.state !== 'running' && item.detail && (
+      {/*
+        * The detail, unless the receipt below already says it.
+        *
+        * A finished chat's detail *is* `describeReceipt(...)`, so both lines
+        * read "claude-opus-5 · 3 turns · 32,630 tokens" one under the other. A
+        * failure is the exception: there the detail carries the reason, which
+        * the receipt line does not.
+        */}
+      {item.state !== 'running' && item.detail && (!receipt || item.state === 'failed') && (
         <p className="act__detail">{item.detail}</p>
       )}
 
