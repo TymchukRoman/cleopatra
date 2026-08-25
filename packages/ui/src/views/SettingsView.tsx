@@ -6,6 +6,7 @@ import {
 import { Capabilities } from '../Capabilities.js';
 import { useActivityOutcome, ActivityLine } from '../activity.js';
 import { motionPreference, setMotionPreference, type MotionChoice } from '../motion.js';
+import { ServiceBlock } from '../Service.js';
 
 /**
  * Settings.
@@ -177,6 +178,7 @@ export function SettingsView({ caps, summary, onChanged }: {
       <Capabilities caps={caps} summary={summary} onChanged={onChanged} />
       <Rhythm />
       <Backups />
+      <ServiceBlock />
       <Motion />
     </div>
   );

@@ -6,6 +6,7 @@ import { useActivities } from './activity.js';
 import { useResource } from './views/shared.js';
 import { agenda, pins as pinsApi, watches as watchesApi, links as linksApi } from './api.js';
 import { Onboarding } from './Onboarding.js';
+import { RestartButton } from './Service.js';
 import type { CapabilityReport, Health, Summary, Activity } from './api.js';
 
 /**
@@ -271,6 +272,24 @@ export function Home(props: HomeProps): ReactElement {
 
   return (
     <div className="home">
+      {/*
+        * The one thing she knows needs a restart, said where it will be seen.
+        *
+        * `bind.restartPending` has been computed on every health check since
+        * D-41 landed and rendered nowhere — so the sentence "Password set.
+        * Restart Cleopatra to allow remote access over Tailscale" existed, was
+        * true, and was shown to nobody. Tailscale simply stayed off.
+        */}
+      {health?.bind.restartPending && (
+        <div className="clp-alert clp-alert--warn home__notice" role="status">
+          <div className="clp-alert__body">
+            <div className="clp-alert__title">Waiting on a restart</div>
+            <p>{health.bind.reason}</p>
+          </div>
+          <RestartButton label="Restart now" />
+        </div>
+      )}
+
       <section className="home__stage">
         <Brain state={state} running={running.length} />
 

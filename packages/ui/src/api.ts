@@ -123,6 +123,70 @@ export interface Preferences {
   digestMinute: number;
 }
 
+export interface ServiceInfo {
+  pid: number;
+  port: number;
+  startedAt: string | null;
+  uptimeMs: number;
+  node: string;
+  logon: { available: boolean; registered: boolean; detail: string };
+}
+
+/**
+ * The running process, and the two buttons that change it.
+ *
+ * `restart` and `stop` answer *before* they act, because the tab asking is
+ * served by the process about to exit — so a 200 here means "she agreed to",
+ * never "she has". Proof that a restart happened is a pid on `/api/health` that
+ * differs from the one this returned; `awaitPid` is that wait.
+ */
+export const service = {
+  get: () => json<ServiceInfo>('/api/service'),
+  restart: () =>
+    json<{ ok: true; pid: number; successor: number }>('/api/service/restart', {
+      method: 'POST', body: '{}',
+    }),
+  stop: () =>
+    json<{ ok: true; pid: number }>('/api/service/stop', { method: 'POST', body: '{}' }),
+  setLogon: (enabled: boolean) =>
+    json<{ ok: true; message: string; logon: ServiceInfo['logon'] }>('/api/service/logon', {
+      method: 'POST', body: JSON.stringify({ enabled }),
+    }),
+};
+
+/**
+ * Polls health until something answers that is not `notPid`.
+ *
+ * The pid comparison is the point. "Health returned 200" is satisfied by a
+ * dying predecessor answering one last request, which would clear the spinner
+ * at the exact moment the restart had not happened.
+ *
+ * Deliberately fetches around `json()`: every failure here is expected — the
+ * gateway is *supposed* to stop answering for a few seconds — and a 401 thrown
+ * as `Unauthorized` mid-restart would bounce the owner to a sign-in screen for
+ * a server that is merely absent.
+ */
+export async function awaitPid(
+  notPid: number,
+  opts: { timeoutMs?: number; pollMs?: number } = {},
+): Promise<number | null> {
+  const timeoutMs = opts.timeoutMs ?? 60_000;
+  const pollMs = opts.pollMs ?? 1_000;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, pollMs));
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (res.ok) {
+        const body = await res.json() as { ok?: boolean; pid?: number };
+        if (body.ok && typeof body.pid === 'number' && body.pid !== notPid) return body.pid;
+      }
+    } catch { /* she is down; that is the expected middle of a restart */ }
+  }
+  return null;
+}
+
 export const preferences = {
   get: () => json<{ preferences: Preferences }>('/api/preferences'),
   set: (p: Preferences) =>

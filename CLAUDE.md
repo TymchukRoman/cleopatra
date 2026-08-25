@@ -105,6 +105,18 @@ cleo start             # UI at http://127.0.0.1:8787, nothing configured yet
 cleo stop              # stop it again
 ```
 
+`cleo start --detach` starts her in the background; `cleo restart` stops and
+replaces her, detached, and proves the successor answered before saying so. Both
+are what the Restart button in Settings drives. **`/api/service/*` are session
+routes and must never join the run-token set** — a sandboxed run that can restart
+the host process is not sandboxed (D-01, D-02).
+
+`cleo service install` registers a logon task and writes
+`<state>/cleopatra-start.cmd` — an ordinary script, so it also works by hand or
+shortcut into `shell:startup`. Its own log is `<state>/logs/startup.log`, which
+`cmd` holds open exclusively while she runs; a detached start therefore writes to
+`restart.log` instead, and must never be changed to share the other.
+
 ## Finishing setup — the three things code cannot do
 
 Everything else is built and tested. These need a human because they need an

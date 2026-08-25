@@ -20,6 +20,9 @@ import { doctor, formatDoctorReport } from './doctor.js';
 import { serviceInstall, serviceUninstall, serviceStatus } from './service.js';
 import { connect } from './connect.js';
 import { stopGateway, formatStopResult } from './stop.js';
+import {
+  restartGateway, formatRestartResult, launchDetached, detachedLogPath, shutdownWithin,
+} from './restart.js';
 import { verifyAll, formatVerifyReport } from './verify.js';
 import { createInterface } from 'node:readline/promises';
 
@@ -31,7 +34,9 @@ function usage(): never {
   console.error(`cleo — Cleopatra's control CLI
 
   cleo start [--port N]     start the gateway (UI at http://127.0.0.1:8787)
+       --detach             start it in the background and return
   cleo stop [--force]       stop the running gateway
+  cleo restart [--force]    stop it and start it again, detached
   cleo status               capability readiness, as the UI sees it
   cleo doctor               audit the deployment
   cleo secret list          which credentials are set (never their values)
@@ -61,9 +66,42 @@ async function cmdStart(argv: string[]): Promise<void> {
   const portFlag = argv.indexOf('--port');
   const port = portFlag >= 0 ? Number(argv[portFlag + 1]) : undefined;
 
+  /**
+   * `--detach` — start her and give the terminal back.
+   *
+   * Kept opt-in rather than made the default: `cleo start` is the documented
+   * install path and the shape people already have in their fingers, and a
+   * command that used to hold the terminal and now returns is a change that
+   * breaks scripts silently.
+   */
+  if (argv.includes('--detach')) {
+    const pid = launchDetached({ stateDir: STATE_DIR, port });
+    if (pid === null) {
+      console.error('Could not start a background process.');
+      process.exit(1);
+    }
+    console.log(`cleopatra starting in the background — pid ${pid}`);
+    console.log(`output           ${detachedLogPath(STATE_DIR)}`);
+    console.log(`UI               http://127.0.0.1:${port ?? 8787}`);
+    return;
+  }
+
+  /**
+   * `--wait-for-lock <seconds>` — how a successor tolerates its predecessor.
+   *
+   * Set by a restart, which spawns this process *before* the old one exits so
+   * that a failed spawn still has something alive to report it. Nobody types
+   * this by hand, which is why it is absent from the usage text.
+   */
+  const waitFlag = argv.indexOf('--wait-for-lock');
+  const waitSeconds = waitFlag >= 0 ? Number(argv[waitFlag + 1]) : 0;
+
   const gateway = await Gateway.start({
     stateDir: STATE_DIR,
     ...(port !== undefined ? { port } : {}),
+    ...(Number.isFinite(waitSeconds) && waitSeconds > 0
+      ? { waitForLockMs: waitSeconds * 1000 }
+      : {}),
   });
 
   const plan = gateway.bindPlan();
@@ -83,7 +121,11 @@ async function cmdStart(argv: string[]): Promise<void> {
 
   const shutdown = async (): Promise<void> => {
     console.log('\nstopping…');
-    await gateway.stop();
+    // Bounded, for the same reason the UI's restart is: an open event stream
+    // makes `app.close()` wait for a client that is not going to leave. On
+    // Windows this path is mostly academic — a signal is a hard terminate — but
+    // Ctrl-C in a terminal reaches it, and hanging there is no better.
+    await shutdownWithin(() => gateway.stop());
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown());
@@ -323,6 +365,15 @@ async function main(): Promise<void> {
       process.exit(result.kind === 'stopped' || result.kind === 'not-running' ? 0 : 1);
       break;
     }
+    case 'restart': {
+      const result = await restartGateway({
+        stateDir: STATE_DIR,
+        ...(argv.includes('--force') ? { force: true } : {}),
+      });
+      console.log(formatRestartResult(result));
+      process.exit(result.kind === 'restarted' || result.kind === 'started' ? 0 : 1);
+      break;
+    }
     case 'status': return cmdStatus();
     case 'backup': return cmdBackup();
     case 'say': return cmdSay(argv);
@@ -362,7 +413,7 @@ ${result.message}
     case 'secret': return cmdSecret(argv);
     case 'service': {
       const action = argv[0];
-      if (action === 'install') { console.log(serviceInstall()); return; }
+      if (action === 'install') { console.log(serviceInstall(STATE_DIR)); return; }
       if (action === 'uninstall') { console.log(serviceUninstall()); return; }
       if (action === 'status') { console.log(serviceStatus()); return; }
       console.error('Usage: cleo service <install|uninstall|status>');

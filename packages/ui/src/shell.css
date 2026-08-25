@@ -446,6 +446,16 @@
 .settings-block { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5); }
 .settings-block__row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
 .settings-block__note { font-size: 13px; color: var(--text-2); line-height: 1.6; margin: 0; max-width: 76ch; }
+/* The install message, verbatim: it carries the paths of the scripts it wrote
+   and whether restart-on-failure actually got configured. Both worth reading,
+   neither worth paraphrasing into a toast. */
+.service-note {
+  display: block; white-space: pre-wrap; padding: var(--sp-3);
+  font-size: 12px; line-height: 1.6; max-height: 18em; overflow: auto;
+}
+/* Stop's two-step confirm sits inside a row, so it must not stretch. */
+.settings-block__row .settings-block__row { flex: none; gap: var(--sp-2); }
+
 .settings-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); }
 .settings-grid .clp-field { min-width: 0; }
 .settings-grid .clp-input { width: 100%; }
@@ -644,6 +654,14 @@
 /* The brain runs the full height of the window, behind the topbar (D-49), so
    the stage is pulled up under it. The bar is glass; see the header rules. */
 .home { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+/* Above the stage, and above the negative margin that pulls the stage under the
+   topbar — otherwise the one notice she raises herself hides behind it. */
+.home__notice {
+  position: relative; z-index: 1; flex: none; margin: var(--sp-3) var(--sp-5) 0;
+  align-items: center; justify-content: space-between;
+}
+.home__notice .clp-alert__body { flex: 1 1 auto; }
+.error-actions { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
 .app:has(.home) .app-content { margin-top: calc(var(--topbar-h) * -1); }
 .app:has(.home) .home__stage { padding-top: var(--topbar-h); }
 .home__head {

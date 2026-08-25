@@ -81,6 +81,31 @@ export class InstanceLock {
   }
 
   /**
+   * Acquires, tolerating a predecessor that is still on its way out.
+   *
+   * A restart spawns the successor *before* the current process exits, so for a
+   * moment there are legitimately two gateways and `AlreadyRunning` is a
+   * temporary condition rather than a refusal. Spawning after the exit instead
+   * would remove the overlap and remove something far more valuable with it:
+   * nothing would still be alive to report that the spawn had failed.
+   *
+   * Bounded, because a successor waiting forever on a wedged predecessor is a
+   * machine with no gateway and no error either.
+   */
+  async acquireWithin(ms: number, pollMs = 250): Promise<void> {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      try {
+        this.acquire();
+        return;
+      } catch (err) {
+        if (!(err instanceof AlreadyRunning) || Date.now() + pollMs > deadline) throw err;
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+      }
+    }
+  }
+
+  /**
    * Adds what was only knowable after listening.
    *
    * The port is chosen by `listen()` — and with `--port 0` it is not even

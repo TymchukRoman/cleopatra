@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { RestartButton } from './Service.js';
 
 /**
  * One view failing must not take the dashboard with it.
@@ -56,16 +57,21 @@ export class ErrorBoundary extends Component<Props, State> {
         <p className="gate__hint">{error.message}</p>
         <p className="gate__hint">
           The rest of the dashboard still works. If this started after an update,
-          the service is probably still running the older build — restart it with{' '}
-          <code>cleo stop &amp;&amp; cleo start</code>.
+          the service is probably still running the older build.
         </p>
-        <button
-          className="clp-btn clp-btn--secondary clp-btn--sm"
-          type="button"
-          onClick={() => this.setState({ error: null })}
-        >
-          Try again
-        </button>
+        <div className="error-actions">
+          <button
+            className="clp-btn clp-btn--secondary clp-btn--sm"
+            type="button"
+            onClick={() => this.setState({ error: null })}
+          >
+            Try again
+          </button>
+          {/* The advice used to be `cleo stop && cleo start`, typed elsewhere.
+              A boundary that already knows what went wrong is a strange place
+              to send someone to a terminal. */}
+          <RestartButton label="Restart the service" variant="ghost" />
+        </div>
       </div>
     );
   }

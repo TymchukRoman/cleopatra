@@ -87,6 +87,29 @@ import { ApprovalFlow } from './agent/approval-flow.js';
 import { Scheduler } from './agent/scheduler.js';
 import { resolveBindAddresses, findTailscaleIp, type BindPlan } from './http/bind.js';
 import { InstanceLock } from './http/lock.js';
+import { logonState, serviceInstall, serviceUninstall } from './cli/service.js';
+import { launchDetached, shutdownWithin } from './cli/restart.js';
+
+/**
+ * The pause between answering a stop or restart and actually going down.
+ *
+ * Long enough for the response to have left the socket and the browser to have
+ * started polling; short enough that nobody wonders whether the button worked.
+ */
+const HANDOVER_MS = 300;
+
+/**
+ * Ends the process, on a deadline.
+ *
+ * The deadline is the whole point — see `shutdownWithin`. Without it the
+ * dashboard's own event stream keeps `app.close()` pending forever, and the
+ * button that asked for the restart is what prevents it.
+ */
+async function goDown(lifecycle: Lifecycle, log: Logger): Promise<void> {
+  const how = await shutdownWithin(() => lifecycle.stop());
+  log.info({ how }, 'going down');
+  process.exit(0);
+}
 import { createLogger } from './logging/logger.js';
 import { execFileSync } from 'node:child_process';
 
@@ -181,6 +204,27 @@ export interface GatewayOptions {
   silent?: boolean;
   /** Skip cron construction. Tests only — a test suite does not want a clock. */
   noSchedule?: boolean;
+  /**
+   * Tolerate a predecessor still on its way out, for this long.
+   *
+   * Set by a restart, which spawns the successor *before* the current process
+   * exits so a failed spawn still has something alive to report it. Absent, the
+   * lock is taken or refused immediately, which is right for every other start.
+   */
+  waitForLockMs?: number;
+}
+
+/**
+ * Stopping and restarting from the UI.
+ *
+ * Filled in after the Gateway exists, because the routes are registered before
+ * it does — the same shape as `actualPortRef`. Nothing else can be handed to
+ * `buildApp`: the thing these close over is the instance being constructed.
+ */
+export interface Lifecycle {
+  startedAt: string;
+  stop: () => Promise<void>;
+  restart: () => { ok: true; pid: number } | { ok: false; reason: string };
 }
 
 /** Everything the HTTP surface needs. Assembled in start(), read-only here. */
@@ -243,7 +287,8 @@ export class Gateway {
 
   static async start(options: GatewayOptions): Promise<Gateway> {
     const lock = new InstanceLock(join(options.stateDir, 'cleopatra.lock'));
-    lock.acquire();
+    if (options.waitForLockMs) await lock.acquireWithin(options.waitForLockMs);
+    else lock.acquire();
 
     const log = createLogger(options.silent ? { level: 'silent' } : {});
     const store = Store.open(join(options.stateDir, 'cleopatra.sqlite'));
@@ -575,6 +620,8 @@ ${text}
       store, capabilities, agent, scheduler, approvals, reverts, trackers, log,
     });
 
+    const lifecycleRef: { value: Lifecycle | null } = { value: null };
+
     const app = Gateway.buildApp({
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
       approvals, approvalFlow, reverts, proposals, trackers, memory, scheduler, skills, links,
@@ -582,7 +629,7 @@ ${text}
       repos, activities, chats, projects, sync, engines, governor, jobBook, endpointBook,
       stateDir: options.stateDir,
       workflow: new Workflow({ agent, repos, notifier, store, log }),
-    }, actualPortRef);
+    }, actualPortRef, lifecycleRef);
 
     const port = options.port ?? 8787;
     const bound: string[] = [];
@@ -618,10 +665,31 @@ ${text}
       'cleopatra listening',
     );
 
-    return new Gateway(
+    const gateway = new Gateway(
       store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort,
       scheduler, [telegram, discord], [shimTimer],
     );
+
+    /**
+     * What the Service block in Settings drives.
+     *
+     * `restart` spawns the successor and reports whether that worked *before*
+     * anything is torn down, so a failed spawn is answered rather than
+     * discovered by an owner staring at a dead tab. The exit that follows is the
+     * caller's to schedule, once the response is on the wire.
+     */
+    lifecycleRef.value = {
+      startedAt: new Date().toISOString(),
+      stop: () => gateway.stop(),
+      restart: () => {
+        const pid = launchDetached({ stateDir: options.stateDir, port: actualPort });
+        return pid === null
+          ? { ok: false, reason: 'A replacement process could not be started.' }
+          : { ok: true, pid };
+      },
+    };
+
+    return gateway;
   }
 
   /**
@@ -776,6 +844,8 @@ ${text}
     deps: AppDeps,
     /** Filled in after listen(); the MCP config needs the real port. */
     actualPortRef: { value: number },
+    /** Filled in once the instance exists; see `Lifecycle`. */
+    lifecycleRef: { value: Lifecycle | null } = { value: null },
   ): FastifyInstance {
     const {
       capabilities, secrets, store, plan, log, grants, tools: toolRegistry, agent,
@@ -909,6 +979,79 @@ ${text}
           restartPending,
         },
       };
+    });
+
+    /**
+     * The service itself — what is running, and the two buttons that change it.
+     *
+     * **These are session routes and must stay that way.** They are deliberately
+     * absent from `OPEN_ROUTES` and, far more importantly, from
+     * `RUN_TOKEN_ROUTES`: a run token belongs to a spawned MCP subprocess, and a
+     * sandboxed run that can restart the host process is a sandbox with a hole
+     * in it. Stopping Cleopatra is the owner's to do, never the model's — there
+     * is no tool for it and no path to one (D-31).
+     *
+     * Nothing from the request reaches a command line either. `restart` takes no
+     * parameters at all; `logon` takes one boolean (D-26).
+     */
+    app.get('/api/service', async () => ({
+      pid: process.pid,
+      port: actualPortRef.value,
+      startedAt: lifecycleRef.value?.startedAt ?? null,
+      uptimeMs: Math.round(process.uptime() * 1000),
+      node: process.version,
+      logon: logonState(),
+    }));
+
+    app.post('/api/service/restart', async (_req, reply) => {
+      const lifecycle = lifecycleRef.value;
+      if (!lifecycle) return reply.code(503).send({ error: 'Still starting up.' });
+
+      /**
+       * Spawn first, answer second, exit third.
+       *
+       * The order is the whole design. A restart that tore down before checking
+       * would leave a failed spawn with nothing alive to report it — the owner
+       * would be looking at a dead tab with no idea whether she was coming back.
+       */
+      const launched = lifecycle.restart();
+      if (!launched.ok) return reply.code(500).send({ error: launched.reason });
+
+      store.appendAudit({
+        taskId: null, action: 'service.restart', detail: { successor: launched.pid },
+      });
+      log.info({ successor: launched.pid }, 'restarting at the owner’s request');
+
+      reply.raw.on('finish', () => setTimeout(() => void goDown(lifecycle, log), HANDOVER_MS));
+      return reply.send({ ok: true, pid: process.pid, successor: launched.pid });
+    });
+
+    app.post('/api/service/stop', async (_req, reply) => {
+      const lifecycle = lifecycleRef.value;
+      if (!lifecycle) return reply.code(503).send({ error: 'Still starting up.' });
+
+      store.appendAudit({ taskId: null, action: 'service.stop', detail: { from: 'ui' } });
+      log.info('stopping at the owner’s request');
+
+      // Answered before it happens, because the tab that asked is served by the
+      // process about to exit. A stop with no confirmation looks like a crash.
+      reply.raw.on('finish', () => setTimeout(() => void goDown(lifecycle, log), HANDOVER_MS));
+      return reply.send({ ok: true, pid: process.pid });
+    });
+
+    app.post('/api/service/logon', async (req, reply) => {
+      const body = req.body as { enabled?: unknown } | undefined;
+      const enabled = body?.enabled === true;
+      try {
+        const message = enabled ? serviceInstall(deps.stateDir) : serviceUninstall();
+        return { ok: true, message, logon: logonState() };
+      } catch (err) {
+        // Task Scheduler refusing is a thing that happens on locked-down
+        // machines, and it is not a reason to hand back a stack trace.
+        return reply.code(500).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     });
 
     app.get('/api/capabilities', async () => ({

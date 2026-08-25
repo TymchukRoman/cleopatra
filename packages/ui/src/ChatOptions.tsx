@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { runOptions as api, type RunOptionsCatalog, type RunOptionsChoice } from './api.js';
+import { RestartButton } from './Service.js';
 
 /**
  * Model, effort, engine, skills and tools — chosen by hand (issue 3).
@@ -137,9 +138,9 @@ export function ChatOptions({ conversationId, onChange }: {
           <p className="chat-options__hint">
             I could not read what is available{unavailable ? `: ${unavailable}` : ''}.
             Auto still works, so you can carry on talking. If this started after an
-            update, the service is probably still running the older build — restart
-            it with <code>cleo stop &amp;&amp; cleo start</code>.
+            update, the service is probably still running the older build.
           </p>
+          <RestartButton label="Restart the service" variant="ghost" />
         </div>
       )}
 

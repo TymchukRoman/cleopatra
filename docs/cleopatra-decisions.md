@@ -41,6 +41,77 @@ followed from picking the requirement over the posture.
 **Supersedes.** Concerns §5 "Not on your primary machine, ideally"; §12's systemd
 unit; every Linux-specific verification command in the launch checklist.
 
+**Amended — a scheduled task, and what it actually took.**
+
+"Windows Service" is the wrong mechanism, and the reason is not convenience. A
+service runs as LocalSystem; secrets are wrapped with **DPAPI at CurrentUser
+scope** (Concerns §4), so a service would start up unable to decrypt a single
+credential, and D-25 requires her to run as the owner so she can reach
+applications installed under that profile. A logon-triggered scheduled task,
+registered for the owner and never elevated, is the same decision applied once
+its own constraints are taken seriously.
+
+Getting there took three corrections, every one of which only appears on a
+machine that has actually been rebooted:
+
+- The task ran `node.exe` directly, so **a console window opened at logon** and
+  stayed for the session. There is no windowless node — it is a console-subsystem
+  binary. The action is now a generated `.cmd`, launched through a two-line
+  `.vbs` whose entire job is the window style. That is a launcher, not desktop
+  automation: D-26 bans driving the desktop, and nothing here grows into one.
+- The comment above the function **claimed restart-on-failure and never
+  configured it.** `schtasks /Create /TR` cannot express it; only the XML form
+  can. Nor can it express an unlimited execution time — the default is three
+  days, after which Task Scheduler terminates a service whose whole job is to
+  still be there. Registration is now `/XML`, with a `/TR` fallback that *says*
+  what it gave up rather than inheriting the old lie.
+- The **node path was frozen at install time**, so upgrading node left the task
+  pointing at an executable that no longer existed. The script resolves `node`
+  against PATH at run time and keeps the recorded path only as a fallback.
+
+The `.vbs` waits for the script rather than returning immediately. With `False`
+the launcher exits at once, Task Scheduler marks the task finished while the
+gateway is still running, and restart-on-failure watches a process that already
+exited successfully — configured, and never able to fire.
+
+**A restart is a first-class operation, and the owner owns it.**
+
+`cleo restart`, `cleo start --detach`, and a Service block in Settings that can
+restart or stop her. Three screens already told the owner to go and type
+`cleo stop && cleo start`; each was a moment where the app knew exactly what
+needed doing and sent them to a terminal to do it. `bind.restartPending` had
+been computed on every health check since D-41 and rendered nowhere, so
+"Password set. Restart to allow Tailscale" was true, correct, and shown to
+nobody.
+
+Three properties hold it together:
+
+1. **The owner may, the model may not.** `/api/service/*` are session routes,
+   deliberately absent from the run-token set. A run token is what every spawned
+   MCP subprocess presents, so a sandboxed run that could restart the host
+   process would not be sandboxed (D-02, D-31). There is no tool for this and no
+   path to one.
+2. **Spawn, then answer, then exit — in that order.** The successor is started
+   *before* the current process tears anything down, so a failed spawn still has
+   something alive to report it. Proof of success is a pid on `/api/health` that
+   differs from the one being replaced; "health returned 200" is satisfied by a
+   dying predecessor answering one last request.
+3. **Going down is bounded.** `app.close()` waits for open connections, and the
+   dashboard holds one for as long as it is open — an SSE subscription to the
+   activity stream. So the first working version hung: the shutdown waited on a
+   connection owned by the tab waiting on the shutdown, the old process kept the
+   lock, the successor timed out, and what was left was a gateway that was
+   neither serving nor gone. Everything here already survives a hard kill (WAL,
+   queue recovery at boot, audit appended before actions, a lock that is stolen
+   when its owner is dead — Concerns §12), so the graceful path is a courtesy,
+   and a courtesy does not get to be unbounded. Five seconds, then exit.
+
+**Known consequence, not a bug.** After a manual restart she is no longer a child
+of the scheduled task, so Task Scheduler's restart-on-failure does not cover that
+process until the next logon. Re-establishing it would mean stopping, then asking
+the task to run — with nothing left alive to do the asking. The simple spawn is
+worth more than the window it opens.
+
 ---
 
 ### D-02 — Relaxed isolation: host shell and local apps allowed, tiers do the work **[settled]**
