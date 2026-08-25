@@ -11,7 +11,34 @@ const facts = (over: Partial<RawFacts> = {}): RawFacts => ({
   sleepDisabled: true,
   storageConfigured: false,
   backupKeyPresent: false,
+  leakedTools: [],
   ...over,
+});
+
+describe('the tool lock (D-31)', () => {
+  it('is green when the CLI offers nothing', () => {
+    const check = evaluateChecks(facts()).find((c) => c.id === 'toolset-lock');
+    expect(check?.level).toBe('green');
+  });
+
+  it('is red when a CLI upgrade added a tool the deny list has never heard of', () => {
+    /**
+     * Exactly what happened: 2.1.241 added `Workflow`, it was available to every
+     * run, and the first symptom the owner saw was their work being refused.
+     * An enumeration rots, and this is the check that says so out loud.
+     */
+    const check = evaluateChecks(facts({ leakedTools: ['Workflow'] }))
+      .find((c) => c.id === 'toolset-lock');
+    expect(check?.level).toBe('red');
+    expect(check?.detail).toContain('Workflow');
+    expect(check?.detail).toMatch(/permissions\.deny/);
+  });
+
+  it('is amber, not red, when it could not ask', () => {
+    // No local engine running is not evidence of a leak.
+    const check = evaluateChecks(facts({ leakedTools: null })).find((c) => c.id === 'toolset-lock');
+    expect(check?.level).toBe('amber');
+  });
 });
 
 describe('doctor checks', () => {

@@ -51,6 +51,11 @@ export function describeStop(stoppedBy: string, error?: string | null): string {
       return 'Stopped at its token ceiling. The task needed more context than it was given.';
     case 'timeout':
       return 'Stopped on the wall clock. It was taking longer than the budget allowed.';
+    case 'stopped':
+      return 'Stopped at your request. Whatever it had written is kept.';
+    case 'toolset':
+      return 'Refused to start — the CLI offered a tool it should not have. '
+        + 'Run `cleo doctor`: the deny list is out of date with this CLI version.';
     case 'quota':
       return 'Not started — the quota window is exhausted. The local engine uses none of it.';
     case 'no-provider':
@@ -68,7 +73,9 @@ export function describeStop(stoppedBy: string, error?: string | null): string {
 
 /** Whether an outcome is a genuine problem or an ordinary ceiling. */
 export function isFault(stoppedBy: string): boolean {
-  return stoppedBy === 'error' || stoppedBy === 'no-provider';
+  // `toolset` is a genuine fault and the loudest kind: the lock did not engage,
+  // so every run is refused until the deny list is brought up to date (D-31).
+  return stoppedBy === 'error' || stoppedBy === 'no-provider' || stoppedBy === 'toolset';
 }
 
 /**

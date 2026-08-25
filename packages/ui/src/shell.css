@@ -1369,3 +1369,57 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 /* An empty state with something to press. The copy was already an invitation;
    what was missing was the thing that accepts it. */
 .clp-empty__action { margin-block-start: var(--sp-3); }
+
+/* ── A rendered answer ──────────────────────────────────────────────────────
+   Replies arrive as markdown and were shown as plain text, so anything with a
+   list or a fenced block came through full of asterisks and backticks.      */
+
+.md { display: flex; flex-direction: column; gap: var(--sp-2); }
+.md > :first-child { margin-block-start: 0; }
+.md > :last-child { margin-block-end: 0; }
+
+.md__p { margin: 0; line-height: 1.6; white-space: pre-wrap; }
+.md__h {
+  margin: var(--sp-2) 0 0;
+  font-family: var(--font-display); font-weight: 400; line-height: 1.3;
+  color: var(--text-1);
+}
+.md__ul, .md__ol { margin: 0; padding-inline-start: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-1); }
+.md__ul li, .md__ol li { line-height: 1.55; }
+
+.md__code {
+  font-family: var(--font-data); font-size: .88em;
+  background: var(--surface-3); border-radius: var(--r-sm);
+  padding: 1px var(--sp-1);
+}
+.md__pre {
+  margin: 0; padding: var(--sp-3);
+  background: var(--bg-sunken); border: 1px solid var(--border-1);
+  border-radius: var(--r-md);
+  /* Wide code scrolls inside its own box; the conversation must not. */
+  overflow-x: auto;
+}
+.md__pre code { font-family: var(--font-data); font-size: .85rem; line-height: 1.5; }
+
+.md__quote {
+  margin: 0; padding-inline-start: var(--sp-3);
+  border-inline-start: 2px solid var(--border-gold);
+  color: var(--text-2);
+}
+
+/* What the owner typed is shown as typed — their asterisks are theirs. */
+.chat-msg__text--plain { white-space: pre-wrap; }
+
+/* The compose box grows with the text, and stops before it eats the log. */
+.chat-compose__box {
+  /* One line to start with. `rows={1}` is not enough on its own — the shared
+     input styling sets a height for a single-line control, and a textarea
+     inherits it as a floor rather than as a starting point. The onChange
+     handler grows it from here. */
+  height: 2.6rem; min-height: 2.6rem; max-height: 33vh;
+  resize: none; overflow-y: auto;
+  /* `.clp-input` sets `padding: 0 12px`, which is right for a 40px-tall input
+     and puts a textarea's first line hard against its own top edge. */
+  padding-block: var(--sp-2);
+  font-family: var(--font-ui); line-height: 1.5;
+}

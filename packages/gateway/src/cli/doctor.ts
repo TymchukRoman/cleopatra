@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { Store } from '../store/store.js';
 import { SecretStore } from '../secrets/secret-store.js';
 import { defaultProtector } from '../secrets/protector.js';
@@ -18,6 +20,9 @@ import { defaultProtector } from '../secrets/protector.js';
  * A fresh install is new, not broken (D-36) — a doctor that shouts red at someone
  * who has done nothing wrong trains them to ignore it.
  */
+
+/** Resolved against this module, never `process.cwd()` — same rule as the gateway. */
+const CONFIG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export type Level = 'green' | 'amber' | 'red';
 
@@ -38,6 +43,14 @@ export interface RawFacts {
   sleepDisabled: boolean;
   storageConfigured: boolean;
   backupKeyPresent: boolean;
+  /**
+   * Tools the CLI reports as available under our own deny list.
+   *
+   * Null when the probe could not run at all — no CLI, no local engine, no
+   * network. Empty is the correct answer and the one the deployment depends on
+   * (D-31).
+   */
+  leakedTools: string[] | null;
 }
 
 export function evaluateChecks(f: RawFacts): Check[] {
@@ -129,6 +142,38 @@ export function evaluateChecks(f: RawFacts): Check[] {
           },
   );
 
+  /**
+   * Did the lock engage? (D-31)
+   *
+   * `runner-settings.json` removes every native tool by name, and an enumeration
+   * rots: CLI 2.1.241 added a `Workflow` tool the list had never heard of, and it
+   * was available to every run. The runner catches that and refuses the run — so
+   * the owner's first symptom was work failing, which is a terrible way to learn
+   * that a dependency changed under you.
+   *
+   * Red rather than amber. Every run is refused while this is true, and the fix
+   * is one line in a JSON file.
+   */
+  checks.push(
+    f.leakedTools === null
+      ? {
+          id: 'toolset-lock',
+          label: 'Tool lock',
+          level: 'amber',
+          detail: 'Could not check — no engine was reachable to ask.',
+        }
+      : f.leakedTools.length === 0
+        ? { id: 'toolset-lock', label: 'Tool lock', level: 'green', detail: 'no native tools reachable' }
+        : {
+            id: 'toolset-lock',
+            label: 'Tool lock',
+            level: 'red',
+            detail:
+              `This CLI offers ${f.leakedTools.join(', ')}, which runner-settings.json does not deny. `
+              + 'Every run will be refused until those names are added to permissions.deny.',
+          },
+  );
+
   return checks;
 }
 
@@ -177,6 +222,54 @@ function gather(stateDir: string): RawFacts {
     return out === null ? true : /0x0{8}/.test(out);
   })();
 
+  /**
+   * Asks the CLI what it would actually give a run.
+   *
+   * Against the local engine, so the probe costs no Claude quota — and if the
+   * local engine is not running it returns null rather than guessing. One
+   * `-p "hi"` with the real settings file is the only way to learn this: the
+   * deny list is a claim, and `system/init` is the answer.
+   */
+  const leakedTools = (() => {
+    const settings = join(CONFIG_DIR, 'runner-settings.json');
+    if (!existsSync(settings)) return null;
+
+    const emptyMcp = join(tmpdir(), `cleo-doctor-mcp-${process.pid}.json`);
+    try {
+      writeFileSync(emptyMcp, '{"mcpServers":{}}', 'utf8');
+      const out = execFileSync('claude', [
+        '-p', 'hi', '--output-format', 'stream-json', '--verbose',
+        '--settings', settings, '--strict-mcp-config', '--mcp-config', emptyMcp,
+      ], {
+        encoding: 'utf8', timeout: 30_000, windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: {
+          ...process.env,
+          ANTHROPIC_BASE_URL: process.env['CLEO_LOCAL_SHIM_URL'] ?? 'http://127.0.0.1:11435',
+          ANTHROPIC_AUTH_TOKEN: 'local',
+          ANTHROPIC_MODEL: process.env['CLEO_LOCAL_MODEL'] ?? 'qwen3:14b',
+          ANTHROPIC_SMALL_FAST_MODEL: process.env['CLEO_LOCAL_MODEL'] ?? 'qwen3:14b',
+        },
+      });
+
+      for (const line of out.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const event = JSON.parse(line) as { type?: string; subtype?: string; tools?: unknown };
+          if (event.type === 'system' && event.subtype === 'init') {
+            return Array.isArray(event.tools) ? event.tools.map(String) : [];
+          }
+        } catch { /* not the line we want */ }
+      }
+      return null;
+    } catch {
+      // No CLI, no local engine, or it took too long. Not knowing is amber.
+      return null;
+    } finally {
+      try { rmSync(emptyMcp, { force: true }); } catch { /* it was temporary */ }
+    }
+  })();
+
   return {
     nodeMajor: Number(process.versions.node.split('.')[0]),
     claudeVersion: tryExec('claude', ['--version'])?.split(' ')[0] ?? null,
@@ -187,6 +280,7 @@ function gather(stateDir: string): RawFacts {
     sleepDisabled,
     storageConfigured,
     backupKeyPresent,
+    leakedTools,
   };
 }
 

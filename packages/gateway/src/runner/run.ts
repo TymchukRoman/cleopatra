@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createNdjsonSplitter } from './ndjson.js';
+import { findUnexpectedTools } from './toolset.js';
 import { classifyLine, type RateLimitInfo, type RunUsage } from './events.js';
 import { scrubTranscript, type TranscriptEvent } from './transcript.js';
 
@@ -27,7 +28,28 @@ export const DEFAULT_CAPS: RunCaps = {
   wallClockMs: 5 * 60_000,
 };
 
-export type StoppedBy = 'end' | 'max_turns' | 'max_tokens' | 'timeout' | 'error';
+export type StoppedBy =
+  | 'end' | 'max_turns' | 'max_tokens' | 'timeout' | 'error'
+  /**
+   * The lock did not engage (D-31).
+   *
+   * Detected at `system/init`, which is the first event of the run, so the child
+   * is killed before it has produced a single token. The check already existed
+   * and ran *after* the run finished — correct, and a poor experience: the owner
+   * watched a complete answer stream in and then vanish, because output from a
+   * run with an unexpected tool available is discarded. A refusal that arrives
+   * before the answer is the same security property and an honest one.
+   */
+  | 'toolset'
+  /**
+   * The owner changed their mind.
+   *
+   * `SteerableRun.stop()` set a flag and `shouldStop()` was never consulted by
+   * anything — the socket answered `{accepted: true}` and the run carried on to
+   * completion. A cancel button that does nothing is worse than no cancel
+   * button, so stopping now aborts the child rather than raising an intention.
+   */
+  | 'stopped';
 
 export interface RunResult {
   sessionId: string | null;
@@ -89,7 +111,18 @@ export interface AccumulatorHooks {
  * Shared by the pure path (`consumeStream`, used in tests against fixtures) and
  * the spawning path (`runClaude`), so the two can never drift.
  */
-export function createRunAccumulator(caps: RunCaps, hooks: AccumulatorHooks = {}) {
+export function createRunAccumulator(
+  caps: RunCaps,
+  hooks: AccumulatorHooks = {},
+  /**
+   * The exact tools this profile may have. Anything else at `system/init` kills
+   * the run on the spot.
+   *
+   * Optional so the fixture-driven tests that only care about parsing can leave
+   * it out; `runClaude` always passes it.
+   */
+  declaredTools?: string[],
+) {
   const split = createNdjsonSplitter();
 
   let sessionId: string | null = null;
@@ -115,6 +148,18 @@ export function createRunAccumulator(caps: RunCaps, hooks: AccumulatorHooks = {}
         case 'init':
           sessionId = event.sessionId ?? sessionId;
           effectiveTools = event.tools;
+          /**
+           * Checked here, at the first event, rather than at the end.
+           *
+           * `runner-settings.json` is an enumeration and enumerations rot: CLI
+           * 2.1.241 added a `Workflow` tool the deny list had never heard of,
+           * and it was available to every run. The assertion caught it — after
+           * the answer had streamed to the owner, who then watched it disappear.
+           */
+          if (declaredTools) {
+            const unexpected = findUnexpectedTools(effectiveTools, declaredTools);
+            if (unexpected.length > 0) breach = 'toolset';
+          }
           break;
 
         case 'text_delta':
@@ -212,6 +257,15 @@ export interface RunOptions {
   resumeSessionId?: string;
   /** Tool names to allow. Empty means none — the Phase S default (D-28). */
   allowedTools?: string[];
+  /**
+   * The exact tools this run may have, checked against what the CLI reports.
+   *
+   * Distinct from `allowedTools`, which is an argument the CLI takes and which
+   * Phase S found does not actually remove anything. This is the *assertion*:
+   * anything at `system/init` that is not in here kills the run before it has
+   * produced a token (`toolset`).
+   */
+  declaredTools?: string[];
   /** Path to a settings JSON whose permissions.deny removes every native tool. */
   settingsPath?: string;
   /** Path to an MCP config. With --strict-mcp-config this excludes host servers. */
@@ -223,6 +277,14 @@ export interface RunOptions {
   cwd?: string;
   /** Override the `claude` binary path. Defaults to PATH lookup. */
   binary?: string;
+  /**
+   * Aborts the run and kills the child.
+   *
+   * Whatever it produced before the abort is kept and returned — a stopped run
+   * that throws away its half-written answer punishes the owner twice for
+   * changing their mind (jobs/steering.ts makes the same argument).
+   */
+  signal?: AbortSignal;
   /**
    * Environment overlaid on the child, from the run's engine profile (D-42).
    *
@@ -336,7 +398,7 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
       onDelta: opts.onDelta ?? ((): void => {}),
       onStep: opts.onStep ?? ((): void => {}),
       onTranscript: opts.onTranscript ?? ((): void => {}),
-    });
+    }, opts.declaredTools);
     // shell:false deliberately. `claude` is a native executable, and spawning
     // through cmd.exe mangles any argument containing spaces or quotes — which
     // silently corrupted the first round of Phase S fixtures.
@@ -359,6 +421,13 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
     };
 
     const timer = setTimeout(() => kill('timeout'), caps.wallClockMs);
+
+    // Already aborted before the child got going — kill it on the next tick so
+    // `settled` and the listener wiring below are both in place.
+    if (opts.signal) {
+      if (opts.signal.aborted) queueMicrotask(() => kill('stopped'));
+      else opts.signal.addEventListener('abort', () => kill('stopped'), { once: true });
+    }
 
     // Without this, a child that dies before emitting any JSON fails silently —
     // the caller sees zero turns, zero tokens, and no reason why.

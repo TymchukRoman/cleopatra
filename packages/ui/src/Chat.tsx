@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { speak, speechSupported, stopSpeaking } from './speech.js';
 import { conversations as api, type Conversation } from './api.js';
+import { Markdown } from './Markdown.js';
 import { Transcript, type TranscriptEvent } from './Transcript.js';
 import { ChatOptions } from './ChatOptions.js';
 import { takeHandoff } from './palette-actions.js';
@@ -75,23 +76,44 @@ export function Chat({ engineReady, conversationId }: {
   const endRef = useRef<HTMLDivElement | null>(null);
   /** Read inside socket callbacks, which close over the first render's state. */
   const activeRef = useRef<string | null>(conversationId);
+  /**
+   * What was last sent, so cancelling can put it back in the box.
+   *
+   * The whole reason to cancel is usually that the prompt was wrong — handing it
+   * back to be edited is the point, and retyping it is the thing being avoided.
+   */
+  const lastSentRef = useRef('');
 
   function refreshList(): void {
     void api.list().then(({ conversations }) => setList(conversations)).catch(() => {});
   }
 
   /**
+   * The list, loaded on mount — unconditionally (issue 1).
+   *
+   * This used to live inside the effect below, behind `if (conversationId)
+   * return`, and the sidebar was empty every time. The reason is two floors up:
+   * `Shell` keys its ErrorBoundary on `${view}/${routeId}`, so navigating from
+   * `#/chat` to `#/chat/<id>` **remounts this component**. The mount that had no
+   * id fetched the list and then navigated; the mount that resulted had an id,
+   * took the early return, and never fetched anything.
+   *
+   * Which is to say the auto-open worked and destroyed its own evidence. Loading
+   * the list is not conditional on anything, so it is no longer written as
+   * though it were.
+   */
+  useEffect(() => { refreshList(); }, []);
+
+  /**
    * Open the most recent conversation when none is named.
    *
    * Landing on `#/chat` after a reload used to show "Nothing said yet" beside a
-   * sidebar full of conversations — the transcript was kept and then not shown,
-   * which looks exactly like the bug that was just fixed. Every chat application
-   * resumes where you were; this is that.
+   * sidebar full of conversations — the transcript was kept and then not shown.
+   * Every chat application resumes where you were; this is that.
    */
   useEffect(() => {
     if (conversationId) return;
     void api.list().then(({ conversations }) => {
-      setList(conversations);
       const latest = conversations[0];
       if (latest) go('chat', latest.id);
     }).catch(() => {});
@@ -252,7 +274,7 @@ export function Chat({ engineReady, conversationId }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [link]);
 
-  function send(e: React.FormEvent): void {
+  function send(e: React.FormEvent | React.KeyboardEvent): void {
     e.preventDefault();
     const text = draft.trim();
     if (!text || busy || !socketRef.current) return;
@@ -273,9 +295,24 @@ export function Chat({ engineReady, conversationId }: {
       // for one hard question without the thread staying expensive afterwards.
       ...(Object.keys(optionsRef.current).length > 0 ? { options: optionsRef.current } : {}),
     }));
+    lastSentRef.current = text;
     setDraft('');
     setBusy(true);
     setDoing('Starting');
+  }
+
+  /**
+   * Stop generating, and hand the prompt back (issue 2).
+   *
+   * The gateway kills the child and keeps whatever it had written — a stopped
+   * run that discarded its half-written answer would punish you twice for
+   * changing your mind. The prompt goes back in the box because wanting to edit
+   * it is nearly always *why* you pressed stop.
+   */
+  function cancel(): void {
+    socketRef.current?.send(JSON.stringify({ stop: true }));
+    setDraft((current) => current || lastSentRef.current);
+    setDoing('Stopping');
   }
 
   function toggleSpeak(index: number, text: string): void {
@@ -357,7 +394,17 @@ export function Chat({ engineReady, conversationId }: {
               {m.role === 'cleopatra' && m.transcript && (
                 <Transcript events={m.transcript} showText={false} />
               )}
-              {m.text && <div className="chat-msg__text">{m.text}</div>}
+              {/*
+                * Her answers are markdown; yours are what you typed.
+                *
+                * Rendering the owner's own message through the parser would
+                * reinterpret their asterisks and swallow their indentation —
+                * what they typed is what they meant.
+                */}
+              {m.text && (m.role === 'cleopatra'
+                ? <div className="chat-msg__text"><Markdown text={m.text} /></div>
+                : <div className="chat-msg__text chat-msg__text--plain">{m.text}</div>
+              )}
               {m.meta && <div className="chat-meta">{m.meta}</div>}
               {m.role === 'cleopatra' && m.text && speechSupported() && (
                 <button
@@ -389,24 +436,54 @@ export function Chat({ engineReady, conversationId }: {
         />
 
         <form className="chat-compose" onSubmit={send}>
-          <input
-            className="clp-input"
-            type="text"
+          {/*
+            * A textarea, not an input (issue 2).
+            *
+            * An input cannot hold a newline at all, so a multi-line prompt —
+            * a snippet, a list of three things — had to be typed as one run-on
+            * line. Enter sends because that is what a chat box does; Shift+Enter
+            * inserts the newline, which is the convention everywhere that has
+            * both.
+            */}
+          <textarea
+            className="clp-input chat-compose__box"
+            rows={1}
             value={draft}
             placeholder={
               link === 'lost' ? 'Disconnected — reload to sign in again'
                 : link === 'connecting' ? 'Connecting…'
-                : engineReady ? 'Say something…' : 'Connect Claude first'
+                : engineReady ? 'Say something… (Shift+Enter for a new line)' : 'Connect Claude first'
             }
             aria-label="Message"
             disabled={!engineReady || link !== 'open'}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              // Grows with the text and stops at a third of the window, so a
+              // long paste does not push the conversation off the screen.
+              const box = e.currentTarget;
+              box.style.height = 'auto';
+              box.style.height = `${Math.min(box.scrollHeight, window.innerHeight / 3)}px`;
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey) return;
+              // A composition in progress — an IME candidate window — takes
+              // Enter for itself. Sending here would eat the character.
+              if (e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              if (draft.trim() && !busy) send(e);
+            }}
           />
-          <button className="clp-btn clp-btn--primary clp-btn--md" type="submit"
-            disabled={!draft.trim() || busy || !engineReady || link !== 'open'}
-          >
-            {busy ? 'Thinking…' : link === 'lost' ? 'Disconnected' : 'Send'}
-          </button>
+          {busy ? (
+            <button className="clp-btn clp-btn--secondary clp-btn--md" type="button" onClick={cancel}>
+              Stop
+            </button>
+          ) : (
+            <button className="clp-btn clp-btn--primary clp-btn--md" type="submit"
+              disabled={!draft.trim() || !engineReady || link !== 'open'}
+            >
+              {link === 'lost' ? 'Disconnected' : 'Send'}
+            </button>
+          )}
           {link === 'lost' && (
             <button className="clp-btn clp-btn--secondary clp-btn--md" type="button" onClick={() => window.location.reload()}>
               Reload

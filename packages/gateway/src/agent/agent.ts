@@ -201,6 +201,9 @@ export class Agent {
   /** Live runs, so `/status` can answer and a note can be left for one. */
   private readonly running = new Map<string, SteerableRun>();
 
+  /** How a live run is killed. Cleared with the run in the same `finally`. */
+  private readonly aborts = new Map<string, AbortController>();
+
   /**
    * Provider health (Blueprint §7).
    *
@@ -264,10 +267,20 @@ export class Agent {
     return true;
   }
 
+  /**
+   * Stops a running turn, for real.
+   *
+   * `SteerableRun.stop()` set a flag that `shouldStop()` exposed and *nothing
+   * consulted* — the websocket replied `{accepted: true}` and the run went on to
+   * finish. The flag is still set, because the steering tests are about it and
+   * a turn boundary is the right place to notice a stop that arrives between
+   * calls; what is new is that the child process is actually killed.
+   */
   stop(taskId: string): boolean {
     const run = this.running.get(taskId);
     if (!run) return false;
     run.stop();
+    this.aborts.get(taskId)?.abort();
     return true;
   }
 
@@ -404,6 +417,9 @@ export class Agent {
     })), 'utf8');
 
     const steerable = new SteerableRun(req.taskId);
+    // Held beside the run so `stop()` can reach it; both are cleared together.
+    const abort = new AbortController();
+    this.aborts.set(req.taskId, abort);
     steerable.recordStep(`Thinking (${model}, ${effort})`);
     this.running.set(req.taskId, steerable);
 
@@ -414,6 +430,11 @@ export class Agent {
         model,
         effort,
         allowedTools: declared,
+        // The assertion, moved to the front of the run: an unexpected tool at
+        // `system/init` kills the child before it produces a token, rather than
+        // after the owner has watched a complete answer arrive (D-31).
+        declaredTools: declared,
+        signal: abort.signal,
         settingsPath: deps.runnerSettings,
         mcpConfigPath,
         cwd: WORKSPACE_DIR,
@@ -432,7 +453,14 @@ export class Agent {
         onTranscript: (event) => req.onTranscript?.(event),
       });
 
-      // Verify the lock engaged before trusting a single byte of the output.
+      /**
+       * Verify the lock engaged before trusting a single byte of the output.
+       *
+       * Still here, and still throwing, even though the accumulator now kills
+       * the run at `system/init`. That check is an optimisation for the owner's
+       * experience; this one is the security control, and a control that only
+       * runs when another piece of code remembered to call it is not one.
+       */
       assertToolsetSafe(result.effectiveTools, declared);
       deps.governor.observe(result.rateLimit ?? {
         status: 'allowed', resetsAt: null, rateLimitType: 'unknown', isUsingOverage: false,
@@ -512,6 +540,7 @@ export class Agent {
       // A token that outlives its run is a standing key (bridge.ts).
       deps.grants.revoke(grant.token);
       this.running.delete(req.taskId);
+      this.aborts.delete(req.taskId);
       rmSync(runDir, { recursive: true, force: true });
     }
   }

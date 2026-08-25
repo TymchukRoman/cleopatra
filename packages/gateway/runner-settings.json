@@ -49,7 +49,12 @@
       "KillShell",
       "SlashCommand",
       "ExitPlanMode",
-      "EnterPlanMode"
+      "EnterPlanMode",
+      "Workflow",
+      "WorkflowCreate",
+      "WorkflowRun",
+      "Explore",
+      "Plan"
     ]
   },
   "hooks": {},
