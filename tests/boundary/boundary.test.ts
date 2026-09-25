@@ -3,6 +3,11 @@ import { z } from 'zod';
 import { PROFILES, ToolRegistry, ToolNotAvailable, type ProfileName } from '../../packages/gateway/src/mcp/tools.js';
 import { defineExtract, crossBoundary, TaintError, UnboundedField } from '../../packages/gateway/src/mcp/extract.js';
 import { assertToolsetSafe, ToolsetViolation } from '../../packages/gateway/src/runner/toolset.js';
+import { validateWorkflow, untrustedNodes } from '../../packages/shared/src/workflow.js';
+import { Store } from '../../packages/gateway/src/store/store.js';
+import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from '../../packages/gateway/src/tiers/approvals.js';
+import { EndpointBook } from '../../packages/gateway/src/mcp/endpoints.js';
+import { GrantBook, payloadHash } from '../../packages/gateway/src/workflows/grants.js';
 
 /**
  * THE BOUNDARY SUITE — the Phase 1 gate.
@@ -110,5 +115,52 @@ describe('the runner refuses a run whose toolset was not what we asked for', () 
 
   it('accepts exactly the declared gateway tools', () => {
     expect(() => assertToolsetSafe(['mcp__cleo__fetch_page'], ['mcp__cleo__fetch_page'])).not.toThrow();
+  });
+});
+
+describe('workflows cannot carry untrusted content to the host (D-149)', () => {
+  const start = { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } };
+  const http = { id: 'fetch', kind: 'http', label: 'f', position: { x: 0, y: 0 }, params: { endpoint: 'api' } };
+  const web = { id: 'web', kind: 'prompt', label: 'w', position: { x: 0, y: 0 }, params: { profile: 'web', prompt: 'read' } };
+  const edges = (...ids: string[]) => ids.slice(1).map((to, i) => ({ from: ids[i]!, port: 'out', to }));
+
+  it('statically: a shell node reading an http or web-prompt output is refused', () => {
+    for (const source of [http, web]) {
+      const shell = { id: 's', kind: 'shell', label: 's', position: { x: 0, y: 0 }, params: { language: 'cmd', script: `echo {{ nodes.${source.id}.output }}` } };
+      const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, source, shell], edges: edges('start', source.id, 's') });
+      expect(v.ok, source.id).toBe(false);
+      expect(v.problems.some((p) => p.node === 's' && p.message.includes('came from outside'))).toBe(true);
+    }
+  });
+
+  it('statically: the taint follows a script, and a host prompt is refused the same way', () => {
+    const script = { id: 'parse', kind: 'script', label: 'p', position: { x: 0, y: 0 }, params: { language: 'python', code: 'x', files: { raw: '{{ nodes.fetch.output }}' } } };
+    const host = { id: 'h', kind: 'prompt', label: 'h', position: { x: 0, y: 0 }, params: { profile: 'host', prompt: 'use {{ nodes.parse.output }}' } };
+    const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, http, script, host], edges: edges('start', 'fetch', 'parse', 'h') });
+    expect(v.ok).toBe(false);
+    expect(v.problems.some((p) => p.node === 'h' && p.message.includes('came from outside'))).toBe(true);
+    const clean = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, http, script], edges: edges('start', 'fetch', 'parse') });
+    expect(untrustedNodes(clean.workflow!).has('parse')).toBe(true);
+  });
+
+  it('a workflow_step grant licenses one hash and nothing else', () => {
+    const store = Store.open(':memory:');
+    const approvals = new ApprovalBook(store, { ttlWakingMs: DEFAULT_APPROVAL_TTL_MS });
+    const grants = new GrantBook({ store: store.workflows, approvals, endpoints: new EndpointBook(store), workspace: 'C:\\ws', onApprovalRaised: () => {} });
+    const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, { id: 's', kind: 'shell', label: 's', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'npm install a' } }], edges: edges('start', 's') });
+    const [ap] = grants.reconcile(v.workflow!, grants.needs(v.workflow!, v.staticPayloads));
+    grants.decided(approvals.approve(ap!.id));
+    expect(grants.granted('demo', 's', payloadHash('shell', 'npm install a'))).toBe(ap!.id);
+    expect(grants.granted('demo', 's', payloadHash('shell', 'npm install a && whoami'))).toBeNull();
+    expect(grants.granted('demo', 'other', payloadHash('shell', 'npm install a'))).toBeNull();
+  });
+
+  it('no untrusted-reading profile can reach a workflow tool', () => {
+    for (const [name, p] of profiles) {
+      if (!p.readsUntrusted) continue;
+      for (const tool of ['create_workflow', 'run_workflow', 'workflow_schema', 'list_workflows']) {
+        expect(p.tools, `profile "${name}" exposes ${tool}`).not.toContain(tool);
+      }
+    }
   });
 });
