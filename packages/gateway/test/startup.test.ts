@@ -85,12 +85,25 @@ describe('the startup script', () => {
   });
 });
 
+describe('the exit code', () => {
+  it('is the gateway exit code, said explicitly at the end of the script', () => {
+    // Round 2: a refused start must not look like a clean one.
+    const script = startupScript({
+      stateDir: String.raw`C:\state`,
+      entrypoint: String.raw`C:\cleo\dist\cli\index.js`,
+      nodePath: String.raw`C:\node\node.exe`,
+    });
+    const lines = script.split(/\r\n/).filter((l) => l.trim() !== '');
+    expect(lines[lines.length - 1]).toBe('exit /b %ERRORLEVEL%');
+  });
+});
+
 describe('the hidden launcher', () => {
   const vbs = hiddenLauncher(String.raw`C:\state\cleopatra-start.cmd`);
 
   it('runs the script with no window', () => {
     // 0 is the window style. This is the only reason the file exists.
-    expect(vbs).toMatch(/\.Run\s+.*,\s*0\s*,/);
+    expect(vbs).toMatch(/\.Run[\s(]+.*,\s*0\s*,/);
   });
 
   it('waits for the script rather than returning immediately', () => {
@@ -100,7 +113,16 @@ describe('the hidden launcher', () => {
      * running — which means restart-on-failure watches a process that already
      * exited successfully and never fires.
      */
-    expect(vbs).toMatch(/\.Run\s+.*,\s*0\s*,\s*True/);
+    expect(vbs).toMatch(/\.Run[\s(]+.*,\s*0\s*,\s*True/);
+  });
+
+  it('hands the script exit code on to Task Scheduler', () => {
+    /**
+     * Round 2. The Run result was thrown away, so wscript always ended with 0
+     * and Last Run Result said a refused start had succeeded. The code is
+     * what the task is judged by.
+     */
+    expect(vbs).toMatch(/WScript\.Quit\s+shell\.Run\(/);
   });
 });
 
