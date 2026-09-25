@@ -98,3 +98,13 @@ describe('routing', () => {
     expect(chooseProfile('run the imagegen workflow with prompt a cat', null)).toBe('host-work');
   });
 });
+
+describe('creating rather than replacing (final review, Important 6)', () => {
+  it('create_workflow never replaces a workflow that exists', async () => {
+    await registry.invoke('create_workflow', { spec, why: 'first' }, ctx);
+    const out = await registry.invoke('create_workflow', { spec: { ...spec, description: 'replaced' }, why: 'again' }, ctx) as { created: boolean; problems: string[] };
+    expect(out.created).toBe(false);
+    expect(out.problems.join(' ')).toContain('already exists');
+    expect(book.get('demo')?.workflow.description).toBe('x');
+  });
+});

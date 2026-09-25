@@ -90,7 +90,7 @@ export function WorkflowsView(): ReactElement {
           onDuplicate={(name) => void act(async () => {
             const stored = await api.get(name);
             const copy = { ...stored.workflow, name: `${name}-copy`.slice(0, 40) };
-            await api.put(copy.name, copy);
+            await api.put(copy.name, copy, true);
           }, `${name} duplicated.`)}
           onDelete={(name) => {
             if (window.confirm(`Delete the workflow "${name}"? Its runs and its schedule go with it.`)) {

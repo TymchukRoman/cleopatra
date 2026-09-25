@@ -49,13 +49,14 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
 
   app.put('/api/workflows/:name', async (req, reply) => {
     const { name } = req.params as { name: string };
-    const body = req.body as { spec?: unknown; source?: unknown } | undefined;
+    const body = req.body as { spec?: unknown; source?: unknown; create?: unknown } | undefined;
     const spec = body?.spec as { name?: unknown } | undefined;
     if (!WORKFLOW_NAME.test(name) || spec?.name !== name) {
       return reply.code(400).send({ error: 'The name in the address and the name in the spec must agree.', problems: [] });
     }
     const source = body?.source === 'cli' ? 'cli' : body?.source === 'chat' ? 'chat' : 'ui';
-    const out = book.save(spec, source);
+    const out = book.save(spec, source, { create: body?.create === true });
+    if (!out.ok && out.taken) return reply.code(409).send({ error: `A workflow called "${name}" already exists.`, problems: out.problems });
     if (!out.ok) return reply.code(400).send({ error: 'That workflow has problems.', problems: out.problems });
     for (const approval of out.approvals) void deps.approvalFlow.deliver(approval.id);
     return { workflow: out.workflow, version: out.version, approvals: out.approvals, grants: out.grants };

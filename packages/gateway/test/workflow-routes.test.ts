@@ -126,3 +126,14 @@ describe('the operator token on the wire', () => {
     expect([401, 403]).toContain((await operator('POST', '/api/mcp/tools', {})).status);
   });
 });
+
+describe('creating rather than replacing (final review, Important 6)', () => {
+  it('put with create refuses a name that exists with 409 and changes nothing', async () => {
+    await session('PUT', '/api/workflows/demo', { spec: spec() });
+    const again = await session('PUT', '/api/workflows/demo', { spec: spec({ description: 'Replaced.' }), create: true });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: 'A workflow called "demo" already exists.' });
+    const got = await (await session('GET', '/api/workflows/demo')).json() as { workflow: { description: string }; version: number };
+    expect(got).toMatchObject({ workflow: { description: 'A demo.' }, version: 1 });
+  });
+});

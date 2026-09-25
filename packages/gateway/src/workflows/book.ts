@@ -18,7 +18,7 @@ import type { GrantBook } from './grants.js';
  */
 
 export type SaveResult =
-  | { ok: false; problems: Problem[] }
+  | { ok: false; problems: Problem[]; taken?: true }
   | { ok: true; workflow: Workflow; version: number; approvals: Approval[]; grants: { pending: string[]; refused: string[] } };
 
 export interface StoredWorkflow {
@@ -75,10 +75,20 @@ export function describeTrigger(w: Workflow): string {
 export class WorkflowBook {
   constructor(private readonly deps: WorkflowBookDeps) {}
 
-  save(raw: unknown, source: 'ui' | 'chat' | 'cli'): SaveResult {
+  /**
+   * `create` refuses a name that is already taken. Save is otherwise an
+   * upsert, and "New workflow" with a familiar name replaced the old one
+   * without a word — there is no version history to get it back from.
+   */
+  save(raw: unknown, source: 'ui' | 'chat' | 'cli', opts: { create?: boolean } = {}): SaveResult {
     const v = validateWorkflow(raw);
     if (!v.ok || !v.workflow) return { ok: false, problems: v.problems };
     const w = v.workflow;
+
+    if (opts.create && this.deps.store.get(w.name)) {
+      return { ok: false, taken: true, problems: [{ node: null, field: 'name',
+        message: `A workflow called "${w.name}" already exists. Open it to change it, or pick another name.` }] };
+    }
 
     const problems = this.bindingProblems(w);
     if (problems.length > 0) return { ok: false, problems };

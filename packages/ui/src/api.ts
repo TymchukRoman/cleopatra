@@ -1175,9 +1175,10 @@ export interface StoredWorkflowView {
 export const workflows = {
   list: () => json<{ workflows: WorkflowSummary[] }>('/api/workflows'),
   get: (name: string) => json<StoredWorkflowView>(`/api/workflows/${name}`),
-  put: (name: string, spec: unknown) =>
+  /** `create` refuses a name that is taken (409) rather than replacing what is there. */
+  put: (name: string, spec: unknown, create = false) =>
     json<{ workflow: import('@cleo/shared').Workflow; version: number; approvals: { id: string; payload: { node?: string } }[]; grants: { pending: string[]; refused: string[] } }>(
-      `/api/workflows/${name}`, { method: 'PUT', body: JSON.stringify({ spec, source: 'ui' }) }),
+      `/api/workflows/${name}`, { method: 'PUT', body: JSON.stringify({ spec, source: 'ui', ...(create ? { create: true } : {}) }) }),
   remove: (name: string) => json<{ ok: true }>(`/api/workflows/${name}`, { method: 'DELETE' }),
   validate: (spec: unknown) => json<{ problems: WorkflowProblem[]; approvalsNeeded: string[] }>('/api/workflows/validate', { method: 'POST', body: JSON.stringify({ spec }) }),
   run: (name: string, args: Record<string, string>) => json<{ run: RunView; activityId: string }>(`/api/workflows/${name}/run`, { method: 'POST', body: JSON.stringify({ args }) }),

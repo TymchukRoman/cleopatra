@@ -80,7 +80,9 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
       why: z.string().min(1).max(400).describe('Why this is worth keeping. The owner reads this.'),
     }),
     run: async ({ spec, why }) => {
-      const out = book.save(spec, 'chat');
+      // Create, never replace: the owner changes a workflow they have on its
+      // own screen, and a model with a familiar name in mind must not undo it.
+      const out = book.save(spec, 'chat', { create: true });
       if (!out.ok) {
         return { created: false, problems: out.problems.map((p) => (p.node ? `Node ${p.node}: ${p.message}` : p.message)) };
       }

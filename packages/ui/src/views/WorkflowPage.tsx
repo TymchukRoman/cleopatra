@@ -170,7 +170,7 @@ export function WorkflowPage({ name }: { name: string }): ReactElement {
     if (!draft) return;
     setSaving(true); setNote(null);
     try {
-      const out = await api.put(draft.name, draft);
+      const out = await api.put(draft.name, draft, isNew);
       setServerProblems([]);
       const nodes = out.approvals.map((a) => a.payload.node ?? '?');
       setNote(nodes.length > 0 ? `Saved. ${nodes.length} step${nodes.length === 1 ? '' : 's'} need${nodes.length === 1 ? 's' : ''} your approval: ${nodes.join(', ')}.` : 'Saved.');
