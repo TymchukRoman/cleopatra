@@ -34,6 +34,8 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 311 | Concurrent branches in a run | feature | open | D-149, not built; one node at a time |
 | 312 | Workflow version history, reusing `custom_job_versions`' shape | feature | open | D-149, not built |
 | 313 | The pc-temperature template's sensor line has not been run on this machine | check | open | D-149; WMI thermal zone may need a vendor tool |
+| 314 | The branch review's seven findings: the wall clock and Stop did not reach a running node, file inputs were never decoded, a resume read 8 KB-truncated outputs, condition and artifact references went unchecked at save, a new workflow silently replaced an existing one, a scheduled run that parked was booked as a failure | gap | done | D-149; all seven fixed on the same branch, each with a test that failed first |
+| 315 | The same review's sixteen minor findings (no BOM on `.ps1`, the running pulse rarely fires, no polling while awaiting approval, `wf-` not reserved in the job book, stale D-49 comments, an artifact's `from` not tainted, and the rest) | polish | open | D-149; the full list is in the branch's final report |
 
 ## Removed — 2026-09-25 (D-148)
 

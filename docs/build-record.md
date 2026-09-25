@@ -115,6 +115,20 @@ test helper that always sent `content-type: application/json` made every
 bodyless DELETE and POST look like a broken route. The header travels with a
 body or not at all (D-149).
 
+**A ceiling checked between steps is not a ceiling.** The wall clock was
+tested after each node returned, so a one-minute clock over a node with an
+hour's timeout ran the hour; Stop had the same shape, reaching only the two
+runners that happened to listen. The fresh review caught both. The deadline
+is now a timer that aborts the run's signal, the walk races every runner
+against that signal, and the signal reaches `execFile` and the container —
+a run settles even when a runner ignores it (D-149).
+
+**What the row keeps is what a resume reloads.** The run row keeps the first
+8 KB of each output, with the rest in the run directory; a resume that
+rebuilt its results from the row handed every later template the 8 KB,
+silently. Anything that trims for storage needs the untrimmed path on the
+way back in (D-149).
+
 **The fail-closed toolset assertion caught a real leak.** Four CLI tools that no
 capture contained and no deny list had named. The check that seemed paranoid was
 the one that paid.
