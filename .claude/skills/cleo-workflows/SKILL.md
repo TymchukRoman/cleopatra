@@ -1,0 +1,45 @@
+---
+name: cleo-workflows
+description: >-
+  Author, validate and save a Cleopatra workflow from a terminal — a graph of
+  typed nodes that runs on this PC. Use when asked to "make a workflow",
+  "automate X on my PC with cleo", or to run one with arguments. Do NOT use
+  for repository work or for prompts; a workflow is a program, not a chat.
+---
+
+# Cleopatra workflows from a terminal
+
+The gateway must be running (`cleo start --detach`). Everything below talks
+to it through `cleo workflow`, which uses the operator token in the state
+directory — loopback only, workflow routes only.
+
+## Author
+
+1. `cleo workflow schema` prints the JSON schema. Read it once.
+2. Write `<name>.json`: `name`, `description`, `inputs`, `nodes`, `edges`.
+   - Exactly one `start` node; every other node reachable from it by edges.
+   - Ports: `out`; `if` has `true`/`false`; `repeat` has `each` (the body,
+     once per pass) and `done`.
+   - Templates are references only: `{{ inputs.x }}`, `{{ nodes.<id>.output }}`,
+     `{{ nodes.<repeat>.outputs }}`, `{{ now }}`. No functions.
+3. `cleo workflow validate <name>.json` — fix every problem it names.
+4. `cleo workflow put <name>.json` — saves. It lists the steps that need the
+   owner's approval; tell them, and do not claim it can run until they decide.
+
+## The rules the validator enforces
+
+- **Trust.** `http` nodes and `prompt` nodes with `web`/`sandbox` produce
+  untrusted output; a `script` or `tool` reading one does too. A `shell` node
+  or a `host` prompt may never reference an untrusted value. This is
+  invariant 1 of the product and the save is refused.
+- **Approval.** A dangerous script whose text is fixed is approved once when
+  saved. A script with a template in it is approved at run time and the run
+  waits. A node inside a `repeat` cannot wait — keep its text static.
+- **Schedule.** On the start node: `"trigger": {"kind":"schedule","expression":"0 9 * * 1"}`.
+  Every required input then needs a default.
+
+## Run
+
+`cleo run <name> --input value …` streams nodes as they settle. Exit 0 done,
+3 failed or blocked, 4 waiting for approval with `--no-wait`.
+`cleo workflow runs <name>` lists what it did before.

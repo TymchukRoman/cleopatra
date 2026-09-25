@@ -135,6 +135,10 @@ rather than belt-and-braces. (→ Decisions D-01, D-02; Tech-stack §1)
   chat ("every Monday 8:00, summarize AI news from my feeds"), confirmed back as a
   structured job you can list/edit/pause — the Gemini Scheduled Actions / ChatGPT
   pattern. Loose time windows ("morning") beat exact times for non-urgent jobs.
+- **Workflows.** A graph of typed nodes — host script, sandboxed script, tool,
+  prompt, endpoint, notify, file, wait, repeat, if — run from the CLI, the
+  dashboard, a schedule or chat, with tier-3 nodes approved once on save for
+  their exact text. (→ Decisions D-149)
 - **Feedback-curated briefings.** ChatGPT Pulse's best idea before it was folded
   into Tasks: end each digest with "want more/less of this tomorrow?" and thumbs
   signals that actually adjust the next run. A briefing that doesn't learn becomes
@@ -151,36 +155,23 @@ rather than belt-and-braces. (→ Decisions D-01, D-02; Tech-stack §1)
 ## 4. Memory & context — what makes it *yours*
 
 - **Efficiency as a hard requirement.** Cleopatra assembles the *smallest* context
-  that answers the task: retrieve relevant slices, never whole stores; summarize
-  aggressively at every boundary (session → episodic, episodic → durable); enforce
-  per-store size budgets with scheduled compaction; and log context size per task so
-  bloat is visible. Memory quality is measured in signal per token, not volume.
-  (→ Concerns §9, §11)
-- **Standing profile.** A human-edited file the agent always sees: who you are,
-  preferences, writing voice, standing rules ("never schedule before 10:00"). You write
-  it; the agent only reads it. (→ Concerns §9)
+  that answers the task, enforces a per-task-type budget with the pinned pieces
+  surviving compaction, and logs context size per task so bloat is visible.
+  Context quality is measured in signal per token, not volume. (→ Concerns §9, §11)
+- **Skills are the standing instructions.** Markdown playbooks under
+  `<state>/skills/`, written by you and loaded by profile; the agent reads them
+  and cannot write them. (→ §6; Concerns §9)
 - **Session model.** Per-conversation isolated sessions with continuity across
-  turns (capture/resume session IDs); a long-running "main" session for DM small talk,
-  fresh sessions for jobs. Auto-expire and summarize idle sessions to control cost.
-- **Learned-preferences store, review-gated.** The agent may *propose* memory
-  writes ("noted: you prefer aisle seats — save?"); they land only after your approval.
-  This one gate prevents both junk-memory drift and memory-poisoning attacks.
-  (→ Concerns §2, §9)
-- **Time awareness.** Timestamp every message in context; give the agent "now",
-  your timezone, and elapsed-time hints so it understands delays and daily rhythm.
-- **Episodic recall.** Searchable archive of past tasks and conversations
-  ("what did we decide about the server move?") — full-text search is enough; embeddings
-  are optional polish.
-- **Self-maintaining memory ("dreaming").** Anthropic's Managed Agents formalized
-  what home-builders were hand-rolling: a scheduled offline job that reviews recent
-  session transcripts and memory stores, extracts patterns (recurring mistakes,
-  workflows that keep recurring, stable preferences), and rewrites memory to stay
-  high-signal — with a toggle between auto-apply and review-before-landing. For a
-  personal build: a weekly "dream" job whose diff you approve in chat. Keep the review
-  gate; unreviewed self-writes are also a poisoning path. Because memory documents
-  are plaintext files under git (§1), that diff is a **literal git diff** with real
-  history behind it — the review surface comes for free rather than being
-  reimplemented. (→ Concerns §2, §9; Decisions D-06)
+  turns (capture/resume session IDs); fresh sessions for jobs. Idle sessions
+  expire.
+- **Time awareness.** Timestamp every turn; give the agent "now", your timezone,
+  and elapsed-time hints so it understands delays and daily rhythm.
+- **Episodic recall.** A searchable archive of what she said in past tasks and
+  conversations, reached through the `recall` tool — full-text search is enough.
+- **No agent-written durable memory (D-148).** The review-gated preference store,
+  the standing profile the agent read, the weekly "dreaming" consolidation and the
+  fact graph were built and then removed: low use, and a memory-poisoning path
+  that no longer needs guarding because it no longer exists. (→ Concerns §2, §9)
 
 ---
 
@@ -347,8 +338,8 @@ has no host-execution tool bound to it *at all*. (→ Concerns §7; Decisions D-
   laptop from anywhere over WireGuard, with nothing publicly exposed. UI auth and
   origin checks still apply — "it's on my tailnet" is the same bad argument as "it's
   on localhost". (→ Decisions D-27; Concerns §6)
-- **Control UI (localhost/VPN-only).** Sessions, task history with cost, memory
-  browser/editor, config, log tail, approval queue. Behind auth even locally.
+- **Control UI (localhost/VPN-only).** Sessions, the activity record with cost,
+  config, log tail, approval queue. Behind auth even locally.
   (→ Concerns §6, §13)
 - **Onboarding wizard — the front door, not an afterthought.** Because Cleopatra
   starts with nothing configured, the wizard *is* the first thing you see. One
@@ -388,11 +379,15 @@ has no host-execution tool bound to it *at all*. (→ Concerns §7; Decisions D-
 - **Multi-user service on your subscription.** Friends get their own accounts; anything
   shared belongs on an API key. (→ Concerns §17)
 - **Browser with your real logged-in profile / password manager.** (→ §5 above)
-- **Unreviewed memory self-writes.** (→ §4 above)
+- **Agent-written durable memory**, reviewed or not. (→ §4 above; Decisions D-148)
 - **Email, in any form.** Not deferred — cut. Reading, drafting, sending, and push
   triggers are all out of scope. (→ Decisions D-12)
-- **Voice input.** No microphone, no wake word, no speech-to-text, no outbound
-  calls. She speaks; she does not listen. (→ Decisions D-23)
+- **Ambient voice input.** No microphone, no wake word, no listening in a room,
+  no outbound calls, and no speech-originated approval. (→ Decisions D-23)
+  **Not** a voice *note*: one sent to Telegram or Discord is transcribed locally
+  and treated as the message body, which D-35 settled explicitly. This entry
+  read "no speech-to-text" for some time and was simply out of date — the code
+  was written, and the contradiction was in the wording here. (→ Decisions D-35)
 - **GUI automation.** No synthetic clicks, no keystroke injection, no UIAutomation
   or AutoHotkey. If an action cannot be expressed as a command line, she cannot do
   it — because a payload a human cannot read exactly is a payload they cannot
@@ -528,10 +523,10 @@ before anything crosses it. *Gate:* injection suite passes; **boundary suite pas
 — no path exists by which raw fetched text reaches a host-capable run; canary secret
 planted and monitored. (→ Concerns §2, §15; Tech-stack §10)
 
-**Phase 2 — memory & continuity:** standing profile, session resume, time awareness,
-review-gated preference store, episodic search, the weekly "dreaming" consolidation
-job as a git diff you approve, quarantined untrusted namespace, and the
-context-efficiency budgets of §4. *Gate:* context-size logging shows stable, bounded
+**Phase 2 — memory & continuity:** session resume, time awareness, episodic
+recall and the context-efficiency budgets of §4. (The standing profile, the
+review-gated preference store and the "dreaming" job were built here and later
+removed — Decisions D-148.) *Gate:* context-size logging shows stable, bounded
 per-task token use; restore-from-clone verified end to end.
 
 **Phase 3 — hands, gated:** the tier engine and the cartouche, in both channels and
@@ -550,7 +545,7 @@ the quota accounting rather than hiding inside a task's total.
 
 **Phase 5 — surface completion:** Control UI to the full spec in
 `cleopatra-design-requirements.md` — Home with the presence orb and the neon system,
-both themes, the cartouche, tasks/jobs/memory/logs — plus the onboarding wizard,
+the cartouche, jobs/logs — plus the onboarding wizard,
 Tailscale remote access, spoken output (→ Decisions D-23), the Claude-first fallback
 chain, and — in its own container with a throwaway, never-authenticated profile —
 browser automation (→ Decisions D-24). *Gate:* the design acceptance checklist and

@@ -106,7 +106,11 @@ conditions read:
 | --- | --- | --- | --- |
 | `start` | `trigger: {kind:'manual'} \| {kind:'schedule', expression, deliver?: 'notify'\|'artifact'\|'both'}` | — | none; it is the entry and the owner of the inputs |
 | `shell` | `language: 'powershell' \| 'cmd'`, `script` (1–4000, template), `timeoutSeconds` 1–3600 default 60, `why?` (1–400, shown on a cartouche) | the host, through `HostExec` | stdout; `exitCode`; non-zero exit is `ok: false` |
-| `script` | `language: 'python' \| 'node'`, `code` (1–50000), `files: Record<name, template>` at most 8 | `cleo-exec`, no network, the generated-tool shim | stdout, or `/scratch/output/result` as `file` |
+| `script` | `language: 'python' \| 'node'`, `code` (1–50000), `files: Record<name, template>` at most 8, `produces: 'text' \| 'file'` (amended: explicit, default text) | `cleo-exec`, no network, the generated-tool shim | stdout, or `/scratch/output/result` as `file` |
+
+*Amended during the build:* every runner kind (`shell`, `script`, `tool`,
+`prompt`, `http`) also carries `onError: 'stop' | 'continue'`, default `stop`;
+`continue` fires `out` with `ok: false` so a condition can test `failed`.
 | `tool` | `tool` (a generated tool's name), `values: Record<name, template>` | `cleo-exec` via `ToolExecutor` | the tool's text or file |
 | `prompt` | `profile: 'host' \| 'web' \| 'sandbox'`, `prompt` (1–4000, template), `tools?: string[]` (narrowing only), `effort?` | one `agent.turn` with the profile set explicitly, `jobProfile: 'workflow'`, `background: true` | the reply text |
 | `http` | `endpoint` (a registered endpoint's name), `body?` (template, at most 20 KB), `saveAs: 'text' \| 'file'`, `timeoutSeconds` 1–300 default 30 | the gateway, through `EndpointBook` with redirects refused (D-69) | response body as text, or a file |
@@ -308,6 +312,10 @@ time, the collected node's `output` is appended, `until` is checked after the
 iteration, and `everySeconds` waits for the remainder of the interval after the
 iteration's own duration. `times` or `forSeconds` bounds it, and the 1,000
 ceiling bounds both. Then `done` fires with `count`, `outputs`, `numbers`.
+
+*Amended during the build:* a body node that would park the run on an approval
+blocks the run instead, with a sentence saying to make its text static — a
+resume inside an iteration would need per-iteration checkpoints.
 
 ### 3.3 Persistence, stop, restart, resume
 

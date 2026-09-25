@@ -125,6 +125,7 @@ Every one is pinned to an exact version with a lockfile; auto-update is off
 | Icons | `lucide-react` | Named in design §2 |
 | Motion | `motion` (Framer successor) | Declarative, and its reduced-motion hooks make D-19 rule 2 cheap to honour globally |
 | Charts | hand-rolled SVG, `visx` if needed | Sparklines and meters need per-element glow control that a chart library fights |
+| Canvas | `@xyflow/react` 12.12.0 | The workflow graph — pan, zoom, drag, connect; restyled completely on its base CSS only (D-149) |
 | Fonts | Cinzel · Inter · JetBrains Mono, **self-hosted** | No CDN: works offline and emits no third-party request from a private dashboard |
 
 ### Testing
@@ -139,8 +140,7 @@ a custom runner for the injection and permission-escape suites (concerns §15).
 Three tiers, split by what it costs to lose them (D-07).
 
 ```
-  DURABLE          profile.md · skills/*.md · jobs/*.json
-                   memory/*.md · audit-ledger.jsonl
+  DURABLE          skills/*.md · jobs/*.json · audit-ledger.jsonl
                    → SQLite + local files  [+ git plaintext, if a repo is set]
 
   OPERATIONAL      tasks · sessions · messages · approvals
@@ -166,7 +166,7 @@ Everything else goes through the store module — which is what makes concerns �
 "single writer per store" true rather than aspirational.
 
 Core tables: `tasks`, `task_steps`, `sessions`, `messages`, `jobs`, `job_runs`,
-`approvals`, `memory_docs`, `memory_proposals`, `quota_windows`, `audit_ledger`,
+`approvals`, `quota_windows`, `audit_ledger`,
 `channel_events`.
 
 `audit_ledger` is **append-only and enforced** — an `AFTER UPDATE`/`AFTER DELETE`
@@ -178,12 +178,8 @@ the trigger is what makes that more than a naming convention.
 
 ```
 cleopatra-state/            (private GitHub repo)
-├── profile.md              plaintext — you write it, she reads it
 ├── skills/*.md             plaintext — markdown playbooks
 ├── jobs/*.json             plaintext — scheduled job definitions
-├── memory/
-│   ├── preferences.md      plaintext — learned, review-gated
-│   └── quarantine/*.md     plaintext — untrusted-derived, namespaced
 ├── config/*.json           plaintext — secrets excluded, verified by doctor
 └── vault/
     ├── snapshots/*.age     ciphertext — SQLite snapshots
@@ -191,9 +187,8 @@ cleopatra-state/            (private GitHub repo)
     └── ledger/*.age        ciphertext — audit ledger exports
 ```
 
-The plaintext tier is committed on change, which makes the weekly "dreaming"
-consolidation (blueprint §4) a literal git diff the owner approves. The ciphertext
-tier is snapshotted on a schedule.
+The plaintext tier is committed on change, so a skill's history is a git diff.
+The ciphertext tier is snapshotted on a schedule.
 
 **The `age` private key lives outside the repo**, is backed up somewhere the repo is
 not, and appears in the revocation runbook (concerns §4, §16). A repo you can clone
@@ -279,10 +274,10 @@ techniques it needs:
 
 **Token discipline survives the redesign.** Tailwind v4's `@theme` emits CSS custom
 properties, so every glow, gradient stop, and halo is a named token
-(`--glow-lapis-halo`, `--bloom-gold-core`) and the theme switch stays a token swap.
-Raw hex in a component is a review failure, exactly as before.
+(`--glow-lapis-halo`, `--bloom-gold-core`). Raw hex in a component is a review
+failure, exactly as before. There is one theme (D-148).
 
-**Contrast is verified in CI**, per theme, per token pair, with the glow layers
+**Contrast is verified in CI**, per token pair, with the glow layers
 composited — a halo behind text changes the effective background, and the check has
 to see what the eye sees.
 
@@ -306,7 +301,6 @@ cleopatra/
 │   │       ├── quota/          per-window governor; warns, refuses on rejected
 │   │       ├── tiers/          tier engine, approvals, audit
 │   │       ├── sandbox/        dockerode lifecycle, 3 images
-│   │       ├── memory/         stores, proposals, dreaming job
 │   │       ├── store/          sqlite, migrations, single writer
 │   │       ├── sync/           StorageSync: LocalOnly | GitMirror
 │   │       ├── secrets/        DPAPI store, written only via UI or `cleo secret`
