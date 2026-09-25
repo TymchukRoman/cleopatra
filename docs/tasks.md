@@ -28,14 +28,18 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 |---|------|------|--------|------|
 | 306 | A workflow builder: typed nodes on a canvas, run from CLI, screen, schedule and chat | feature | done | D-149 |
 | 307 | Resume a prompt node's own approval inside a workflow run | gap | open | D-149 costs; the run ends `blocked` today |
-| 308 | "Run to this node" on the canvas | feature | open | D-149, not built |
-| 309 | Endpoint URL templates, so a poll for `/history/<id>` is one node | feature | open | D-149, not built |
-| 310 | Bind a repeat's bounds to inputs | gap | open | D-149, not built |
-| 311 | Concurrent branches in a run | feature | open | D-149, not built; one node at a time |
-| 312 | Workflow version history, reusing `custom_job_versions`' shape | feature | open | D-149, not built |
+| 308 | "Run to this node" on the canvas | feature | done | D-149 round 2: run up to a node, from the panel |
+| 309 | Endpoint URL templates, so a poll for `/history/<id>` is one node | feature | done | D-149 round 2: an http path and query values, encoded and confined to the endpoint |
+| 310 | Bind a repeat's bounds to inputs | gap | done | D-149 round 2: times, forSeconds and everySeconds may read a number input |
+| 311 | Concurrent branches in a run | feature | done | D-149 round 2: limits.concurrency, 1 to 4, default 1 |
+| 312 | Workflow version history, reusing `custom_job_versions`' shape | feature | done | D-149 round 2: the last thirty saves, look and restore; migration 61 |
 | 313 | The pc-temperature template's sensor line has not been run on this machine | check | open | D-149; WMI thermal zone may need a vendor tool |
 | 314 | The branch review's seven findings: the wall clock and Stop did not reach a running node, file inputs were never decoded, a resume read 8 KB-truncated outputs, condition and artifact references went unchecked at save, a new workflow silently replaced an existing one, a scheduled run that parked was booked as a failure | gap | done | D-149; all seven fixed on the same branch, each with a test that failed first |
-| 315 | The same review's sixteen minor findings (no BOM on `.ps1`, the running pulse rarely fires, no polling while awaiting approval, `wf-` not reserved in the job book, stale D-49 comments, an artifact's `from` not tainted, and the rest) | polish | open | D-149; the full list is in the branch's final report |
+| 315 | The same review's sixteen minor findings (no BOM on `.ps1`, the running pulse rarely fires, no polling while awaiting approval, `wf-` not reserved in the job book, stale D-49 comments, an artifact's `from` not tainted, and the rest) | polish | done | D-149 round 2: fourteen fixed; paused-on-Jobs and the hash on the cartouche remain, rows 318 and 319 |
+| 316 | Workflows call workflows, with trust followed both ways | feature | done | D-149 round 2 |
+| 317 | A global template regex let a taint check miss a reference after any workflow with a template was validated | gap | done | D-149 round 2; each scan builds its own regex; regression test |
+| 318 | A paused workflow schedule still reads as live on the Workflows screen | polish | open | D-149 §8 |
+| 319 | The grant hash shows on the approval card as noise | polish | open | D-149 |
 
 ## Removed — 2026-09-25 (D-148)
 

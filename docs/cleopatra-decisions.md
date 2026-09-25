@@ -5236,8 +5236,42 @@ grow, and the tech stack's dependency table takes one more row.
   and small.
 - `.superpowers/` joined `.gitignore`: the plan workspace is scratch.
 
-**What was deliberately not built.** Concurrent branches (nodes run one at a
-time, in one order); "run to this node" on the canvas; endpoint URL templates
-(so a poll for `/history/<id>` is a static endpoint and a `contains` check);
-binding `repeat` bounds to inputs; workflow version history; overlay and
-open-links node kinds, until those features exist. Each is a ledger row.
+**Round 2 (2026-09-26).** The owner asked for workflows that scale, can be
+shaped to any job, and do more. What was added, each with a test that failed
+first:
+
+- **Calls.** A `workflow` node runs another workflow with templated inputs;
+  its result is the node output. Trust follows the call both ways: a call is
+  outside content unless nothing in the called workflow is untrusted, and an
+  argument carrying outside content marks that input as outside content
+  inside the child, where a script or host prompt may not use it. The book
+  judges saves with what the stored workflows imply; the engine checks the
+  child again as it is when called. At most three deep, no loops.
+- **Side by side.** `limits.concurrency` (1–4, default 1) lets independent
+  nodes overlap; one is the old walk exactly. A failure that ends the run
+  stops its siblings; a question waits for them.
+- **Extract.** One value out of an earlier output by JSON path or pattern,
+  nothing run, as trusted as its source. A pattern runs under a 250 ms `vm`
+  budget, so one that backtracks forever cannot freeze the gateway.
+- **Retries** (0–5, with a delay) on nodes that talk to the world; never on
+  a question or a block.
+- **Repeat bounds from inputs**, **http paths and query values** (encoded,
+  confined to the endpoint's origin and path, the fixed parts approved on
+  save), **history** (the last thirty saves; look at one, restore one through
+  the ordinary save), **run up to a node** and **retry from a node** of a
+  finished run of the current save.
+- The canvas gained undo and redo, arrange, duplicate, import and export, a
+  minimap and zoom controls; the list filters and marks a stored workflow
+  that no longer validates.
+- A bug of the first round, found while testing calls: the template regex
+  was global and `hasTemplates` left its `lastIndex` past a match, so after
+  any workflow with a template was validated, later scans could miss a
+  reference, including an untrusted one reaching a script. Every scan now
+  builds its own regex; a regression test pins it.
+
+Migration 61 adds `workflow_versions` (seeded from the current rows) and a
+`plan` on runs.
+
+**What was deliberately not built.** Resuming a prompt node's own approval
+inside a run (it still ends `blocked`); overlay and open-links node kinds,
+until those features exist. Each is a ledger row.
