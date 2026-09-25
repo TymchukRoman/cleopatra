@@ -5,8 +5,9 @@ import type { Logger } from 'pino';
 import {
   type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition,
   topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes, taintProblems,
-  firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES,
+  firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES, REPEAT_BOUNDS, boundInput,
 } from '@cleo/shared';
+import { extractValue } from './extract.js';
 import { validateValues, type ToolInput } from '../tools-creator/spec.js';
 import type { WorkflowStore } from '../store/workflows.js';
 import type { ActivityBook } from '../activity/activity.js';
@@ -70,6 +71,8 @@ export class MissingReference extends Error {
 }
 export class RunStopped extends Error { constructor() { super('Stopped.'); this.name = 'RunStopped'; } }
 export class Ceiling extends Error { constructor(detail: string) { super(detail); this.name = 'Ceiling'; } }
+/** Something about this run, said as a sentence: it fails the run and is not a fault to log. */
+export class RunProblem extends Error { constructor(detail: string) { super(detail); this.name = 'RunProblem'; } }
 
 export function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -308,7 +311,7 @@ export class WorkflowEngine {
       else if (err instanceof RunStopped || abort.signal.aborted) settle('stopped', 'Stopped by the owner.');
       else {
         settle('failed', err instanceof Error ? err.message : String(err));
-        if (!(err instanceof Ceiling) && !(err instanceof MissingReference)) this.deps.log.error({ err, run: run.id }, 'workflow run failed');
+        if (!(err instanceof Ceiling) && !(err instanceof MissingReference) && !(err instanceof RunProblem)) this.deps.log.error({ err, run: run.id }, 'workflow run failed');
       }
     } finally {
       disarm();
@@ -406,13 +409,36 @@ export class WorkflowEngine {
         return { kind: 'result', result: base({}) };
       }
       case 'repeat': return this.repeat(node, view, state, render, base);
+      case 'extract': {
+        const source = view.get(node.params.from);
+        const label = state.nodes.get(node.params.from)?.label ?? node.params.from;
+        if (!source || source.skipped) return { kind: 'result', result: base({ ok: false, error: `"${label}" did not run, so there is nothing to read.` }) };
+        const out = extractValue(source.output, label, node.params);
+        return { kind: 'result', result: out.ok
+          ? base({ output: out.value, number: firstNumber(out.value) })
+          : base({ ok: false, error: out.error }) };
+      }
       default: {
         const runner = this.deps.runners[node.kind];
-        const outcome = await this.untilAborted(runner.run({
-          run: state.run, workflow: state.workflow, node, render, result: (id) => view.get(id),
-          runDir: state.runDir, signal: state.signal, report: state.report, inRepeatBody, approvedBy,
-        }), state.signal);
-        this.checkClock(state);
+        // Tried again on an ordinary failure, never on a question or a block:
+        // those are answers, not flakes (round 2).
+        const retry = node.params as { retries?: number; retryDelaySeconds?: number };
+        const tries = 1 + (retry.retries ?? 0);
+        let attempts = 0;
+        let outcome: StepOutcome;
+        for (;;) {
+          attempts += 1;
+          outcome = await this.untilAborted(runner.run({
+            run: state.run, workflow: state.workflow, node, render, result: (id) => view.get(id),
+            runDir: state.runDir, signal: state.signal, report: state.report, inRepeatBody, approvedBy,
+          }), state.signal);
+          this.checkClock(state);
+          if (outcome.kind !== 'ran' || outcome.ok || attempts >= tries) break;
+          state.report(`${node.label}: try ${attempts + 1} of ${tries}`);
+          const delay = Math.min((retry.retryDelaySeconds ?? 10) * 1000, Math.max(0, state.deadline - this.now()));
+          if (delay > 0) await this.sleep(delay, state.signal);
+          this.checkClock(state);
+        }
         if (outcome.kind === 'awaiting-approval') return { kind: 'awaiting', approvalId: outcome.approvalId };
         if (outcome.kind === 'blocked') return { kind: 'blocked', reason: outcome.reason };
         if (Buffer.byteLength(outcome.output, 'utf8') > MAX_OUTPUT_BYTES) {
@@ -422,6 +448,7 @@ export class WorkflowEngine {
         return { kind: 'result', result: base({
           ok: outcome.ok, output: outcome.output, number: firstNumber(outcome.output),
           exitCode: outcome.exitCode ?? null, file: outcome.file ?? null, error: outcome.error ?? null,
+          ...(attempts > 1 ? { attempts } : {}),
         }) };
       }
     }
@@ -435,8 +462,22 @@ export class WorkflowEngine {
     const outputs: string[] = []; const numbers: number[] = [];
     let count = 0; let last: Record<string, NodeResult> = {};
     const loopStart = this.now();
-    const limitTimes = p.times ?? Number.POSITIVE_INFINITY;
-    const limitMs = p.forSeconds !== undefined ? p.forSeconds * 1000 : Number.POSITIVE_INFINITY;
+    // A bound may read a number input (round 2); it is checked here, where
+    // the value is known, against the same range the schema gives a number.
+    const bound = (field: keyof typeof REPEAT_BOUNDS): number | undefined => {
+      const v = p[field];
+      if (v === undefined || typeof v === 'number') return v;
+      const name = boundInput(v) ?? '';
+      const raw = (state.run.args[name] ?? '').trim();
+      const n = Number(raw);
+      if (raw === '' || !Number.isInteger(n) || n < 1 || n > REPEAT_BOUNDS[field]) {
+        throw new RunProblem(`"${node.label}" needs a whole number from 1 to ${REPEAT_BOUNDS[field]} for "${field}"; the input "${name}" was ${raw || 'empty'}.`);
+      }
+      return n;
+    };
+    const times = bound('times'); const forSeconds = bound('forSeconds'); const everySeconds = bound('everySeconds');
+    const limitTimes = times ?? Number.POSITIVE_INFINITY;
+    const limitMs = forSeconds !== undefined ? forSeconds * 1000 : Number.POSITIVE_INFINITY;
 
     while (count < limitTimes && this.now() - loopStart < limitMs) {
       if (state.iterations >= MAX_ITERATIONS) throw new Ceiling(`More than ${MAX_ITERATIONS} repeat iterations in one run.`);
@@ -470,8 +511,8 @@ export class WorkflowEngine {
       if (collect) { const r = local.get(collect); if (r && !r.skipped) { outputs.push(r.output); if (r.number !== null) numbers.push(r.number); } }
       if (p.until && this.evaluate(p.until, scoped, state, render)) break;
 
-      if (p.everySeconds !== undefined && count < limitTimes) {
-        const remaining = p.everySeconds * 1000 - (this.now() - iterationStart);
+      if (everySeconds !== undefined && count < limitTimes) {
+        const remaining = everySeconds * 1000 - (this.now() - iterationStart);
         const untilLimit = limitMs - (this.now() - loopStart);
         const wait = Math.min(remaining, untilLimit, state.deadline - this.now());
         if (wait > 0) await this.sleep(wait, state.signal);   // Review Focus 2: never negative, never past a bound

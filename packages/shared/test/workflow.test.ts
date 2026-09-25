@@ -329,3 +329,79 @@ describe('taint through an artifact (review minors)', () => {
     expect(untrustedNodes(w).has('k')).toBe(true);
   });
 });
+
+describe('retries (round 2)', () => {
+  it('a node that talks to the world may retry up to five times; the default is none', () => {
+    const w = wf([start, { ...shell('a'), params: { language: 'cmd', script: 'echo hi', retries: 3, retryDelaySeconds: 5 } }], [edge('start', 'a')]);
+    const a = w.nodes[1]!;
+    if (a.kind !== 'shell') throw new Error('kind');
+    expect(a.params.retries).toBe(3);
+    expect(a.params.retryDelaySeconds).toBe(5);
+    const plain = wf([start, shell('b')], [edge('start', 'b')]).nodes[1]!;
+    if (plain.kind !== 'shell') throw new Error('kind');
+    expect(plain.params.retries).toBe(0);
+    expect(() => wf([start, { ...shell('c'), params: { language: 'cmd', script: 'x', retries: 9 } }], [edge('start', 'c')])).toThrow();
+  });
+});
+
+describe('the extract node (round 2)', () => {
+  const extract = (id: string, params: Record<string, unknown>) => ({ id, kind: 'extract', label: id, position: { x: 0, y: 0 }, params });
+
+  it('reads a JSON path or a pattern from an earlier node, and wants exactly one of them', () => {
+    const ok = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a'), extract('temp', { from: 'a', json: 'sensors[0].celsius' })], edges: [edge('start', 'a'), edge('a', 'temp')] });
+    expect(ok.problems).toEqual([]);
+    const both = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a'), extract('temp', { from: 'a', json: 'x', regex: 'y' })], edges: [edge('start', 'a'), edge('a', 'temp')] });
+    expect(messages(both.problems)).toContain('temp: An extract takes a JSON path or a pattern, not both.');
+    const neither = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a'), extract('temp', { from: 'a' })], edges: [edge('start', 'a'), edge('a', 'temp')] });
+    expect(messages(neither.problems)).toContain('temp: An extract needs a JSON path or a pattern.');
+  });
+
+  it('refuses a pattern that is not one, and a path it cannot read', () => {
+    const bad = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a'), extract('p', { from: 'a', regex: '(unclosed' }), extract('q', { from: 'a', json: 'a..b' })], edges: [edge('start', 'a'), edge('a', 'p'), edge('p', 'q')] });
+    const msgs = messages(bad.problems);
+    expect(msgs.some((m) => m.startsWith('p: "(unclosed" is not a pattern'))).toBe(true);
+    expect(msgs).toContain('q: "a..b" is not a JSON path. Write it like items[0].name.');
+  });
+
+  it('must read a node that runs before it, and carries that node\'s taint', () => {
+    const later = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, extract('x', { from: 'a', json: 'k' }), shell('a')], edges: [edge('start', 'x'), edge('x', 'a')] });
+    expect(messages(later.problems)).toContain('x: "from" names "a", which does not run before "x".');
+    const w = wf([start, http('h'), extract('x', { from: 'h', json: 'k' })], [edge('start', 'h'), edge('h', 'x')]);
+    expect(untrustedNodes(w).has('x')).toBe(true);
+    const leak = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, http('h'), extract('x', { from: 'h', json: 'k' }), shell('run', 'echo {{ nodes.x.output }}')], edges: [edge('start', 'h'), edge('h', 'x'), edge('x', 'run')] });
+    expect(leak.ok).toBe(false);
+  });
+});
+
+describe('repeat bounds from an input (round 2)', () => {
+  const rep = (params: Record<string, unknown>) => ({ id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params });
+  const inputs = [{ kind: 'number', name: 'minutes', label: 'Minutes' }, { kind: 'text', name: 'word', label: 'Word' }];
+
+  it('a count, a duration or an interval may name a number input', () => {
+    const v = validateWorkflow({ name: 'demo', description: 'x', inputs, nodes: [start, rep({ forSeconds: '{{ inputs.minutes }}', everySeconds: 5 }), shell('x')], edges: [edge('start', 'loop'), edge('loop', 'x', 'each')] });
+    expect(v.problems).toEqual([]);
+  });
+
+  it('refuses an input that is not declared, or is not a number', () => {
+    const v = validateWorkflow({ name: 'demo', description: 'x', inputs, nodes: [start, rep({ times: '{{ inputs.word }}', everySeconds: '{{ inputs.nope }}' }), shell('x')], edges: [edge('start', 'loop'), edge('loop', 'x', 'each')] });
+    const msgs = messages(v.problems);
+    expect(msgs).toContain('loop: "times" reads "word", which is not a number input.');
+    expect(msgs).toContain('loop: "everySeconds" reads "nope", which this workflow does not declare.');
+  });
+});
+
+describe('http path and query (round 2)', () => {
+  it('a path and query values may carry templates, checked like any other', () => {
+    const node = { id: 'poll', kind: 'http', label: 'Poll', position: { x: 0, y: 0 }, params: { endpoint: 'api', path: 'history/{{ nodes.a.output }}', query: { page: '{{ inputs.nope }}' } } };
+    const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a'), node], edges: [edge('start', 'a'), edge('a', 'poll')] });
+    expect(messages(v.problems)).toEqual(['poll: "{{ inputs.nope }}" names an input this workflow does not declare.']);
+  });
+
+  it('a path may not climb out of the endpoint or name another host', () => {
+    const node = (path: string) => ({ id: 'poll', kind: 'http', label: 'Poll', position: { x: 0, y: 0 }, params: { endpoint: 'api', path } });
+    for (const path of ['../admin', 'https://elsewhere.example/x', '//elsewhere.example/x']) {
+      const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, node(path)], edges: [edge('start', 'poll')] });
+      expect(v.ok, path).toBe(false);
+    }
+  });
+});

@@ -24,6 +24,7 @@ export const KIND_INFO: Record<NodeKind, { label: string; sentence: string; glyp
   http: { label: 'Call an endpoint', sentence: 'A registered endpoint by name. Reads happen; writes are approved. The answer is untrusted.', glyph: 'globe' },
   notify: { label: 'Notify me', sentence: 'A message to your channels, with values from earlier nodes.', glyph: 'send' },
   artifact: { label: 'Keep a file', sentence: 'Writes text, or copies a file an earlier node produced, into the Library.', glyph: 'book' },
+  extract: { label: 'Read a value', sentence: 'Takes one value out of an earlier output by JSON path or pattern. Nothing runs; it is as trusted as what it reads.', glyph: 'filter' },
   wait: { label: 'Wait', sentence: 'Pauses for a number of seconds.', glyph: 'clock' },
   repeat: { label: 'Repeat', sentence: 'Runs the nodes on its each port N times or for a while, then continues from done with what it collected.', glyph: 'refresh' },
   if: { label: 'If', sentence: 'One typed check; true or false continues.', glyph: 'branch' },
@@ -37,16 +38,19 @@ export function idFromLabel(label: string, taken: Set<string>): string {
   for (let n = 2; ; n += 1) { const candidate = `${base}_${n}`; if (!taken.has(candidate)) return candidate; }
 }
 
+const NO_RETRIES = { retries: 0, retryDelaySeconds: 10 };
+
 export function defaultParams(kind: NodeKind): Node['params'] {
   switch (kind) {
     case 'start': return { trigger: { kind: 'manual' } };
-    case 'shell': return { language: 'powershell', script: '', timeoutSeconds: 60, onError: 'stop' };
-    case 'script': return { language: 'python', code: '', files: {}, produces: 'text', onError: 'stop' };
-    case 'tool': return { tool: '', values: {}, onError: 'stop' };
-    case 'prompt': return { profile: 'host', prompt: '', onError: 'stop' };
-    case 'http': return { endpoint: '', saveAs: 'text', timeoutSeconds: 30, onError: 'stop' };
+    case 'shell': return { language: 'powershell', script: '', timeoutSeconds: 60, onError: 'stop', ...NO_RETRIES };
+    case 'script': return { language: 'python', code: '', files: {}, produces: 'text', onError: 'stop', ...NO_RETRIES };
+    case 'tool': return { tool: '', values: {}, onError: 'stop', ...NO_RETRIES };
+    case 'prompt': return { profile: 'host', prompt: '', onError: 'stop', ...NO_RETRIES };
+    case 'http': return { endpoint: '', saveAs: 'text', timeoutSeconds: 30, onError: 'stop', ...NO_RETRIES };
     case 'notify': return { text: '' };
     case 'artifact': return { path: '', content: '' };
+    case 'extract': return { from: '', json: 'value', group: 0, onError: 'stop' };
     case 'wait': return { seconds: 5 };
     case 'repeat': return { times: 3 };
     case 'if': return { when: { check: 'ok', node: '' } };
@@ -60,9 +64,10 @@ export function summaryOf(node: Node): string {
     case 'script': return `${node.params.language} · ${node.params.code.split('\n')[0] ?? ''}`;
     case 'tool': return node.params.tool;
     case 'prompt': return `${node.params.profile} · ${node.params.prompt.split('\n')[0] ?? ''}`;
-    case 'http': return node.params.endpoint;
+    case 'http': return node.params.path ? `${node.params.endpoint} / ${node.params.path}` : node.params.endpoint;
     case 'notify': return node.params.text.split('\n')[0] ?? '';
     case 'artifact': return node.params.path;
+    case 'extract': return `${node.params.from} · ${node.params.json ?? node.params.regex ?? ''}`;
     case 'wait': return `${node.params.seconds}s`;
     case 'repeat': return node.params.times !== undefined ? `${node.params.times} times` : `for ${node.params.forSeconds}s`;
     case 'if': return `${node.params.when.check}${'node' in node.params.when ? ` ${node.params.when.node}` : ''}`;

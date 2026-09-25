@@ -57,6 +57,6 @@ describe('summaries and defaults', () => {
     expect(summaryOf(w.nodes[2]!)).toBe('echo {{ inputs.word }}');
     expect(summaryOf(w.nodes[1]!)).toBe('3 times');
     for (const info of Object.values(KIND_INFO)) expect(info.sentence.length).toBeGreaterThan(10);
-    expect(defaultParams('shell')).toEqual({ language: 'powershell', script: '', timeoutSeconds: 60, onError: 'stop' });
+    expect(defaultParams('shell')).toEqual({ language: 'powershell', script: '', timeoutSeconds: 60, onError: 'stop', retries: 0, retryDelaySeconds: 10 });
   });
 });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Workflow, StaticPayload } from '@cleo/shared';
+import { composeEndpointUrl, type Workflow, type StaticPayload } from '@cleo/shared';
 import { classifyCommand } from '../tiers/danger.js';
 import type { ApprovalBook, Approval } from '../tiers/approvals.js';
 import type { EndpointBook } from '../mcp/endpoints.js';
@@ -65,11 +65,15 @@ export class GrantBook {
         const target = this.deps.endpoints.get(node.params.endpoint);
         // A GET is tier 1 (endpoints.ts); an unknown endpoint is the book's problem, not a grant.
         if (!target || target.method === 'GET') continue;
-        const text = `${target.method} ${target.url}\n${s.text}`;
+        // The whole address, as the runner will make it: a fixed path and
+        // query are part of what is approved (static, so nothing to encode).
+        const url = composeEndpointUrl(target.url, node.params.path, node.params.query);
+        if (url === null) continue;
+        const text = `${target.method} ${url}\n${s.text}`;
         const hash = payloadHash('http', text);
         out.push({
-          node: s.node, kind: 'http', hash, reason: `${target.method} to ${target.url} has no undo.`,
-          payload: { workflow: workflow.name, node: s.node, kind: 'http', method: target.method, url: target.url, body: s.text || null, hash },
+          node: s.node, kind: 'http', hash, reason: `${target.method} to ${url} has no undo.`,
+          payload: { workflow: workflow.name, node: s.node, kind: 'http', method: target.method, url, body: s.text || null, hash },
         });
       }
     }

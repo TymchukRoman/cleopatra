@@ -11,7 +11,7 @@ import type { Agent } from '../agent/agent.js';
 import type { OwnerNotifier } from '../channels/notifier.js';
 import type { Store } from '../store/store.js';
 import { confineToRoot } from '../fs/confine.js';
-import { MAX_OUTPUT_BYTES } from '@cleo/shared';
+import { MAX_OUTPUT_BYTES, composeEndpointUrl } from '@cleo/shared';
 import { GrantBook, payloadHash, WORKFLOW_STEP_TOOL } from './grants.js';
 import type { StepRunner, StepContext, StepOutcome, RunnerKind } from './engine.js';
 
@@ -237,19 +237,27 @@ export function httpRunner(deps: HttpDeps): StepRunner {
     if (!target) return { kind: 'ran', ok: false, output: '', error: `There is no endpoint called "${node.params.endpoint}".` };
 
     const body = node.params.body === undefined ? null : ctx.render(node.params.body);
+    // A path value is encoded before it joins the address, so "../admin" is
+    // a name, not a step up; query values are encoded by the URL itself.
+    const path = node.params.path === undefined ? undefined
+      : node.params.path.replace(/\{\{[^}]*\}\}/g, (ref) => encodeURIComponent(ctx.render(ref)));
+    const query = node.params.query === undefined ? undefined
+      : Object.fromEntries(Object.entries(node.params.query).map(([k, v]) => [k, ctx.render(v)]));
+    const url = composeEndpointUrl(target.url, path, query);
+    if (url === null) return { kind: 'ran', ok: false, output: '', error: `The address it made leaves the endpoint "${target.name}".` };
     let approvedBy: string | undefined;
     if (target.method !== 'GET') {
-      const hash = payloadHash('http', `${target.method} ${target.url}\n${body ?? ''}`);
+      const hash = payloadHash('http', `${target.method} ${url}\n${body ?? ''}`);
       const verdict = licence(ctx, 'http', hash,
-        { workflow: ctx.workflow.name, node: node.id, kind: 'http', method: target.method, url: target.url, body },
-        `${target.method} to ${target.url} from "${node.label}" in workflow ${ctx.workflow.name}.`, deps);
+        { workflow: ctx.workflow.name, node: node.id, kind: 'http', method: target.method, url, body },
+        `${target.method} to ${url} from "${node.label}" in workflow ${ctx.workflow.name}.`, deps);
       if ('kind' in verdict) return verdict;
       approvedBy = verdict.approvedBy;
     }
 
     ctx.report(`Calling ${target.name}`);
     try {
-      const res = await doFetch(target.url, {
+      const res = await doFetch(url, {
         method: target.method,
         redirect: 'manual',   // D-69: a moved endpoint is a fact, not a hop
         ...(body !== null && target.method !== 'GET' ? { body, headers: { 'content-type': 'application/json' } } : {}),

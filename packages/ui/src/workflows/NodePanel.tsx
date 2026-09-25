@@ -1,5 +1,5 @@
 import { type ReactElement, type ReactNode } from 'react';
-import { EFFORTS, portsOf, outgoing, type Workflow, type Node, type Condition } from '@cleo/shared';
+import { EFFORTS, portsOf, outgoing, boundInput, type Workflow, type Node, type Condition } from '@cleo/shared';
 import { KIND_INFO, referencesFor } from './model.js';
 
 /**
@@ -20,6 +20,36 @@ function Field({ label, field, problems, children, hint }: { label: string; fiel
       {hint && !problem && <span className="clp-field__hint">{hint}</span>}
       {problem && <span className="clp-field__error">{problem}</span>}
     </label>
+  );
+}
+
+/**
+ * A repeat bound: a number, or a number input read when the run starts
+ * (round 2). Only number inputs are offered; the validator refuses any other.
+ */
+function BoundField({ label, field, value, max, optional, numberInputs, problems, onChange }: {
+  label: string; field: 'times' | 'forSeconds' | 'everySeconds'; value: number | string | undefined; max: number;
+  optional?: boolean; numberInputs: string[]; problems: FieldProblem[]; onChange: (next: number | string | undefined) => void;
+}): ReactElement {
+  const input = boundInput(value);
+  const mode = value === undefined ? '' : input ? `input:${input}` : 'number';
+  return (
+    <Field label={label} field={`params.${field}`} problems={problems} hint={optional ? 'Not set means as fast as the body runs.' : undefined}>
+      <span className="wf-bound">
+        <select className="clp-input" aria-label={`${label}: from`} value={mode}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  onChange(v === '' ? undefined : v === 'number' ? (typeof value === 'number' ? value : 1) : `{{ inputs.${v.slice('input:'.length)} }}`);
+                }}>
+          {optional && <option value="">Not set</option>}
+          <option value="number">A number</option>
+          {numberInputs.map((n) => <option key={n} value={`input:${n}`}>From the input {n}</option>)}
+        </select>
+        {typeof value === 'number' && (
+          <input className="clp-input" type="number" min={1} max={max} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))} />
+        )}
+      </span>
+    </Field>
   );
 }
 
@@ -100,6 +130,7 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
   // Start by kind: the schema lets its id be anything.
   const others = workflow.nodes.filter((n) => n.id !== node.id && n.kind !== 'start').map((n) => n.id);
   const inputs = workflow.inputs.map((i) => i.name);
+  const numberInputs = workflow.inputs.filter((i) => i.kind === 'number').map((i) => i.name);
   const conditionNodes = workflow.nodes.map((n) => n.id).filter((id) => id !== node.id);
 
   const picker = (onPick: (ref: string) => void): ReactElement => (
@@ -237,6 +268,12 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
               {endpoints.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </Field>
+          {templateArea('Path after the address', 'path', 1)}
+          <Field label="Query" field="params.query" problems={problems} hint="One per line: name = value. References are encoded for you.">
+            <textarea className="clp-input wf-mono" rows={2} aria-label="Query" key={JSON.stringify(node.params.query ?? {})}
+                      defaultValue={Object.entries(node.params.query ?? {}).map(([k, v]) => `${k} = ${v}`).join('\n')}
+                      onBlur={(e) => { const q = parsePairs(e.target.value); setParam('query', Object.keys(q).length > 0 ? q : undefined); }} />
+          </Field>
           {templateArea('Body', 'body', 5)}
           <Field label="Keep the answer as" field="params.saveAs" problems={problems}>
             <select className="clp-input" value={node.params.saveAs} aria-label="Keep the answer as" onChange={(e) => setParam('saveAs', e.target.value)}>
@@ -270,6 +307,40 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
         </>
       )}
 
+      {node.kind === 'extract' && (
+        <>
+          <Field label="Read from" field="params.from" problems={problems} hint="A node that runs before this one.">
+            <select className="clp-input" value={node.params.from} aria-label="Read from" onChange={(e) => setParam('from', e.target.value)}>
+              <option value="">Choose…</option>
+              {others.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </Field>
+          <Field label="How" field="params.how" problems={problems}>
+            <select className="clp-input" aria-label="How" value={node.params.regex !== undefined ? 'regex' : 'json'}
+                    onChange={(e) => onChange({ ...node, params: e.target.value === 'regex'
+                      ? { ...node.params, json: undefined, regex: node.params.regex ?? '([0-9]+)', group: 1 }
+                      : { ...node.params, regex: undefined, json: node.params.json ?? 'value', group: 0 } } as Node)}>
+              <option value="json">A JSON path</option>
+              <option value="regex">A pattern</option>
+            </select>
+          </Field>
+          {node.params.regex === undefined ? (
+            <Field label="JSON path" field="params.json" problems={problems} hint="Like items[0].name; a negative index counts from the end.">
+              <input className="clp-input wf-mono" value={node.params.json ?? ''} aria-label="JSON path" onChange={(e) => setParam('json', e.target.value)} />
+            </Field>
+          ) : (
+            <>
+              <Field label="Pattern" field="params.regex" problems={problems} hint="A regular expression; one that runs too long is stopped.">
+                <input className="clp-input wf-mono" value={node.params.regex} aria-label="Pattern" onChange={(e) => setParam('regex', e.target.value)} />
+              </Field>
+              <Field label="Group" field="params.group" problems={problems} hint="0 is the whole match; 1 is the first bracket.">
+                <input className="clp-input" type="number" min={0} max={9} value={node.params.group} aria-label="Group" onChange={(e) => setParam('group', Number(e.target.value))} />
+              </Field>
+            </>
+          )}
+        </>
+      )}
+
       {node.kind === 'wait' && (
         <Field label="Seconds" field="params.seconds" problems={problems}>
           <input className="clp-input" type="number" min={1} max={3600} value={node.params.seconds} aria-label="Seconds" onChange={(e) => setParam('seconds', Number(e.target.value))} />
@@ -287,19 +358,12 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
             </select>
           </Field>
           {node.params.times !== undefined && (
-            <Field label="Times" field="params.times" problems={problems}>
-              <input className="clp-input" type="number" min={1} max={1000} value={node.params.times} aria-label="Times" onChange={(e) => setParam('times', Number(e.target.value))} />
-            </Field>
+            <BoundField label="Times" field="times" value={node.params.times} max={1000} numberInputs={numberInputs} problems={problems} onChange={(v) => setParam('times', v)} />
           )}
           {node.params.forSeconds !== undefined && (
-            <Field label="For (seconds)" field="params.forSeconds" problems={problems}>
-              <input className="clp-input" type="number" min={1} max={86400} value={node.params.forSeconds} aria-label="For (seconds)" onChange={(e) => setParam('forSeconds', Number(e.target.value))} />
-            </Field>
+            <BoundField label="For (seconds)" field="forSeconds" value={node.params.forSeconds} max={86400} numberInputs={numberInputs} problems={problems} onChange={(v) => setParam('forSeconds', v)} />
           )}
-          <Field label="Every (seconds)" field="params.everySeconds" problems={problems} hint="Empty means as fast as the body runs.">
-            <input className="clp-input" type="number" min={1} max={3600} value={node.params.everySeconds ?? ''} aria-label="Every (seconds)"
-                   onChange={(e) => setParam('everySeconds', e.target.value ? Number(e.target.value) : undefined)} />
-          </Field>
+          <BoundField label="Every (seconds)" field="everySeconds" value={node.params.everySeconds} max={3600} optional numberInputs={numberInputs} problems={problems} onChange={(v) => setParam('everySeconds', v)} />
           <Field label="Collect from" field="params.collect" problems={problems} hint="The body node whose output is kept per pass.">
             <select className="clp-input" value={node.params.collect ?? ''} aria-label="Collect from" onChange={(e) => setParam('collect', e.target.value || undefined)}>
               <option value="">The last node in the body</option>
@@ -326,6 +390,21 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
             <option value="stop">Stop the run</option><option value="continue">Carry on; conditions can test "failed"</option>
           </select>
         </Field>
+      )}
+
+      {'retries' in node.params && (
+        <>
+          <Field label="Try again" field="params.retries" problems={problems} hint="After an ordinary failure; never after an approval is asked for.">
+            <select className="clp-input" aria-label="Try again" value={String(params['retries'] ?? 0)} onChange={(e) => setParam('retries', Number(e.target.value))}>
+              <option value="0">No</option>
+              {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{`Up to ${n} more ${n === 1 ? 'time' : 'times'}`}</option>)}
+            </select>
+          </Field>
+          <Field label="Wait between tries (seconds)" field="params.retryDelaySeconds" problems={problems}>
+            <input className="clp-input" type="number" min={0} max={600} value={Number(params['retryDelaySeconds'] ?? 10)} aria-label="Wait between tries (seconds)"
+                   disabled={Number(params['retries'] ?? 0) === 0} onChange={(e) => setParam('retryDelaySeconds', Number(e.target.value))} />
+          </Field>
+        </>
       )}
 
       <fieldset className="wf-panel__then">

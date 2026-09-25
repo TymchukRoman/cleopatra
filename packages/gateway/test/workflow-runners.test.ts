@@ -279,3 +279,32 @@ describe.runIf(process.platform === 'win32')('non-ASCII through a real shell (re
     expect(await shellRunner(real).run(ctx(cmd.w, cmd.node))).toMatchObject({ kind: 'ran', ok: true, output: expect.stringContaining('41°C') });
   }, 30_000);
 });
+
+describe('http path and query (round 2)', () => {
+  const seen: string[] = [];
+  const deps = () => ({
+    endpoints, grants, approvals, store, onApprovalRaised: (id: string) => { raised.push(id); },
+    fetchImpl: (async (url: string | URL) => { seen.push(String(url)); return new Response('ok', { status: 200 }); }) as unknown as typeof fetch,
+  });
+
+  it('continues the endpoint address, and a value cannot add a slash of its own', async () => {
+    seen.length = 0;
+    const { w, node } = workflow({ id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'status', path: 'history/{{ inputs.id }}', query: { page: '{{ inputs.page }}' } } },
+      [{ kind: 'text', name: 'id', label: 'Id' }, { kind: 'text', name: 'page', label: 'Page' }]);
+    const out = await httpRunner(deps()).run(ctx(w, node, { id: '../../admin', page: '2 & 3' }));
+    expect(out).toMatchObject({ kind: 'ran', ok: true });
+    expect(seen[0]).toBe('https://hub.local/status/history/..%2F..%2Fadmin?page=2+%26+3');
+  });
+
+  it('a fixed path on a write endpoint is approved on save for the whole address, and runs on that grant', async () => {
+    seen.length = 0;
+    const { w, node } = workflow({ id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'lights', path: 'hall', query: { level: '80' }, body: '{}' } });
+    const v = validateWorkflow(w);
+    const [need] = grants.needs(w, v.staticPayloads);
+    expect(need?.payload).toMatchObject({ url: 'https://hub.local/on/hall?level=80' });
+    grants.decided(approvals.approve(grants.reconcile(w, [need!])[0]!.id));
+    const out = await httpRunner(deps()).run(ctx(w, node));
+    expect(out).toMatchObject({ kind: 'ran', ok: true });
+    expect(seen[0]).toBe('https://hub.local/on/hall?level=80');
+  });
+});

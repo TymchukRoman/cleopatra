@@ -62,3 +62,40 @@ describe('review minors', () => {
     expect(html).not.toContain('<option value="begin">');
   });
 });
+
+describe('round 2 fields', () => {
+  it('an extract node offers the node to read and a JSON path or a pattern', () => {
+    const node = { id: 'x', kind: 'extract', label: 'X', position: { x: 0, y: 0 }, params: { from: 'a', json: 'items[0].name', group: 0, onError: 'stop' } } as Node;
+    const html = panel(node);
+    expect(html).toContain('aria-label="Read from"');
+    expect(html).toContain('value="items[0].name"');
+    expect(html).toContain('A JSON path');
+  });
+
+  it('a node that talks to the world can try again', () => {
+    const html = panel(base.nodes[1]!);
+    expect(html).toContain('aria-label="Try again"');
+    expect(html).toContain('aria-label="Wait between tries (seconds)"');
+  });
+
+  it('a repeat bound can read a number input, and only number inputs are offered', () => {
+    const withInputs = validateWorkflow({ name: 'demo', description: 'x', inputs: [{ kind: 'number', name: 'minutes', label: 'Minutes' }, { kind: 'text', name: 'word', label: 'Word' }], nodes: [
+      { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } },
+      { id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params: { forSeconds: '{{ inputs.minutes }}' } },
+      { id: 'b', kind: 'shell', label: 'B', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo hi' } },
+    ], edges: [{ from: 'start', port: 'out', to: 'loop' }, { from: 'loop', port: 'each', to: 'b' }] }).workflow!;
+    const html = renderToStaticMarkup(
+      <NodePanel workflow={withInputs} node={withInputs.nodes[1]!} problems={[]} endpoints={[]} tools={[]}
+        onChange={noop} onConnect={noop} onDisconnect={noop} onDelete={noop} />,
+    );
+    expect(html).toContain('<option value="input:minutes" selected="">');
+    expect(html).not.toContain('value="input:word"');
+  });
+
+  it('an http node takes a path after the endpoint address and query values', () => {
+    const http = { id: 'h', kind: 'http', label: 'H', position: { x: 0, y: 0 }, params: { ...defaultParams('http'), endpoint: 'lights', path: 'history/1', query: { page: '2' } } } as Node;
+    const html = panel(http);
+    expect(html).toContain('aria-label="Path after the address"');
+    expect(html).toContain('page = 2');
+  });
+});

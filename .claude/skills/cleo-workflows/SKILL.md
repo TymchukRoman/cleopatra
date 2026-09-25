@@ -38,6 +38,18 @@ directory — loopback only, workflow routes only.
 - **Schedule.** On the start node: `"trigger": {"kind":"schedule","expression":"0 9 * * 1"}`.
   Every required input then needs a default.
 
+## What else a node can do
+
+- **Read one value** with an `extract` node: `{"from":"<id>","json":"items[0].name"}`
+  or `{"from":"<id>","regex":"Battery: ([0-9]+)%","group":1}`. Nothing runs;
+  it is as trusted as the node it reads.
+- **Try again**: `shell`, `script`, `tool`, `prompt` and `http` take
+  `"retries"` (0-5) and `"retryDelaySeconds"`.
+- **Build an address**: an `http` node takes `"path"` after the endpoint
+  address and `"query"` values; both may use templates.
+- **Bound a repeat by an input**: `"forSeconds": "{{ inputs.minutes }}"` with a
+  `number` input called `minutes`.
+
 ## Run
 
 `cleo run <name> --input value …` streams nodes as they settle; a `file` input takes a path. Exit 0 done,

@@ -67,6 +67,18 @@ const Position = z.object({ x: z.number(), y: z.number() });
 /** Whether a failed node ends the run (the default) or fires `out` with ok=false. */
 const OnError = z.enum(['stop', 'continue']).default('stop');
 const base = { id: NodeRef, label: z.string().min(1).max(60), position: Position };
+/**
+ * A node that talks to the world may try again (round 2). A flaky endpoint or
+ * a sensor that answers late is the ordinary case, and failing a whole run on
+ * the first try made every such workflow brittle. Five at most; the delay is
+ * clamped to the wall clock like any other wait.
+ */
+const Retries = {
+  retries: z.number().int().min(0).max(5).default(0),
+  retryDelaySeconds: z.number().int().min(0).max(600).default(10),
+};
+/** A repeat bound may be a number or read a number input: {{ inputs.minutes }}. */
+const InputBound = z.string().regex(/^\{\{\s*inputs\.[a-z][a-z0-9_]{0,39}\s*\}\}$/, 'a number, or {{ inputs.name }} naming a number input');
 
 export const Node = z.discriminatedUnion('kind', [
   z.object({ ...base, kind: z.literal('start'), params: z.object({ trigger: Trigger }) }),
@@ -76,6 +88,7 @@ export const Node = z.discriminatedUnion('kind', [
     timeoutSeconds: z.number().int().min(1).max(3600).default(60),
     why: z.string().min(1).max(400).optional(),
     onError: OnError,
+    ...Retries,
   }) }),
   z.object({ ...base, kind: z.literal('script'), params: z.object({
     language: z.enum(['python', 'node']),
@@ -83,11 +96,13 @@ export const Node = z.discriminatedUnion('kind', [
     files: z.record(z.string().regex(FIELD_NAME), Template).default({}),
     produces: z.enum(['text', 'file']).default('text'),
     onError: OnError,
+    ...Retries,
   }) }),
   z.object({ ...base, kind: z.literal('tool'), params: z.object({
     tool: z.string().regex(/^[a-z][a-z0-9_]{2,39}$/),
     values: z.record(z.string().regex(FIELD_NAME), Template).default({}),
     onError: OnError,
+    ...Retries,
   }) }),
   z.object({ ...base, kind: z.literal('prompt'), params: z.object({
     profile: z.enum(['host', 'web', 'sandbox']),
@@ -95,13 +110,22 @@ export const Node = z.discriminatedUnion('kind', [
     tools: z.array(z.string().max(120)).max(60).optional(),
     effort: z.enum(EFFORTS).optional(),
     onError: OnError,
+    ...Retries,
   }) }),
   z.object({ ...base, kind: z.literal('http'), params: z.object({
     endpoint: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
+    /**
+     * Continues the endpoint address (round 2): history/{{ nodes.q.output }}.
+     * The host is always the endpoint host; a path cannot climb out of it or
+     * name another one, and a value put into it is encoded, so it cannot either.
+     */
+    path: Template.max(500).optional(),
+    query: z.record(z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/), Template).optional(),
     body: z.string().max(20_000).optional(),
     saveAs: z.enum(['text', 'file']).default('text'),
     timeoutSeconds: z.number().int().min(1).max(300).default(30),
     onError: OnError,
+    ...Retries,
   }) }),
   z.object({ ...base, kind: z.literal('notify'), params: z.object({
     text: Template.min(1),
@@ -112,13 +136,26 @@ export const Node = z.discriminatedUnion('kind', [
     content: Template.optional(),
     from: NodeRef.optional(),
   }) }),
+  /**
+   * Reads one value out of an earlier node output without running anything
+   * (round 2): a JSON path (sensors[0].celsius) or a pattern with a group.
+   * An http answer becomes a number a condition can test, or a word a later
+   * node can use. It is as trusted as what it reads.
+   */
+  z.object({ ...base, kind: z.literal('extract'), params: z.object({
+    from: NodeRef,
+    json: z.string().min(1).max(200).optional(),
+    regex: z.string().min(1).max(200).optional(),
+    group: z.number().int().min(0).max(9).default(0),
+    onError: OnError,
+  }) }),
   z.object({ ...base, kind: z.literal('wait'), params: z.object({
     seconds: z.number().int().min(1).max(3600),
   }) }),
   z.object({ ...base, kind: z.literal('repeat'), params: z.object({
-    times: z.number().int().min(1).max(MAX_ITERATIONS).optional(),
-    forSeconds: z.number().int().min(1).max(86_400).optional(),
-    everySeconds: z.number().int().min(1).max(3600).optional(),
+    times: z.union([z.number().int().min(1).max(MAX_ITERATIONS), InputBound]).optional(),
+    forSeconds: z.union([z.number().int().min(1).max(86_400), InputBound]).optional(),
+    everySeconds: z.union([z.number().int().min(1).max(3600), InputBound]).optional(),
     until: Condition.optional(),
     collect: NodeRef.optional(),
   }) }),
@@ -127,8 +164,67 @@ export const Node = z.discriminatedUnion('kind', [
 export type Node = z.infer<typeof Node>;
 export type NodeKind = Node['kind'];
 export const NODE_KINDS: NodeKind[] = [
-  'start', 'shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'wait', 'repeat', 'if',
+  'start', 'shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'wait', 'repeat', 'if',
 ];
+
+/** The upper bound of each repeat field, for a value that arrives from an input. */
+export const REPEAT_BOUNDS = { times: MAX_ITERATIONS, forSeconds: 86_400, everySeconds: 3600 } as const;
+
+/** The input a repeat bound reads, or null when it is a plain number. */
+export function boundInput(value: number | string | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  return /inputs\.([a-z][a-z0-9_]*)/.exec(value)?.[1] ?? null;
+}
+
+/**
+ * `items[0].name` into ['items', 0, 'name'], or null when it is not a path.
+ * Names and indexes only (a negative index counts from the end); no filters,
+ * no wildcards: one value comes out, or none.
+ */
+export function parseJsonPath(path: string): (string | number)[] | null {
+  if (!/^(?:[A-Za-z_$][\w$-]*|\[-?\d+\])(?:\.[A-Za-z_$][\w$-]*|\[-?\d+\])*$/.test(path)) return null;
+  const out: (string | number)[] = [];
+  for (const m of path.matchAll(/([A-Za-z_$][\w$-]*)|\[(-?\d+)\]/g)) out.push(m[1] !== undefined ? m[1] : Number(m[2]));
+  return out;
+}
+
+/** The value at `path`, or undefined. */
+export function readJsonPath(value: unknown, path: (string | number)[]): unknown {
+  let at: unknown = value;
+  for (const step of path) {
+    if (typeof step === 'number') {
+      if (!Array.isArray(at)) return undefined;
+      at = at[step < 0 ? at.length + step : step];
+    } else {
+      if (at === null || typeof at !== 'object' || Array.isArray(at)) return undefined;
+      at = (at as Record<string, unknown>)[step];
+    }
+    if (at === undefined) return undefined;
+  }
+  return at;
+}
+
+/**
+ * The endpoint address continued by `path` and `query`, or null when the
+ * result would leave it. `path` must be relative (no leading slash, no
+ * scheme, no `..`, no `?` or `#`); the result must keep the endpoint origin
+ * and start with its path. Values from templates are encoded by the caller
+ * before they get here, so they cannot add a slash or a dot-dot of their own.
+ */
+export function composeEndpointUrl(base: string, path?: string, query?: Record<string, string>): string | null {
+  let root: URL;
+  try { root = new URL(base); } catch { return null; }
+  let target = new URL(root.href);
+  if (path !== undefined && path !== '') {
+    if (/^[\\/]|:\/\/|[\\?#]/.test(path)) return null;
+    if (path.split('/').some((seg) => seg === '..' || seg === '.')) return null;
+    const stem = root.pathname.replace(/\/+$/, '');
+    try { target = new URL(`${root.origin}${stem}/${path}${root.search}`); } catch { return null; }
+    if (target.origin !== root.origin || !target.pathname.startsWith(stem)) return null;
+  }
+  for (const [k, v] of Object.entries(query ?? {})) target.searchParams.set(k, v);
+  return target.href;
+}
 
 export const PORTS = ['out', 'true', 'false', 'each', 'done'] as const;
 export type Port = (typeof PORTS)[number];
@@ -356,6 +452,30 @@ export function graphProblems(w: Workflow): Problem[] {
     }
   }
 
+  for (const node of w.nodes) {
+    if (node.kind === 'extract') {
+      const { json, regex } = node.params;
+      if (json !== undefined && regex !== undefined) problems.push(problem(node.id, null, 'An extract takes a JSON path or a pattern, not both.'));
+      else if (json === undefined && regex === undefined) problems.push(problem(node.id, null, 'An extract needs a JSON path or a pattern.'));
+      if (json !== undefined && parseJsonPath(json) === null) {
+        problems.push(problem(node.id, 'params.json', `"${json}" is not a JSON path. Write it like items[0].name.`));
+      }
+      if (regex !== undefined) {
+        try { new RegExp(regex, 'm'); }
+        catch (err) { problems.push(problem(node.id, 'params.regex', `"${regex}" is not a pattern: ${err instanceof Error ? err.message : String(err)}.`)); }
+      }
+    }
+    if (node.kind === 'http' && node.params.path !== undefined) {
+      // Templates stand in as a plain word here; at run time their values are
+      // encoded, so only the fixed text can make the path leave the endpoint.
+      const fixed = node.params.path.replace(/\{\{[^}]*\}\}/g, 'x');
+      if (composeEndpointUrl('https://endpoint.invalid/base', fixed) === null) {
+        problems.push(problem(node.id, 'params.path',
+          `"${node.params.path}" leaves the endpoint. A path continues its address: no leading slash, no scheme, no "..", and no ? or #; use "query" for parameters.`));
+      }
+    }
+  }
+
   return problems;
 }
 
@@ -416,7 +536,11 @@ export function templatedFields(node: Node): { field: string; text: string }[] {
     case 'script': return Object.entries(node.params.files).map(([k, v]) => ({ field: `params.files.${k}`, text: v }));
     case 'tool': return Object.entries(node.params.values).map(([k, v]) => ({ field: `params.values.${k}`, text: v }));
     case 'prompt': return [{ field: 'params.prompt', text: node.params.prompt }];
-    case 'http': return node.params.body === undefined ? [] : [{ field: 'params.body', text: node.params.body }];
+    case 'http': return [
+      ...(node.params.path === undefined ? [] : [{ field: 'params.path', text: node.params.path }]),
+      ...Object.entries(node.params.query ?? {}).map(([k, v]) => ({ field: `params.query.${k}`, text: v })),
+      ...(node.params.body === undefined ? [] : [{ field: 'params.body', text: node.params.body }]),
+    ];
     case 'notify': return [{ field: 'params.text', text: node.params.text }];
     case 'artifact': return [
       { field: 'params.path', text: node.params.path },
@@ -510,6 +634,17 @@ export function referenceProblems(w: Workflow): Problem[] {
         problems.push(problem(node.id, named.field, `"${named.word}" ${verb} "${targetId}", which does not run before "${node.id}".`));
       }
     }
+
+    // A repeat bound that reads an input must read a number input that exists.
+    if (node.kind === 'repeat') {
+      for (const field of ['times', 'forSeconds', 'everySeconds'] as const) {
+        const name = boundInput(node.params[field]);
+        if (name === null) continue;
+        const input = w.inputs.find((i) => i.name === name);
+        if (!input) problems.push(problem(node.id, `params.${field}`, `"${field}" reads "${name}", which this workflow does not declare.`));
+        else if (input.kind !== 'number') problems.push(problem(node.id, `params.${field}`, `"${field}" reads "${name}", which is not a number input.`));
+      }
+    }
   }
   return problems;
 }
@@ -522,6 +657,7 @@ function namedReferences(node: Node): { field: string; word: string; node?: stri
     case 'if': return ofCondition('when', node.params.when);
     case 'repeat': return node.params.until ? ofCondition('until', node.params.until) : [];
     case 'artifact': return node.params.from === undefined ? [] : [{ field: 'params.from', word: 'from', node: node.params.from }];
+    case 'extract': return [{ field: 'params.from', word: 'from', node: node.params.from }];
     default: return [];
   }
 }
@@ -565,6 +701,8 @@ export function untrustedNodes(w: Workflow): Set<string> {
     // A kept file is the file it copies: an artifact `from` an untrusted node
     // carries the mark, or the drawer would show a downloaded file as trusted.
     if (node.kind === 'artifact' && node.params.from !== undefined && untrusted.has(node.params.from)) untrusted.add(id);
+    // A value read out of an untrusted output is still that output.
+    if (node.kind === 'extract' && untrusted.has(node.params.from)) untrusted.add(id);
   }
   return untrusted;
 }
@@ -597,7 +735,11 @@ export function staticPayloads(w: Workflow): StaticPayload[] {
   const out: StaticPayload[] = [];
   for (const node of w.nodes) {
     if (node.kind === 'shell' && !hasTemplates(node.params.script)) out.push({ node: node.id, kind: 'shell', text: node.params.script });
-    if (node.kind === 'http' && !hasTemplates(node.params.body ?? '')) out.push({ node: node.id, kind: 'http', text: node.params.body ?? '' });
+    // Fixed only when the body, the path and every query value are: a
+    // template anywhere makes the request a run-time question.
+    if (node.kind === 'http' && templatedFields(node).every(({ text }) => !hasTemplates(text))) {
+      out.push({ node: node.id, kind: 'http', text: node.params.body ?? '' });
+    }
   }
   return out;
 }
@@ -656,6 +798,8 @@ export interface NodeResult {
   outputs?: string[];
   numbers?: number[];
   lastIteration?: Record<string, NodeResult>;
+  /** How many tries a node with retries took, when it took more than one. */
+  attempts?: number;
 }
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'blocked' | 'awaiting-approval' | 'stopped';

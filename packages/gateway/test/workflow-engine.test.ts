@@ -338,3 +338,79 @@ describe('a walk never rejects (gateway audit A1)', () => {
     expect(e.active()).toEqual([]);
   });
 });
+
+describe('extract (round 2)', () => {
+  const extract = (id: string, params: Record<string, unknown>) => ({ id, kind: 'extract', label: id, position: { x: 0, y: 0 }, params });
+  const answering = (text: string) => fakeRunner(() => ({ kind: 'ran', ok: true, output: text }));
+
+  it('reads a value out of JSON by path, and a number from it is a number', async () => {
+    const w = wf([start, shell('a'), extract('temp', { from: 'a', json: 'sensors[-1].celsius' })], [edge('start', 'a'), edge('a', 'temp')]);
+    const done = await engine({ shell: answering('{"sensors":[{"celsius":38},{"celsius":41.5}]}') }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(done.nodes['temp']).toMatchObject({ ok: true, output: '41.5', number: 41.5 });
+  });
+
+  it('an object comes out as JSON, and nothing at the path is a failure that names it', async () => {
+    const w = wf([start, shell('a'), extract('obj', { from: 'a', json: 'x' }), extract('miss', { from: 'a', json: 'y.z', onError: 'continue' })], [edge('start', 'a'), edge('a', 'obj'), edge('obj', 'miss')]);
+    const done = await engine({ shell: answering('{"x":{"k":1}}') }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.nodes['obj']?.output).toBe('{"k":1}');
+    expect(done.nodes['miss']).toMatchObject({ ok: false, error: 'Found nothing at "y.z" in the output of "a".' });
+  });
+
+  it('a pattern takes the group it names; output that is not JSON says so', async () => {
+    const w = wf([start, shell('a'), extract('pct', { from: 'a', regex: 'Battery: ([0-9]+)%', group: 1 }), extract('j', { from: 'a', json: 'k', onError: 'continue' })], [edge('start', 'a'), edge('a', 'pct'), edge('pct', 'j')]);
+    const done = await engine({ shell: answering('Status ok\nBattery: 87%\n') }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.nodes['pct']).toMatchObject({ ok: true, output: '87', number: 87 });
+    expect(done.nodes['j']).toMatchObject({ ok: false, error: 'The output of "a" is not JSON.' });
+  });
+
+  it('a pattern that would run forever is stopped, not left to freeze the gateway', async () => {
+    const w = wf([start, shell('a'), extract('slow', { from: 'a', regex: '(a+)+$' })], [edge('start', 'a'), edge('a', 'slow')]);
+    const started = Date.now();
+    const done = await engine({ shell: answering(`${'a'.repeat(40)}b`) }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(done.status).toBe('failed');
+    expect(done.error).toContain('took too long');
+  });
+});
+
+describe('retries (round 2)', () => {
+  it('a failing node is tried again, after its delay, and the result says how many tries it took', async () => {
+    let tries = 0;
+    const flaky = fakeRunner(() => (++tries < 3 ? { kind: 'ran', ok: false, output: '', error: `try ${tries}` } : { kind: 'ran', ok: true, output: 'fine' }));
+    const w = wf([start, shell('a', 'x', { retries: 3, retryDelaySeconds: 20 })], [edge('start', 'a')]);
+    const before = clock;
+    const done = await engine({ shell: flaky }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(done.nodes['a']).toMatchObject({ ok: true, output: 'fine', attempts: 3 });
+    expect(clock - before).toBe(40_000);
+  });
+
+  it('out of tries, the last failure stands; a node that asked for approval is never retried', async () => {
+    const w = wf([start, shell('a', 'x', { retries: 1, retryDelaySeconds: 0 })], [edge('start', 'a')]);
+    const fails = await engine({ shell: fakeRunner(() => ({ kind: 'ran', ok: false, output: '', error: 'no' })) }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(fails.nodes['a']).toMatchObject({ ok: false, attempts: 2 });
+    calls = [];
+    const asks = await engine({ shell: fakeRunner(() => ({ kind: 'awaiting-approval', approvalId: 'ap' })) }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(asks.status).toBe('awaiting-approval');
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('repeat bounds from an input (round 2)', () => {
+  const rep = (params: Record<string, unknown>) => ({ id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params });
+  const inputs = [{ kind: 'number', name: 'n', label: 'N' }];
+
+  it('reads the count from the run arguments', async () => {
+    const w = wf([start, rep({ times: '{{ inputs.n }}' }), shell('body')], [edge('start', 'loop'), edge('loop', 'body', 'each')], { inputs });
+    const done = await engine().start({ workflow: w, version: 1, args: { n: '4' }, trigger: 'ui' }).settled;
+    expect(done.nodes['loop']?.count).toBe(4);
+  });
+
+  it('a value that is not a whole number in range fails the repeat with a sentence', async () => {
+    const w = wf([start, rep({ times: '{{ inputs.n }}' }), shell('body')], [edge('start', 'loop'), edge('loop', 'body', 'each')], { inputs });
+    const done = await engine().start({ workflow: w, version: 1, args: { n: '2.5' }, trigger: 'ui' }).settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toBe('"Loop" needs a whole number from 1 to 1000 for "times"; the input "n" was 2.5.');
+  });
+});
