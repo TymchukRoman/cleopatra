@@ -23,6 +23,7 @@ import { EngineSwitch } from './EngineSwitch.js';
 import { paletteActions, putHandoff, type PaletteAction } from './palette-actions.js';
 import { links as linksApi, type LinkRecord } from './api.js';
 import { findLinks, tagQuery } from './links/find.js';
+import { useVisibleInterval } from './visible-interval.js';
 import './links/hub.css';
 import { SettingsView } from './views/SettingsView.js';
 import { Loading } from './views/shared.js';
@@ -394,6 +395,18 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
 
   useEffect(() => { void load(); }, [load]);
   useClosedOnNavigation(useCallback(() => setPaletteOpen(false), []));
+
+  // The badge was read once, with the capabilities, so it went stale both
+  // ways: still counting approvals already decided, and blind to a new one
+  // until a reload (UI audit B8). It is asked again on every move, whenever a
+  // run starts or ends (runs are what raise approvals), and each minute while
+  // the tab is in view.
+  const refreshApprovals = useCallback(async () => {
+    const a = await api.approvals().catch(() => null);
+    if (a) setPendingApprovals(a.approvals.length);
+  }, []);
+  useEffect(() => { void refreshApprovals(); }, [view, routeId, running.length, refreshApprovals]);
+  useVisibleInterval(() => { void refreshApprovals(); }, 60_000);
 
   /**
    * Show the owner where they are, even when the rail is taller than the screen.

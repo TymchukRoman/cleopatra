@@ -85,6 +85,28 @@ describe('when the gateway misbehaves', () => {
     await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 15_000 }).toBe(3);
   }, 60_000);
 
+  it('the Approvals badge follows the list without a reload', async () => {
+    if (!available) return;
+    // Logs, because Home asks the shell to reload by itself and would hide a stale badge.
+    await fresh(page!, '#/logs');
+    const badge = page!.locator('.clp-sidenav .clp-badge');
+    const shown = async (): Promise<number> => ((await badge.count()) > 0 ? Number(await badge.first().textContent()) : 0);
+    // What the gateway says now, and the badge showing it, before anything changes.
+    const before = await page!.evaluate(async () => ((await (await fetch('/api/approvals')).json()) as { approvals: unknown[] }).approvals.length);
+    await expect.poll(shown, { timeout: 10_000 }).toBe(before);
+    // Two waiting now, however the page learned it: the next move refreshes the count.
+    await page!.route('**/api/approvals', async (route) => {
+      const real = await route.fetch();
+      const body = await real.json() as { approvals: unknown[]; decided?: unknown[] };
+      const extra = body.approvals[0] ?? { id: 'x', title: 'x', tool: 'x', payload: 'x', rationale: 'x', expiry: 'x', buttons: [] };
+      await route.fulfill({ response: real, json: { ...body, approvals: [...body.approvals, { ...(extra as object), id: 'another' }] } });
+    });
+    // A move inside the app, the way the rail or a key makes one.
+    await page!.evaluate(() => { location.hash = '#/jobs'; });
+    await expect.poll(shown, { timeout: 10_000 }).toBe(before + 1);
+    await page!.unroute('**/api/approvals');
+  }, 60_000);
+
   it('a screen that throws leaves the rail and the other screens working', async () => {
     if (!available) return;
     await page!.route('**/api/workflows', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ workflows: 'not a list' }) }));
