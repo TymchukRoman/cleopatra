@@ -39,7 +39,20 @@ export const PROFILES: Record<ProfileName, Profile> = {
     hostExec: false,
     runsIn: 'container',
     credentials: [],
-    tools: ['fetch_page', 'browse_page', 'web_search', 'notify_owner', 'recall'],
+    tools: [
+      'fetch_page', 'browse_page', 'web_search', 'notify_owner', 'recall',
+      // Asking for one fact rather than guessing (ledger #128). Same reasoning
+      // as offer_options: it commits to nothing and carries no prose channel.
+      'ask_user',
+      // Translating a page she has just read is the commonest case of all,
+      // and it commits to nothing (ledger #131).
+      'translate',
+      // Coming back with a shortlist rather than a decision (D-72). Safe here
+      // precisely because it commits to nothing and carries no prose field: it
+      // is how a run that has been reading the open web *stops* short of
+      // acting, which is the behaviour this profile exists to enforce.
+      'offer_options',
+    ],
     network: 'broad',
   },
 
@@ -52,29 +65,49 @@ export const PROFILES: Record<ProfileName, Profile> = {
     credentials: ['calendar.oauth'],
     tools: [
       'host_exec', 'workspace_read', 'workspace_write', 'workspace_list', 'read_document', 'launch_app',
-      'notify_owner', 'remember', 'recall', 'remind_me', 'watch_for',
-      // Registered repositories (D-44). Reachable only from host-work, which is
-      // the profile that already executes on this machine — adding them changes
-      // where it may act, not whether it may.
-      'repo_list', 'repo_read', 'repo_search', 'repo_write', 'repo_exec',
-      // The project workspace. Never offered to a profile that reads the open
-      // web: a page that could talk its way into a project's own notes would be
-      // laundering attacker text into the owner's own record.
-      'project_list', 'project_read', 'project_remember',
-      // The calendar (D-22). Same reasoning as the project tools, plus one of
-      // its own: an invite title is text a stranger chose, so the profile that
-      // sees it must be one that cannot be talked into acting on the open web.
+      'notify_owner', 'recall', 'remind_me', 'watch_for',
+      // The owner's own list (ledger #132). Host-work only: a page that could
+      // write to the to-do list would be putting its own errands in front of
+      // the owner every morning.
+      'add_todo', 'list_todos', 'close_todo',
+      // Comparing things against weighted criteria (D-84). Tier 1 and pure
+      // arithmetic — it reads nothing and changes nothing.
+      'compare_options',
+      // What the owner says about their own day (ledger #147). Host-work
+      // only — a page does not get to write that.
+      'record_checkin',
+      // Translating as a step in other work, not only when asked (ledger #131).
+      'translate',
+      // Showing the plan before spending the time (ledger #123).
+      'propose_plan',
+      // The calendar (D-22). An invite title is text a stranger chose, so the
+      // profile that sees it must be one that cannot be talked into acting on
+      // the open web.
       'calendar_read', 'calendar_add',
       // Her own automations (D-49). The sharpest version of D-02 in the tree: a
       // page that could create a recurring job would have written itself a
       // scheduled prompt on the owner's machine, running unattended, forever.
       'list_automations', 'create_automation',
+      // Workflows (D-149). Host-work only, for the reason create_automation
+      // gives: a page that could write a workflow would have written itself a
+      // program that runs on the owner's machine.
+      'workflow_schema', 'list_workflows', 'create_workflow', 'run_workflow',
       // Endpoints the owner registered (D-49). By name, never by URL — see
       // mcp/endpoints.ts for why that is the whole control.
       'list_endpoints', 'http_request',
       // Making a tool from the chat box (D-43). The generation runs as this
       // same profile, which is why `create_tool` refuses to be re-entered.
       'list_tools', 'create_tool',
+      // Producing the shape the task wanted rather than prose with the
+      // numbers inside it (ledger #124-126). Host-work only: each one
+      // writes a file, which is not something a page gets to do.
+      'make_table', 'make_deck', 'make_chart',
+      // The same shortlist, for legwork done with endpoints and tools (D-72).
+      'offer_options',
+      // And the same question (ledger #128).
+      'ask_user',
+      // And the plan, before a long run spends the time (ledger #123).
+      'propose_plan',
     ],
     network: 'full',
   },

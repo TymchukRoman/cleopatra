@@ -7,15 +7,14 @@ import type { Logger } from 'pino';
 import { runClaude, WORKSPACE_DIR, type RunResult } from '../runner/run.js';
 import type { TranscriptEvent } from '../runner/transcript.js';
 import { assertToolsetSafe, ToolsetViolation } from '../runner/toolset.js';
-import { chooseProvider, isProviderFailure, UNHEALTHY_FOR_MS, type ProviderState } from '../runner/fallback.js';
+import { chooseProvider, providerFor, isProviderFailure, UNHEALTHY_FOR_MS, type ProviderState } from '../runner/fallback.js';
 import { route } from '../router/router.js';
 import { buildMcpConfig, type RunGrants } from '../mcp/bridge.js';
 import type { ProfileName, ToolRegistry } from '../mcp/tools.js';
 import type { QuotaGovernor } from '../quota/governor.js';
 import type { Store } from '../store/store.js';
 import type { EventBus } from '../bus/bus.js';
-import type { SessionModel } from '../memory/sessions.js';
-import type { MemoryStore } from '../memory/memory-store.js';
+import type { SessionModel } from './sessions.js';
 import type { SkillLibrary } from '../quality/skills.js';
 import type { ApprovalBook } from '../tiers/approvals.js';
 import { selectSubAgent } from '../quality/subagents.js';
@@ -25,6 +24,7 @@ import { classify } from '../router/classifier.js';
 import type { LocalModel } from '../engines/local.js';
 import { spendsClaudeQuota, type EngineRegistry, type EngineName } from '../engines/engine.js';
 import { resolveRunOptions, type RunOptionsChoice } from '../router/run-options.js';
+import { replyIn } from './language.js';
 
 /**
  * One turn, one path (Blueprint §1).
@@ -32,8 +32,8 @@ import { resolveRunOptions, type RunOptionsChoice } from '../router/run-options.
  * This file exists because there were two of them. The websocket chat and the
  * Telegram pipeline each had their own copy of "mint a grant, write an MCP config,
  * run claude, check the toolset" — which meant every capability added after Phase 1
- * had to be wired twice and was, predictably, wired once. Memory, sessions, skills
- * and sub-agents all landed in neither.
+ * had to be wired twice and was, predictably, wired once. Sessions, skills and
+ * sub-agents all landed in neither.
  *
  * So a turn goes through here or it does not happen. The surfaces differ only in
  * where the text comes from and where it goes.
@@ -46,7 +46,6 @@ export interface AgentDeps {
   tools: ToolRegistry;
   governor: QuotaGovernor;
   sessions: SessionModel;
-  memory: MemoryStore;
   skills: SkillLibrary;
   approvals: ApprovalBook;
   log: Logger;
@@ -122,6 +121,13 @@ export interface TurnOutcome {
   tokens: number;
   stoppedBy: string;
   /**
+   * What of the owner's fed the answer (ledger #112).
+   *
+   * Empty for a resumed session, where the context block was assembled on an
+   * earlier turn — which is honest: this turn read nothing new.
+   */
+  sources: { kind: string; ref: string }[];
+  /**
    * What the CLI says the run cost, or null when that number means nothing.
    *
    * Recorded and displayed, never consulted (D-08). It is imputed even on the
@@ -168,7 +174,7 @@ const ASKS_TO_SET_UP = new RegExp([
   // Monitoring.
   '\\b(watch|monitor|keep an eye on|notify me|alert me|let me know when)\\b',
   // Automating.
-  '\\b(automate|automation|schedule|recurring|every (day|morning|week|monday|hour))\\b',
+  '\\b(automate|automation|workflow|schedule|recurring|every (day|morning|week|monday|hour))\\b',
   // Remembering.
   "\\b(remind me|follow ?up|don'?t let me forget)\\b",
   // Building.
@@ -253,9 +259,35 @@ export class Agent {
    */
   private readonly providers: ProviderState[] = [
     { provider: 'claude-subscription', configured: true },
-    { provider: 'claude-api-key', configured: false },
     { provider: 'local-model', configured: false },
   ];
+
+  /**
+   * The provider list, brought up to date with what is actually installed.
+   *
+   * The literal above is the *health* record — what has failed recently and is
+   * being rested — and it was also, wrongly, the record of what exists. Its own
+   * comment said "only the subscription is configured today", which was true
+   * when it was written and stopped being true when the local engine shipped.
+   * So `local-model` was `configured: false` forever, and once a Claude failure
+   * marked the subscription down every chat was refused — including the ones
+   * ollama was sitting there ready to answer. That is the bug the owner
+   * reported as "Settings says ready, chat says no model could be reached".
+   *
+   * Read from the engine registry, which is the same source Settings reports
+   * from, so the two screens cannot disagree again.
+   */
+  private currentProviders(): ProviderState[] {
+    const ready = (name: EngineName): boolean =>
+      this.deps.engines.get(name).capability().status === 'ready';
+    return this.providers.map((state) => ({
+      ...state,
+      configured: state.provider === 'local-model' ? ready('local')
+        // The subscription needs no configuring — it is the CLI's own login,
+        // and whether it works is what `unhealthyUntil` is for.
+        : true,
+    }));
+  }
 
   constructor(private readonly deps: AgentDeps) {}
 
@@ -349,16 +381,25 @@ export class Agent {
     if (!admission.admit) {
       return {
         ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
-        stoppedBy: 'quota', costUsd: null, awaitingApproval: false, transcript: [],
+        stoppedBy: 'quota', costUsd: null, sources: [], awaitingApproval: false, transcript: [],
         error: admission.reason ?? 'Out of quota for now.',
       };
     }
 
-    const fallback = chooseProvider(this.providers);
+    /**
+     * Asked about the engine that was just chosen, not about the head of a
+     * fixed chain.
+     *
+     * These were two mechanisms that never spoke: `pickEngine` above decides
+     * what will answer, and this decides whether anything may start. Asking the
+     * second one a question about Claude when the first had chosen ollama is
+     * what refused local chats on a machine with no Claude at all.
+     */
+    const fallback = chooseProvider(this.currentProviders(), Date.now(), providerFor(engineName));
     if (!fallback.provider) {
       return {
         ok: false, text: '', notice: '', profile, turns: 0, tokens: 0,
-        stoppedBy: 'no-provider', costUsd: null, awaitingApproval: false, transcript: [],
+        stoppedBy: 'no-provider', costUsd: null, sources: [], awaitingApproval: false, transcript: [],
         error: fallback.notice,
       };
     }
@@ -419,11 +460,19 @@ export class Agent {
     const resuming = resumeId !== null;
 
     let prompt: string;
+    /**
+     * What the context block drew on (ledger #112).
+     *
+     * Empty when resuming: the block was assembled on an earlier turn, and
+     * claiming this turn read those documents would be exactly the confident
+     * fiction a provenance list exists to prevent.
+     */
+    let assembledSources: { kind: string; ref: string }[] = [];
+
     if (resuming) {
       prompt = `${timeLine(new Date(), deps.timezone)}\n${req.prompt}`;
     } else {
       const assembled = assemblePrompt({
-        memory: deps.memory,
         skills: deps.skills,
         ...(resolved.skills ? { chosenSkills: resolved.skills } : {}),
         timezone: deps.timezone,
@@ -440,7 +489,23 @@ export class Agent {
         );
       }
       prompt = assembled.text ? `${assembled.text}\n\n---\n\n${req.prompt}` : req.prompt;
+      assembledSources = assembled.sources;
     }
+
+    /**
+     * Answer in the language it was asked in (D-145).
+     *
+     * Nothing ever noticed that a message arrived in Ukrainian, so the answer
+     * came back in English — which for anybody who does not think in English is
+     * the difference between an assistant and a form.
+     *
+     * Null for English and for anything it cannot tell, so the overwhelming
+     * majority of runs carry exactly the prompt they carried before. A wrong
+     * guess would have her answer a Ukrainian speaker in Polish, which is worse
+     * than the English she was answering in already.
+     */
+    const language = replyIn(req.prompt);
+    if (language) prompt = `${prompt}${String.fromCharCode(10, 10)}${language}`;
 
     const grant = deps.grants.mint(profile, req.taskId);
     // What the run may call. Already intersected with the profile, so a chosen
@@ -541,6 +606,10 @@ export class Agent {
         turns: result.numTurns,
         tokens: result.totalTokens,
         stoppedBy: result.stoppedBy,
+        // What went into the context on this turn (ledger #112). Empty on a
+        // resumed session, which is the honest answer rather than a repeat of
+        // what an earlier turn read.
+        sources: assembledSources,
         // Null on the local engine: `total_cost_usd` is reported there and is
         // fiction, and a number for something that cost nothing is worse than
         // no number at all.
@@ -567,6 +636,7 @@ export class Agent {
         turns: 0,
         tokens: 0,
         stoppedBy: 'error',
+        sources: [],
         costUsd: null,
         awaitingApproval: false,
         transcript: [],
@@ -587,10 +657,9 @@ export class Agent {
   /**
    * Files the turn in the episodic archive.
    *
-   * Machine-managed and searchable, deliberately separate from `preferences`:
-   * this is what happened, not what she concluded about the owner. Promoting a
-   * conclusion is a proposal the owner approves (memory/proposals.ts), because
-   * the alternative is a page she read on Tuesday becoming a standing belief.
+   * Machine-managed and searchable by the `recall` tool: this is what
+   * happened, never a conclusion about the owner — a page she read on Tuesday
+   * must not become a standing belief.
    */
   private remember(req: TurnRequest, text: string, result: RunResult): void {
     if (!text) return;
@@ -640,10 +709,9 @@ export class Agent {
    */
   private pickEngine(requested: string): EngineName {
     const wanted: EngineName | null =
-      requested === 'omniroute' ? 'omniroute'
-        : requested === 'local' ? 'local'
-          : requested === 'claude-subscription' ? 'claude-subscription'
-            : null;
+      requested === 'local' ? 'local'
+        : requested === 'claude-subscription' ? 'claude-subscription'
+          : null;
 
     if (wanted && wanted !== 'claude-subscription') {
       return this.deps.engines.get(wanted).capability().status === 'ready'

@@ -127,6 +127,7 @@ import { GrantBook } from './workflows/grants.js';
 import { buildRunners } from './workflows/runners.js';
 import { registerWorkflowRoutes } from './workflows/routes.js';
 import { workflowDecisionHandler } from './workflows/decisions.js';
+import { registerWorkflowTools } from './workflows/workflow-tools.js';
 import { OperatorToken } from './http/operator-token.js';
 import { HostExec } from './tiers/host-exec.js';
 
@@ -1135,6 +1136,10 @@ ${text}
       notify: async (text) => { await notifier.notify({ text }, 'workflow'); },
     });
     const operatorToken = OperatorToken.create(options.stateDir);
+    registerWorkflowTools({
+      registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
+      notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },
+    });
 
     const plan = resolveBindAddresses({
       hasPassword: secrets.has('ui.password'),
