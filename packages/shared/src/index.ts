@@ -6,5 +6,6 @@ export * from './capability.js';
 export * from './automation-templates.js';
 export * from './matrix.js';
 export * from './workflow.js';
+export * from './workflow-templates.js';
 
 export const CLEOPATRA_VERSION = '0.0.0';
