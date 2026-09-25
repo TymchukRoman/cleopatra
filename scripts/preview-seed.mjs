@@ -9,8 +9,7 @@
  */
 import { Gateway } from '../packages/gateway/dist/gateway.js';
 import { Store } from '../packages/gateway/dist/store/store.js';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -18,64 +17,49 @@ import { randomUUID } from 'node:crypto';
 const port = Number(process.argv[2] ?? 8801);
 const stateDir = mkdtempSync(join(tmpdir(), 'cleo-seed-'));
 
-/** A real git repository, so Repos has something registered. */
-const repoRoot = mkdtempSync(join(tmpdir(), 'cleo-seed-repo-'));
-execFileSync('git', ['init', '--initial-branch=main'], { cwd: repoRoot, windowsHide: true });
-writeFileSync(join(repoRoot, 'export.js'), 'export function toXlsx(rows) { return rows; }\n');
-
 // Written straight into the store: the point is the shape of the screens, and
 // driving twenty HTTP calls to get there would mostly test the HTTP calls.
 const store = Store.open(join(stateDir, 'cleopatra.sqlite'));
 const now = () => new Date().toISOString();
 
-const projectId = randomUUID();
-store.putProject({
-  id: projectId, name: 'Novella',
-  summary: 'The reading app — Vercel, Postgres, an import pipeline nobody likes.',
-  state: 'active', createdAt: now(),
-});
-store.putProject({
-  id: randomUUID(), name: 'The house',
-  summary: 'Quotes, dates, and the boiler.', state: 'active', createdAt: now(),
-});
-
-const repoId = randomUUID();
-store.putRepo({ id: repoId, name: 'novella-web', root: repoRoot, addedAt: now() });
-store.linkRepoToProject(projectId, repoId);
-
-for (const fact of [
-  ['decision', 'Deploy target', 'Vercel, europe-west1. Chosen for the preview URLs.', 'owner'],
-  ['risk', 'Import pipeline is single-threaded', 'A 40MB EPUB takes eleven minutes.', 'cleopatra'],
-  ['contact', 'DNS is with Marek', 'Anything touching the apex record goes through them.', 'owner'],
-]) {
-  store.putProjectFact({
-    id: randomUUID(), projectId, kind: fact[0], title: fact[1],
-    body: fact[2], source: fact[3], createdAt: now(),
-  });
-}
-
 for (const link of [
-  ['https://vercel.com/dashboard', 'Vercel dashboard', 'infra', 'Vercel', 'server', projectId],
-  ['https://neon.tech/app/projects', 'Neon', 'infra', 'Neon', 'server', projectId],
-  ['https://developer.mozilla.org/en-US/docs/Web/API/EPUB', 'EPUB on MDN', 'docs', 'MDN', 'book', null],
-  ['https://news.ycombinator.com/', 'Hacker News', 'social', 'Hacker News', 'people', null],
-  ['https://github.com/TymchukRoman', 'My GitHub', 'dev', 'GitHub', 'code', null],
+  ['https://vercel.com/dashboard', 'Vercel dashboard', 'infra', 'Vercel', 'server'],
+  ['https://neon.tech/app/projects', 'Neon', 'infra', 'Neon', 'server'],
+  ['https://developer.mozilla.org/en-US/docs/Web/API/EPUB', 'EPUB on MDN', 'docs', 'MDN', 'book'],
+  ['https://news.ycombinator.com/', 'Hacker News', 'social', 'Hacker News', 'people'],
+  ['https://github.com/TymchukRoman', 'My GitHub', 'dev', 'GitHub', 'code'],
 ]) {
   store.upsertLink({
     id: randomUUID(), url: link[0], label: null, title: link[1],
-    category: link[2], service: link[3], icon: link[4], classified: true, projectId: link[5],
+    category: link[2], service: link[3], icon: link[4], classified: true,
   });
 }
 store.upsertLink({
   id: randomUUID(), url: 'https://intranet.example.internal/thing', label: null,
   title: 'intranet.example.internal', category: 'unsorted', service: 'intranet.example.internal',
-  icon: 'globe', classified: false, projectId: null,
+  icon: 'globe', classified: false,
+});
+
+// A workflow with two host nodes that do nothing dangerous, so the screen has
+// something to draw and something to run (D-149).
+store.workflows.put({
+  name: 'hello-twice', source: 'ui',
+  spec: JSON.stringify({
+    name: 'hello-twice', description: 'Says hello, then says it again.', inputs: [],
+    nodes: [
+      { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } },
+      { id: 'first', kind: 'shell', label: 'First hello', position: { x: 260, y: 0 }, params: { language: 'cmd', script: 'echo hello', timeoutSeconds: 30, onError: 'stop' } },
+      { id: 'second', kind: 'shell', label: 'Second hello', position: { x: 520, y: 0 }, params: { language: 'cmd', script: 'echo hello again', timeoutSeconds: 30, onError: 'stop' } },
+    ],
+    edges: [{ from: 'start', port: 'out', to: 'first' }, { from: 'first', port: 'out', to: 'second' }],
+    limits: { wallClockMinutes: 5 },
+  }),
 });
 
 const conversationId = randomUUID();
 store.createConversation({
   id: conversationId, title: 'Why is the import so slow?', surface: 'web',
-  projectId, sessionKey: `chat:web:${conversationId}`,
+  sessionKey: `chat:web:${conversationId}`,
 });
 store.appendMessage({
   conversationId, role: 'owner', text: 'Why does importing a 40MB EPUB take eleven minutes?',
@@ -92,7 +76,7 @@ store.appendMessage({
 const second = randomUUID();
 store.createConversation({
   id: second, title: 'Boiler service — who did we use last year?', surface: 'web',
-  projectId: null, sessionKey: `chat:web:${second}`,
+  sessionKey: `chat:web:${second}`,
 });
 store.appendMessage({ conversationId: second, role: 'owner', text: 'Who serviced the boiler last year?' });
 
@@ -115,7 +99,6 @@ for (const entry of [
   ['link.add', { url: 'https://vercel.com/dashboard', category: 'infra' }],
   ['tool.run', { tool: 'csv_strip_empty', ok: true, durationMs: 812 }],
   ['backup.attempt', { pushed: true }],
-  ['memory.write', { namespace: 'profile', name: 'about-you', bytes: 412 }],
 ]) {
   store.appendAudit({ taskId: null, action: entry[0], detail: entry[1] });
 }
@@ -124,14 +107,14 @@ for (let day = 6; day >= 0; day--) {
   const at = new Date(Date.now() - day * 86_400_000).toISOString();
   for (let n = 0; n < [2, 5, 3, 8, 4, 9, 6][6 - day]; n++) {
     store.putActivity({
-      id: randomUUID(), kind: ['chat', 'link.add', 'tool.run', 'workflow'][n % 4],
+      id: randomUUID(), kind: ['chat', 'link.add', 'tool.run', 'job'][n % 4],
       label: ['Why is the import so slow?', 'Filing vercel.com', 'Running csv_strip_empty',
-        'novella-web: add a CSV export'][n % 4],
+        'Morning digest'][n % 4],
       state: n % 7 === 3 ? 'failed' : 'done',
       detail: n % 7 === 3
         ? 'Stopped at its turn ceiling — it was still working. Ask again with more room.'
         : 'claude-opus-5 · 4 turns · 18,412 tokens · <$0.01',
-      ref: null, projectId: null, steps: [],
+      ref: null, steps: [],
       // A receipt, so the ledger shows what a run cost and why it went where it
       // did (D-08, D-49) rather than only that it happened.
       receipt: {
@@ -153,7 +136,7 @@ for (let day = 6; day >= 0; day--) {
 }
 store.putActivity({
   id: randomUUID(), kind: 'tool.generate', label: 'strip empty rows from a CSV',
-  state: 'running', detail: null, ref: null, projectId: null,
+  state: 'running', detail: null, ref: null,
   steps: [{ at: now(), text: 'Writing the program' }],
   receipt: null, taskId: null, createdAt: now(), updatedAt: now(),
 });
@@ -184,71 +167,28 @@ store.putApproval({
   rationale: 'You asked me to deploy the preview, and the Vercel CLI is not installed.',
   status: 'pending', wakingElapsedMs: 42 * 60 * 1000, decidedReason: null, createdAt: now(),
 });
-store.putApproval({
-  id: randomUUID(), taskId: randomUUID(), claudeSessionId: randomUUID(),
-  tool: 'repo_exec',
-  payload: { repoId, repo: 'novella-web', command: 'git push --force origin main' },
-  rationale: 'The reviewer asked for a rebase and the branch has diverged.',
-  status: 'pending', wakingElapsedMs: 5 * 60 * 1000, decidedReason: null, createdAt: now(),
-});
-
-// A finished multi-agent run, so a repo page has a session to read.
-store.putWorkflow({
-  id: randomUUID(), repoId, task: 'Add a CSV export alongside the XLSX one',
-  state: 'done', stoppedBy: null, createdAt: now(),
-  crew: ['planner', 'coder', 'reviewer', 'tester'],
-  reason: 'Several steps, and the result has to be run to be believed.',
-  steps: [
-    { role: 'evaluator', instruction: 'Add a CSV export', state: 'done',
-      output: '{"crew":["planner","coder","reviewer","tester"],"reason":"Several steps."}' },
-    { role: 'planner', instruction: 'Add a CSV export', state: 'done',
-      output: 'export.js already has toXlsx. Add toCsv beside it and re-use the row shape.',
-      transcript: [
-        { type: 'tool_use', id: 't1', name: 'repo_list', input: { repoId } },
-        { type: 'tool_result', id: 't1', isError: false, content: 'export.js\npackage.json' },
-        { type: 'text', text: 'toXlsx is already here. The CSV one belongs beside it.' },
-      ] },
-    { role: 'coder', assignmentId: 'a', instruction: 'Write toCsv beside toXlsx.', state: 'done',
-      output: 'Added toCsv to export.js. Joins on newlines; no quoting yet.',
-      transcript: [
-        { type: 'thinking', text: 'Reuse the row shape rather than inventing a second one.' },
-        { type: 'tool_use', id: 't2', name: 'repo_write',
-          input: { repoId, path: 'export.js', content: 'export function toCsv(rows) { … }' } },
-        { type: 'tool_result', id: 't2', isError: false, content: '{"written":true,"overwrote":true}' },
-      ] },
-    { role: 'reviewer', instruction: 'Read the change for correctness.', state: 'done',
-      output: 'Needs quoting for fields containing commas. Sending back.\nNEXT_ROLE: coder' },
-    { role: 'coder', instruction: 'Add quoting for fields containing commas.', state: 'done',
-      output: 'Quoting added.' },
-    { role: 'tester', instruction: 'Run the suite.', state: 'done',
-      output: 'Ran the suite. 41 passing. WORKFLOW_COMPLETE',
-      transcript: [
-        { type: 'tool_use', id: 't3', name: 'repo_exec',
-          input: { repoId, command: 'npm test', why: 'confirm nothing else moved' } },
-        { type: 'tool_result', id: 't3', isError: false, content: '41 passing (2.1s)' },
-      ] },
-  ],
-});
-
 /**
- * The run that used to lie.
+ * A morning with something wrong (D-53).
  *
- * A planner wrote a plan, nobody carried it out, and the old code recorded this
- * as `done`. Seeded so the state that replaced it is visible on the page rather
- * than only in a test (issue 2).
+ * The attention band renders nothing when everything is healthy, which is right
+ * and makes it invisible to a preview seeded only with success. These are the
+ * three shapes it has to handle: a job that failed, a job that never ran, and a
+ * watch that has quietly stopped working.
  */
-store.putWorkflow({
-  id: randomUUID(), repoId, task: 'Rework the whole export pipeline',
-  state: 'stopped', stoppedBy: 'no-work-done', createdAt: now(),
-  crew: ['planner'],
-  reason: 'I could not read the evaluation, so I used the default crew.',
-  steps: [
-    { role: 'evaluator', instruction: 'Rework the whole export pipeline', state: 'done',
-      output: 'This one is large.' },
-    { role: 'planner', instruction: 'Rework the whole export pipeline', state: 'done',
-      output: 'Six steps, starting with splitting the writer from the formatter.' },
-  ],
+// An automation that has run and said something, so the Jobs row has a result
+// to show (D-57).
+store.putCustomJob({
+  name: 'weekly-summary', expression: '0 9 * * 1', prompt: 'Summarise the week.',
+  enabled: true, createdAt: new Date().toISOString(),
+  lastRunAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+  lastResult: 'Three things moved: the boiler part shipped, the council replied about the permit, and nothing else needed you.',
+  deliver: 'notify',
 });
+
+store.setSetting('job.lastError.backup', 'the remote refused the push: permission denied');
+store.setSetting('job.lastRun.backup', new Date(Date.now() - 4 * 86_400_000).toISOString());
+// Never run at all, so `overdue` is true without an error to explain it.
+store.setSetting('job.lastRun.housekeeping', new Date(Date.now() - 30 * 86_400_000).toISOString());
 
 store.close();
 

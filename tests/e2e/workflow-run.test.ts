@@ -1,0 +1,67 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { chromium, type Browser, type Page } from 'playwright';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { seedPreview, type Preview } from './support/preview.js';
+
+/**
+ * The Workflows screen, driven the way the owner drives it (D-149, spec §10).
+ *
+ * Skips visibly when Playwright or the built UI is missing, like the other
+ * browser suites. On a machine without cmd.exe the run ends `failed` with the
+ * node named, which is also an honest outcome to assert on.
+ */
+const PORT = 8823;
+let preview: Preview | null = null; let browser: Browser | null = null; let page: Page | null = null; let available = false;
+
+beforeAll(async () => {
+  if (!existsSync(join(process.cwd(), 'packages', 'gateway', 'dist', 'public', 'index.html'))) {
+    console.warn('  ⚠ UI is not built — workflow suite skipped (npm run build)'); return;
+  }
+  try { browser = await chromium.launch(); } catch { console.warn('  ⚠ Playwright browser not installed — workflow suite skipped'); return; }
+  preview = await seedPreview(PORT);
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${preview.url}/#/workflows`);
+  await page.locator('input[type="password"]').fill(preview.password);
+  await page.locator('input[type="password"]').press('Enter');
+  await page.waitForSelector('.clp-topbar', { timeout: 15_000 });
+  available = true;
+}, 180_000);
+
+afterAll(async () => {
+  await page?.close().catch(() => {});
+  await browser?.close().catch(() => {});
+  await preview?.stop().catch(() => {});
+});
+
+describe('the Workflows screen', () => {
+  it('lists the seeded workflow and opens it on a canvas with three nodes and an outline', async () => {
+    if (!available) return;
+    await page!.goto(`${preview!.url}/#/workflows`);
+    await page!.waitForSelector('text=hello-twice');
+    await page!.locator('.row__title', { hasText: 'hello-twice' }).click();
+    await page!.waitForSelector('[data-testid="workflow-canvas"]');
+    await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 15_000 }).toBe(3);
+    expect(await page!.locator('.wf-outline__button').count()).toBe(3);
+  }, 60_000);
+
+  it('the outline selects a node from the keyboard and the panel shows its fields', async () => {
+    if (!available) return;
+    await page!.locator('.wf-outline__button[data-node="first"]').focus();
+    await page!.keyboard.press('Enter');
+    await page!.waitForSelector('aside[aria-label="Settings for First hello"]');
+    expect(await page!.locator('textarea[aria-label="Script"]').inputValue()).toBe('echo hello');
+  }, 60_000);
+
+  it('runs it, and the drawer shows both outputs or an honest failure', async () => {
+    if (!available) return;
+    await page!.locator('button[aria-label="Run"]').click();
+    await page!.waitForSelector('.wf-drawer', { timeout: 15_000 });
+    await expect.poll(async () => page!.locator('.wf-drawer__head .row-meta').first().textContent(), { timeout: 30_000 })
+      .toMatch(/done|failed/);
+    expect(await page!.locator('.wf-result').count()).toBeGreaterThanOrEqual(2);
+    if (process.platform === 'win32') {
+      expect(await page!.locator('.wf-result__output').first().textContent()).toContain('hello');
+    }
+  }, 90_000);
+});
