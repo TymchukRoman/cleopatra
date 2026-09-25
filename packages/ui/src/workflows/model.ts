@@ -111,3 +111,75 @@ export function referencesFor(w: Workflow, nodeId: string): string[] {
 }
 
 export { portsOf, repeatBodies };
+
+/* ── canvas conveniences (round 2) ─────────────────────────────────────── */
+
+const COLUMN = 280;
+const ROW = 150;
+
+/**
+ * Columns by distance from Start (the longest path to each node), rows in
+ * declaration order. Ids, params and edges are untouched: only positions move.
+ */
+export function autoLayout(w: Workflow): Workflow {
+  const depth = new Map<string, number>();
+  const start = w.nodes.find((n) => n.kind === 'start')?.id;
+  if (start) depth.set(start, 0);
+  // Longest-path depth; a bounded number of passes is enough for a DAG of 40 nodes.
+  for (let pass = 0; pass < w.nodes.length; pass += 1) {
+    let moved = false;
+    for (const e of w.edges) {
+      const from = depth.get(e.from);
+      if (from === undefined) continue;
+      if ((depth.get(e.to) ?? -1) < from + 1) { depth.set(e.to, from + 1); moved = true; }
+    }
+    if (!moved) break;
+  }
+  const rows = new Map<number, number>();
+  return {
+    ...w,
+    nodes: w.nodes.map((n) => {
+      const col = depth.get(n.id) ?? 0;
+      const row = rows.get(col) ?? 0;
+      rows.set(col, row + 1);
+      return { ...n, position: { x: col * COLUMN, y: row * ROW } };
+    }),
+  };
+}
+
+/** A copy of a node beside it, with a fresh id and no edges; null for Start or an unknown id. */
+export function duplicateNode(w: Workflow, id: string): { workflow: Workflow; id: string } | null {
+  const original = w.nodes.find((n) => n.id === id);
+  if (!original || original.kind === 'start') return null;
+  const taken = new Set(w.nodes.map((n) => n.id));
+  const fresh = idFromLabel(`${original.label} copy`, taken);
+  const copy = {
+    ...original, id: fresh, label: `${original.label} copy`.slice(0, 60),
+    position: { x: original.position.x + 40, y: original.position.y + 60 },
+    params: JSON.parse(JSON.stringify(original.params)) as typeof original.params,
+  } as Node;
+  return { workflow: { ...w, nodes: [...w.nodes, copy] }, id: fresh };
+}
+
+/** Undo and redo over whole values; fifty steps back is plenty for one sitting. */
+export interface History<T> { past: T[]; present: T; future: T[] }
+/** `replace` changes the present without a step: the rest of one drag gesture. */
+export type HistoryAction<T> =
+  | { type: 'push'; value: T } | { type: 'replace'; value: T } | { type: 'undo' } | { type: 'redo' } | { type: 'reset'; value: T };
+const HISTORY_DEPTH = 50;
+
+export function historyReducer<T>(h: History<T>, action: HistoryAction<T>): History<T> {
+  switch (action.type) {
+    case 'push': return { past: [...h.past, h.present].slice(-HISTORY_DEPTH), present: action.value, future: [] };
+    case 'undo': {
+      const prev = h.past.at(-1);
+      return prev === undefined ? h : { past: h.past.slice(0, -1), present: prev, future: [h.present, ...h.future] };
+    }
+    case 'redo': {
+      const [next, ...rest] = h.future;
+      return next === undefined ? h : { past: [...h.past, h.present].slice(-HISTORY_DEPTH), present: next, future: rest };
+    }
+    case 'replace': return { ...h, present: action.value };
+    case 'reset': return { past: [], present: action.value, future: [] };
+  }
+}

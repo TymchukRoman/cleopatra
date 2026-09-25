@@ -1155,6 +1155,8 @@ export interface WorkflowSummary {
   grants: { pending: string[]; refused: string[] };
   lastRun: { id: string; status: string; startedAt: string; endedAt: string | null } | null;
   updatedAt: string;
+  /** Why it will not run, when its stored spec no longer validates. */
+  problems?: string[];
 }
 export interface NodeResultView {
   ok: boolean; skipped: boolean; output: string; number: number | null; exitCode: number | null; file: string | null;

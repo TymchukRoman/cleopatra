@@ -69,3 +69,33 @@
 @media (max-width: 1100px) { .wf-page { grid-template-columns: 1fr; } .wf-outline, .wf-panel { border: 0; padding: 0; } }
 .wf-bound { display: flex; gap: var(--sp-2); align-items: center; }
 .wf-panel__actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-2); }
+.wf-import { position: relative; cursor: pointer; }
+.wf-import__file { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.wf-import:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* The canvas furniture (round 2), on the system tokens rather than React Flow's greys. */
+.wf-canvas {
+  --xy-background-pattern-dots-color: var(--surface-2);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--bg) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--gold-300);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--surface-2);
+  --xy-controls-button-color: var(--text-1);
+  --xy-controls-button-color-hover: var(--gold-300);
+  --xy-controls-button-border-color: var(--surface-2);
+}
+.wf-canvas .react-flow__minimap { border: 1px solid var(--surface-2); border-radius: var(--r-md); overflow: hidden; }
+.wf-canvas .react-flow__controls { border-radius: var(--r-md); overflow: hidden; }
+.wf-canvas .wf-minimap-node { fill: var(--text-3); }
+.wf-canvas .wf-minimap-node--done { fill: var(--ok); }
+.wf-canvas .wf-minimap-node--failed { fill: var(--danger); }
+.wf-canvas .wf-minimap-node--running, .wf-canvas .wf-minimap-node--awaiting { fill: var(--accent); }
+.wf-filter { max-width: 420px; margin: 0 0 var(--sp-2); }
+.wf-canvas .react-flow__controls-button {
+  display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 5px;
+  background: var(--surface); color: var(--text-1); border: 0; border-bottom: 1px solid var(--surface-2); cursor: pointer;
+}
+.wf-canvas .react-flow__controls-button:hover { background: var(--surface-2); color: var(--gold-300); }
+.wf-canvas .react-flow__controls-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.wf-canvas .react-flow__controls-button svg { width: 12px; height: 12px; fill: currentColor; }

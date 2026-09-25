@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { workflows as api, type WorkflowSummary } from '../api.js';
 import { Icon } from '../design/icons.js';
 import { IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
@@ -12,6 +12,13 @@ import { go } from '../nav.js';
  * The shared `.row` layout, two inline actions at most — Run, because it is
  * the frequent one, and the menu — and the rest behind `⋯` (D-74).
  */
+/** By name, description or trigger, ignoring case; an empty filter keeps everything. */
+export function filterWorkflows(list: WorkflowSummary[], text: string): WorkflowSummary[] {
+  const q = text.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((w) => `${w.name}\n${w.description}\n${w.trigger}`.toLowerCase().includes(q));
+}
+
 export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, onDelete }: {
   workflows: WorkflowSummary[];
   onRun: (name: string) => void; onOpen: (name: string) => void; onRuns: (name: string) => void;
@@ -23,7 +30,8 @@ export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, on
         const state = w.grants.pending.length > 0
           ? <Meta tone="warn">waiting for approval</Meta>
           : w.grants.refused.length > 0 ? <Meta tone="danger">refused</Meta> : null;
-        const held = w.grants.pending.length > 0 || w.grants.refused.length > 0;
+        const broken = (w.problems ?? []).length > 0;
+        const held = broken || w.grants.pending.length > 0 || w.grants.refused.length > 0;
         return (
           <li className="row" key={w.name}>
             <div className="row__main">
@@ -39,6 +47,7 @@ export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, on
                 </Meta>
               )}
               {state}
+              {broken && <Meta tone="danger" title={(w.problems ?? []).join('\n')}>does not validate</Meta>}
             </div>
             <div className="row__acts">
               <IconAction label={`Run ${w.name}`} icon={Icon.refresh({ size: 15 })} onSelect={() => onRun(w.name)} disabled={held} />
@@ -60,6 +69,8 @@ export function WorkflowsView(): ReactElement {
   const create = useCreate();
   const { data, error, loading, reload } = useResource(() => api.list(), [create.created]);
   const [note, setNote] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  const shown = useMemo(() => filterWorkflows(data?.workflows ?? [], filter), [data, filter]);
 
   async function act(what: () => Promise<unknown>, said: string): Promise<void> {
     try { await what(); setNote(said); reload(); } catch (err) { setNote(err instanceof Error ? err.message : String(err)); }
@@ -81,9 +92,14 @@ export function WorkflowsView(): ReactElement {
           A workflow is a graph of nodes that runs on this machine. Start from the PC temperature report or the image generator, or draw one from nothing.
         </Empty>
       )}
+      {data && data.workflows.length > 3 && (
+        <input className="clp-input wf-filter" type="search" placeholder="Filter by name, what it does, or when it runs" aria-label="Filter workflows"
+               value={filter} onChange={(e) => setFilter(e.target.value)} />
+      )}
+      {data && data.workflows.length > 0 && shown.length === 0 && <p className="clp-field__hint">Nothing matches "{filter}".</p>}
       {data && data.workflows.length > 0 && (
         <WorkflowRows
-          workflows={data.workflows}
+          workflows={shown}
           onRun={(name) => go('workflows', `${name}?run=1`)}
           onOpen={(name) => go('workflows', name)}
           onRuns={(name) => go('workflows', `${name}?runs=1`)}

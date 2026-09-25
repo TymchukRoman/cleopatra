@@ -60,3 +60,57 @@ describe('summaries and defaults', () => {
     expect(defaultParams('shell')).toEqual({ language: 'powershell', script: '', timeoutSeconds: 60, onError: 'stop', retries: 0, retryDelaySeconds: 10 });
   });
 });
+
+describe('canvas conveniences (round 2)', () => {
+  it('arranges nodes in columns by how far they are from Start, and keeps ids and edges', async () => {
+    const { autoLayout } = await import('../src/workflows/model.js');
+    const laid = autoLayout(w);
+    const x = Object.fromEntries(laid.nodes.map((n) => [n.id, n.position.x]));
+    expect(x['start']).toBe(0);
+    expect(x[w.nodes[1]!.id]).toBeGreaterThan(0);
+    expect(laid.nodes.map((n) => n.id)).toEqual(w.nodes.map((n) => n.id));
+    expect(laid.edges).toEqual(w.edges);
+  });
+
+  it('duplicates a node beside the original with a fresh id and no edges', async () => {
+    const { duplicateNode } = await import('../src/workflows/model.js');
+    const original = w.nodes[2]!;
+    const out = duplicateNode(w, original.id);
+    expect(out).not.toBeNull();
+    const copy = out!.workflow.nodes.find((n) => n.id === out!.id)!;
+    expect(copy.id).not.toBe(original.id);
+    expect(copy.kind).toBe(original.kind);
+    expect(copy.params).toEqual(original.params);
+    expect(copy.position.x).toBeGreaterThan(original.position.x);
+    expect(out!.workflow.edges.some((e) => e.from === copy.id || e.to === copy.id)).toBe(false);
+    expect(duplicateNode(w, 'start')).toBeNull();
+  });
+
+  it('undo and redo walk the edits; a new edit after an undo drops the redo', async () => {
+    const { historyReducer } = await import('../src/workflows/model.js');
+    let h = historyReducer({ past: [], present: 1, future: [] }, { type: 'push', value: 2 });
+    h = historyReducer(h, { type: 'push', value: 3 });
+    h = historyReducer(h, { type: 'undo' });
+    expect(h.present).toBe(2);
+    h = historyReducer(h, { type: 'redo' });
+    expect(h.present).toBe(3);
+    h = historyReducer(h, { type: 'undo' });
+    h = historyReducer(h, { type: 'push', value: 9 });
+    expect(h.future).toEqual([]);
+    expect(historyReducer({ past: [], present: 1, future: [] }, { type: 'undo' }).present).toBe(1);
+    let big = { past: [] as number[], present: 0, future: [] as number[] };
+    for (let i = 1; i <= 80; i += 1) big = historyReducer(big, { type: 'push', value: i });
+    expect(big.past.length).toBe(50);
+  });
+});
+
+describe('one drag is one undo step (round 2)', () => {
+  it('replace changes the present without adding a step', async () => {
+    const { historyReducer } = await import('../src/workflows/model.js');
+    let h = historyReducer({ past: [], present: 1, future: [] }, { type: 'push', value: 2 });
+    h = historyReducer(h, { type: 'replace', value: 3 });
+    h = historyReducer(h, { type: 'replace', value: 4 });
+    expect(h).toEqual({ past: [1], present: 4, future: [] });
+    expect(historyReducer(h, { type: 'undo' }).present).toBe(1);
+  });
+});

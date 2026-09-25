@@ -1,7 +1,8 @@
-import { useCallback, useMemo, type ReactElement } from 'react';
+import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import {
   ReactFlow, Handle, Position, BaseEdge, getBezierPath, applyNodeChanges, applyEdgeChanges, addEdge,
-  type NodeProps, type EdgeProps, type NodeChange, type EdgeChange, type Connection,
+  Background, BackgroundVariant, Controls, MiniMap,
+  type NodeProps, type EdgeProps, type NodeChange, type NodeDimensionChange, type EdgeChange, type Connection,
   type Node as RFNode, type Edge as RFEdge,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
@@ -80,6 +81,8 @@ export function Canvas({ workflow, problems, results, runningNode, awaitingNode,
   onChange: (next: Workflow) => void;
 }): ReactElement {
   const flow = useMemo(() => toFlow(workflow, problems), [workflow, problems]);
+  // Sizes React Flow measured; the minimap draws only nodes it knows the size of.
+  const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
 
   const nodes: CleoRFNode[] = useMemo(() => flow.nodes.map((n): CleoRFNode => ({
     id: n.id,
@@ -87,13 +90,14 @@ export function Canvas({ workflow, problems, results, runningNode, awaitingNode,
     position: n.position,
     selected: n.id === selected,
     deletable: n.data.node.kind !== 'start',
+    ...(sizes[n.id] ? { measured: sizes[n.id] } : {}),
     data: {
       node: n.data.node,
       problems: n.data.problems,
       state: runningNode === n.id ? 'running' : stateOf(results[n.id], awaitingNode, n.id),
       untrusted: results[n.id]?.untrusted ?? false,
     },
-  })), [flow, selected, results, runningNode, awaitingNode]);
+  })), [flow, selected, results, runningNode, awaitingNode, sizes]);
 
   const edges: RFEdge[] = useMemo(() => flow.edges.map((e): RFEdge => ({ ...e, data: { live: runningNode === e.target } })), [flow, runningNode]);
 
@@ -105,6 +109,14 @@ export function Canvas({ workflow, problems, results, runningNode, awaitingNode,
   }, [workflow, onChange]);
 
   const onNodesChange = useCallback((changes: NodeChange<CleoRFNode>[]) => {
+    const measured = changes.filter((c): c is NodeDimensionChange => c.type === 'dimensions' && c.dimensions !== undefined);
+    if (measured.length > 0) {
+      setSizes((s) => {
+        const out = { ...s };
+        for (const c of measured) out[c.id] = { width: c.dimensions!.width, height: c.dimensions!.height };
+        return out;
+      });
+    }
     const next = applyNodeChanges(changes, nodes);
     // Selection is ours to hold; positions and removals are the spec's.
     const sel = changes.find((c) => c.type === 'select' && c.selected);
@@ -129,7 +141,12 @@ export function Canvas({ workflow, problems, results, runningNode, awaitingNode,
         onPaneClick={() => onSelect(null)}
         fitView deleteKeyCode={['Backspace', 'Delete']} proOptions={{ hideAttribution: true }}
         minZoom={0.3} maxZoom={1.6}
-      />
+      >
+        {/* A lapis dot field, zoom and fit, and a map of a large graph (round 2). */}
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} className="wf-canvas__grid" />
+        <Controls showInteractive={false} position="bottom-left" />
+        <MiniMap pannable zoomable position="bottom-right" nodeClassName={(n) => `wf-minimap-node wf-minimap-node--${(n.data as CleoNodeData).state}`} />
+      </ReactFlow>
     </div>
   );
 }

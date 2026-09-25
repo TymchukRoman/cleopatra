@@ -41,3 +41,23 @@ describe('the rows', () => {
     expect(refused).toContain('refused');
   });
 });
+
+describe('many workflows, and a broken one (round 2)', () => {
+  const row = (name: string, description: string, problems: string[] = []) => ({
+    name, description, version: 1, source: 'ui', trigger: 'when you run it', inputs: 0,
+    grants: { pending: [], refused: [] }, lastRun: null, updatedAt: '2026-09-26T10:00:00.000Z', problems,
+  });
+
+  it('filters by name, description or trigger, ignoring case', async () => {
+    const { filterWorkflows } = await import('../src/views/WorkflowsView.js');
+    const list = [row('pc-temperature', 'Reads the CPU temperature'), row('imagegen', 'Draws a picture')];
+    expect(filterWorkflows(list, 'CPU').map((w) => w.name)).toEqual(['pc-temperature']);
+    expect(filterWorkflows(list, '').map((w) => w.name)).toEqual(['pc-temperature', 'imagegen']);
+  });
+
+  it('a workflow that no longer validates says so and cannot be run from the list', () => {
+    const html = renderToStaticMarkup(<WorkflowRows workflows={[row('old', 'x', ['a: gone'])]} onRun={() => {}} onOpen={() => {}} onRuns={() => {}} onDuplicate={() => {}} onDelete={() => {}} />);
+    expect(html).toContain('does not validate');
+    expect(html).toMatch(/aria-label="Run old"[^>]*disabled/);
+  });
+});

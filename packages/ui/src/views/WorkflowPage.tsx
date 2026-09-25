@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { validateWorkflow, WORKFLOW_NAME, type Workflow, type Node, type NodeKind, type Port } from '@cleo/shared';
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react';
+import { validateWorkflow, Workflow as WorkflowSchema, WORKFLOW_NAME, type Workflow, type Node, type NodeKind, type Port } from '@cleo/shared';
 import {
   workflows as api, endpoints as endpointsApi, tools as toolsApi, WorkflowProblems, FieldErrors,
   type RunView, type WorkflowProblem,
@@ -15,7 +15,7 @@ import { Outline } from '../workflows/Outline.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 import { RunsDrawer } from '../workflows/RunsDrawer.js';
 import { HistoryDrawer, type VersionView } from '../workflows/HistoryDrawer.js';
-import { KIND_INFO, defaultParams, idFromLabel } from '../workflows/model.js';
+import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, type History, type HistoryAction } from '../workflows/model.js';
 
 /**
  * One workflow, on a canvas (spec §9.2–§9.5).
@@ -25,7 +25,7 @@ import { KIND_INFO, defaultParams, idFromLabel } from '../workflows/model.js';
  * verdict on save is pinned to the same nodes.
  */
 
-const KINDS: NodeKind[] = ['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'wait', 'repeat', 'if'];
+const KINDS: NodeKind[] = ['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'wait', 'repeat', 'if'];
 
 function blank(name: string): Workflow {
   return validateWorkflow({ name, description: 'A new workflow.', nodes: [
@@ -64,6 +64,22 @@ function showInputs(inputs: Workflow['inputs']): string {
   return inputs.map((i) => `${i.kind} ${i.name} "${i.label}"${i.optional ? ' optional' : ''}${i.default !== undefined ? ` = ${i.default}` : ''}${i.options ? ` [${i.options.join('|')}]` : ''}`).join('\n');
 }
 
+/** True when two drafts differ only in where their nodes sit. */
+function movedOnly(a: Workflow | null, b: Workflow): boolean {
+  if (!a || a.nodes.length !== b.nodes.length) return false;
+  const strip = (w: Workflow): string => JSON.stringify({ ...w, nodes: w.nodes.map((n) => ({ ...n, position: null })) });
+  return strip(a) === strip(b) && JSON.stringify(a.nodes.map((n) => n.position)) !== JSON.stringify(b.nodes.map((n) => n.position));
+}
+
+/** The draft as a file the owner keeps, shares, or feeds to `cleo workflow put`. */
+function exportDraft(w: Workflow): void {
+  const url = URL.createObjectURL(new Blob([`${JSON.stringify(w, null, 2)}\n`], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `${w.name}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
 function readFile(f: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -85,8 +101,18 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     templates: (await api.templates()).templates,
   }));
 
-  const [draft, setDraft] = useState<Workflow | null>(null);
+  // The draft with its undo history (round 2). Loading resets it; every edit
+  // pushes a step, except the rest of one drag, which replaces the present.
+  const [hist, dispatchHist] = useReducer(
+    (h: History<Workflow | null>, a: HistoryAction<Workflow | null>) => historyReducer(h, a),
+    { past: [], present: null, future: [] },
+  );
+  const draft = hist.present;
+  const setDraft = (w: Workflow | null): void => dispatchHist({ type: 'reset', value: w });
+  const lastMove = useRef(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const selectedRef = useRef(selected); selectedRef.current = selected;
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [serverProblems, setServerProblems] = useState<WorkflowProblem[]>([]);
@@ -148,6 +174,25 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [runId, lastStep]);
 
+  // Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) walk the history; Ctrl+D duplicates the
+  // selected node. Never while typing in a field, where they mean the field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) { e.preventDefault(); dispatchHist({ type: 'undo' }); }
+      else if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); dispatchHist({ type: 'redo' }); }
+      else if (key === 'd' && selectedRef.current && draftRef.current) {
+        const out = duplicateNode(draftRef.current, selectedRef.current);
+        if (out) { e.preventDefault(); dispatchHist({ type: 'push', value: out.workflow }); setSelected(out.id); }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   // Edits that are not saved do not survive a reload or a closed tab; say so first.
   const dirty = Boolean(draft) && (isNew ? (draft?.nodes.length ?? 0) > 1 : Boolean(stored.data) && JSON.stringify(draft) !== JSON.stringify(stored.data?.workflow));
   useEffect(() => {
@@ -171,7 +216,15 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   if (catalog.error) return <section className="page"><Failed reason={catalog.error} /></section>;
   if (!draft || !catalog.data) return <section className="page"><Loading rows={6} /></section>;
 
-  const change = (next: Workflow): void => { setDraft(next); setServerProblems([]); };
+  const change = (next: Workflow): void => {
+    // A drag reports every frame; within 600 ms of the last move it is the
+    // same gesture, and one gesture is one undo step.
+    const moveOnly = movedOnly(draft, next);
+    const t = Date.now();
+    dispatchHist({ type: moveOnly && t - lastMove.current < 600 ? 'replace' : 'push', value: next });
+    lastMove.current = moveOnly ? t : 0;
+    setServerProblems([]);
+  };
   const node = selected ? draft.nodes.find((n) => n.id === selected) ?? null : null;
 
   function addNode(kind: NodeKind): void {
@@ -255,6 +308,27 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     }
   }
 
+  /**
+   * A workflow file into this one (round 2). Kept under this page's name, so
+   * importing never replaces some other workflow; checked against the schema
+   * only, so a draft with graph problems arrives and shows them on the canvas.
+   */
+  async function importFile(f: File): Promise<void> {
+    if (!draft) return;
+    let raw: unknown;
+    try { raw = JSON.parse(await f.text()); } catch { setNote(`${f.name} is not JSON.`); return; }
+    const parsed = WorkflowSchema.safeParse({ ...(raw as object), name: draft.name });
+    if (!parsed.success) { setNote(`${f.name} is not a workflow: ${parsed.error.issues[0]?.message ?? 'it could not be read'}.`); return; }
+    change(parsed.data);
+    setNote(`Imported ${f.name} into ${draft.name}. Save to keep it.`);
+  }
+
+  function duplicateSelected(): void {
+    if (!draft || !selected) return;
+    const out = duplicateNode(draft, selected);
+    if (out) { change(out.workflow); setSelected(out.id); }
+  }
+
   async function retryFrom(runId: string, nodeId: string): Promise<void> {
     try {
       const { run: started } = await api.rerun(runId, nodeId);
@@ -308,6 +382,18 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           {!isNew && <IconAction label="History" icon={Icon.logs({ size: 16 })} onSelect={() => void openHistory()} on={showHistory} />}
           <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" disabled={saving || !live?.ok} onClick={() => void save()}>{saving ? 'Saving…' : 'Save'}</button>
         </PageHead>
+        <div className="wf-palette" role="toolbar" aria-label="Edit">
+          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={hist.past.length === 0} title="Ctrl+Z" onClick={() => dispatchHist({ type: 'undo' })}>Undo</button>
+          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={hist.future.length === 0} title="Ctrl+Shift+Z" onClick={() => dispatchHist({ type: 'redo' })}>Redo</button>
+          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title="Columns by distance from Start" onClick={() => change(autoLayout(draft))}>Arrange</button>
+          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={!selected || selected === draft.nodes.find((n) => n.kind === 'start')?.id} title="Ctrl+D" onClick={duplicateSelected}>Duplicate</button>
+          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title="Download this draft as JSON" onClick={() => exportDraft(draft)}>Export</button>
+          <label className="clp-btn clp-btn--ghost clp-btn--sm wf-import">
+            Import
+            <input type="file" accept=".json,application/json" className="wf-import__file" aria-label="Import a workflow file"
+                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
+          </label>
+        </div>
         <div className="wf-palette" role="toolbar" aria-label="Add a node">
           {KINDS.map((k) => (
             <button key={k} type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title={KIND_INFO[k].sentence} onClick={() => addNode(k)}>
