@@ -127,3 +127,148 @@ describe('graph problems', () => {
     expect(() => Workflow.parse({ name: 'big', description: 'x', nodes: [start, ...many] })).toThrow();
   });
 });
+
+import {
+  templateReferences, renderTemplate, referenceProblems, untrustedNodes, taintProblems,
+  staticPayloads, validateWorkflow, firstNumber, resultText, type WorkflowRun,
+} from '../src/workflow.js';
+
+const http = (id: string, endpoint = 'api') =>
+  ({ id, kind: 'http', label: id, position: { x: 0, y: 0 }, params: { endpoint } });
+const notify = (id: string, text: string) =>
+  ({ id, kind: 'notify', label: id, position: { x: 0, y: 0 }, params: { text } });
+const script = (id: string, files: Record<string, string>) =>
+  ({ id, kind: 'script', label: id, position: { x: 0, y: 0 }, params: { language: 'python', code: 'print(1)', files } });
+const prompt = (id: string, profile: string, text: string) =>
+  ({ id, kind: 'prompt', label: id, position: { x: 0, y: 0 }, params: { profile, prompt: text } });
+
+describe('templates', () => {
+  it('finds each reference once, in order, and ignores anything that is not one', () => {
+    expect(templateReferences('{{ inputs.a }} and {{inputs.b}} and {{ inputs.a }} and {{ not a ref }}'))
+      .toEqual(['inputs.a', 'inputs.b']);
+  });
+
+  it('renders through a resolver and reports what it could not resolve', () => {
+    const out = renderTemplate('Hi {{ inputs.name }}, {{ nodes.x.output }}', (ref) => ref === 'inputs.name' ? 'Ada' : null);
+    expect(out.text).toBe('Hi Ada, {{ nodes.x.output }}');
+    expect(out.missing).toEqual(['nodes.x.output']);
+  });
+
+  it('refuses a reference to nothing, and one to a node that runs later', () => {
+    const w = wf(
+      [start, shell('a', 'echo {{ inputs.nope }} {{ nodes.b.output }} {{ nodes.a.bogus }}'), shell('b')],
+      [edge('start', 'a'), edge('a', 'b')],
+    );
+    const msgs = messages(referenceProblems(w));
+    expect(msgs).toContain('a: "{{ inputs.nope }}" names an input this workflow does not declare.');
+    expect(msgs).toContain('a: "{{ nodes.b.output }}" refers to "b", which does not run before "a".');
+    expect(msgs).toContain('a: "{{ nodes.a.bogus }}" asks for "bogus"; a node offers output, number, exitCode or file.');
+  });
+
+  it('lets a node after a repeat read the collection, but not the body directly', () => {
+    const rep = { id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params: { times: 2 } };
+    const w = wf(
+      [start, rep, shell('body'), shell('after', 'echo {{ nodes.loop.outputs }} {{ nodes.loop.count }} {{ nodes.body.output }}')],
+      [edge('start', 'loop'), edge('loop', 'body', 'each'), edge('loop', 'after', 'done')],
+    );
+    const msgs = messages(referenceProblems(w));
+    expect(msgs).toEqual(['after: "{{ nodes.body.output }}" refers to "body", which runs inside a repeat; read "{{ nodes.loop.outputs }}" instead.']);
+  });
+
+  it('accepts the run facts', () => {
+    const w = wf([start, notify('n', '{{ run.id }} {{ run.startedAt }} {{ workflow.name }} {{ now }}')], [edge('start', 'n')]);
+    expect(referenceProblems(w)).toEqual([]);
+  });
+});
+
+describe('taint', () => {
+  it('marks http and outside prompts untrusted, and follows data flow through scripts', () => {
+    const w = wf(
+      [start, http('fetch'), script('parse', { raw: '{{ nodes.fetch.output }}' }), script('pure', { x: 'literal' }),
+        prompt('web', 'web', 'read'), prompt('host', 'host', 'do')],
+      [edge('start', 'fetch'), edge('fetch', 'parse'), edge('parse', 'pure'), edge('pure', 'web'), edge('web', 'host')],
+    );
+    expect([...untrustedNodes(w)].sort()).toEqual(['fetch', 'parse', 'web']);
+  });
+
+  it('refuses a shell or host prompt that reads an untrusted value', () => {
+    const w = wf(
+      [start, http('fetch'), shell('danger', 'echo {{ nodes.fetch.output }}'), prompt('p', 'host', 'use {{ nodes.fetch.number }}')],
+      [edge('start', 'fetch'), edge('fetch', 'danger'), edge('danger', 'p')],
+    );
+    const msgs = messages(taintProblems(w));
+    expect(msgs).toContain('danger: "{{ nodes.fetch.output }}" came from outside (fetch); a script on this PC may only use trusted values.');
+    expect(msgs).toContain('p: "{{ nodes.fetch.number }}" came from outside (fetch); a prompt with host tools may only use trusted values.');
+  });
+
+  it('allows a condition to test an untrusted output, because the result is a boolean', () => {
+    const iff = { id: 'iff', kind: 'if', label: 'If', position: { x: 0, y: 0 }, params: { when: { check: 'contains', node: 'fetch', phrase: 'done' } } };
+    const w = wf([start, http('fetch'), iff, shell('yes')], [edge('start', 'fetch'), edge('fetch', 'iff'), edge('iff', 'yes', 'true')]);
+    expect(taintProblems(w)).toEqual([]);
+  });
+
+  it('a repeat is as trusted as what it collects', () => {
+    const rep = { id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params: { times: 2 } };
+    const w = wf([start, rep, http('poll'), shell('after', 'echo {{ nodes.loop.outputs }}')],
+      [edge('start', 'loop'), edge('loop', 'poll', 'each'), edge('loop', 'after', 'done')]);
+    expect(untrustedNodes(w).has('loop')).toBe(true);
+    expect(messages(taintProblems(w))).toContain('after: "{{ nodes.loop.outputs }}" came from outside (loop); a script on this PC may only use trusted values.');
+  });
+});
+
+describe('static payloads', () => {
+  it('lists shell scripts and http bodies that contain no template', () => {
+    const post = { ...http('post'), params: { endpoint: 'api', body: '{"a":1}' } };
+    const dyn = { ...http('dyn'), params: { endpoint: 'api', body: '{"a":"{{ inputs.x }}"}' } };
+    const w = wf([start, shell('s', 'echo static'), shell('d', 'echo {{ now }}'), post, dyn],
+      [edge('start', 's'), edge('s', 'd'), edge('d', 'post'), edge('post', 'dyn')]);
+    expect(staticPayloads(w)).toEqual([
+      { node: 's', kind: 'shell', text: 'echo static' },
+      { node: 'post', kind: 'http', text: '{"a":1}' },
+    ]);
+  });
+});
+
+describe('validateWorkflow', () => {
+  it('turns schema issues into problems keyed by node', () => {
+    const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, { ...shell('a'), params: { language: 'bash', script: 'x' } }] });
+    expect(v.ok).toBe(false);
+    expect(v.workflow).toBeNull();
+    expect(v.problems.some((p) => p.node === 'a' && p.field === 'params.language')).toBe(true);
+  });
+
+  it('returns the parsed workflow and its static payloads when clean', () => {
+    const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a')], edges: [edge('start', 'a')] });
+    expect(v.ok).toBe(true);
+    expect(v.workflow?.limits.wallClockMinutes).toBe(30);
+    expect(v.staticPayloads).toEqual([{ node: 'a', kind: 'shell', text: 'echo hi' }]);
+  });
+
+  it('returns graph, reference and taint problems together', () => {
+    const v = validateWorkflow({ name: 'demo', description: 'x',
+      nodes: [start, http('f'), shell('a', 'echo {{ nodes.f.output }} {{ inputs.zz }}'), shell('orphan')],
+      edges: [edge('start', 'f'), edge('f', 'a')] });
+    const msgs = messages(v.problems);
+    expect(msgs.some((m) => m.startsWith('orphan:'))).toBe(true);
+    expect(msgs.some((m) => m.includes('inputs.zz'))).toBe(true);
+    expect(msgs.some((m) => m.includes('came from outside'))).toBe(true);
+  });
+});
+
+describe('results', () => {
+  it('reads the first number out of an output', () => {
+    expect(firstNumber('temp 47.5 C, was 44')).toBe(47.5);
+    expect(firstNumber('-3')).toBe(-3);
+    expect(firstNumber('none')).toBeNull();
+  });
+
+  it('the result text is the last node in order that produced output', () => {
+    const w = wf([start, shell('a'), shell('b'), notify('n', 'hi')], [edge('start', 'a'), edge('a', 'b'), edge('b', 'n')]);
+    const res = (output: string) => ({ ok: true, skipped: false, output, number: null, exitCode: 0, file: null, untrusted: false, port: 'out' as const, error: null, startedAt: 't', endedAt: 't' });
+    const run: WorkflowRun = { id: 'r', name: 'demo', version: 1, trigger: 'ui', args: {}, status: 'done',
+      nodes: { start: res(''), a: res('first'), b: res(''), n: res('hi') }, error: null, awaitingNode: null, awaitingApprovalId: null, pausedMs: 0, startedAt: 't', endedAt: 't' };
+    expect(resultText(run, w)).toBe('hi');
+    run.nodes['n'] = res('');
+    expect(resultText(run, w)).toBe('first');
+  });
+});

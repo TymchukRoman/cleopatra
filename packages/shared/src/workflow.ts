@@ -374,3 +374,281 @@ function findBackEdge(w: Workflow): Edge | null {
   for (const n of w.nodes) visit(n.id);
   return found;
 }
+
+/* ── templates (§1.6) ───────────────────────────────────────────────────── */
+
+const REFERENCE = /\{\{\s*([a-z][a-z0-9_]*(?:\.[a-z][a-zA-Z0-9_]*)*)\s*\}\}/g;
+const NODE_FIELDS = ['output', 'number', 'exitCode', 'file'] as const;
+const REPEAT_FIELDS = ['outputs', 'numbers', 'count'] as const;
+const RUN_FACTS = ['run.id', 'run.startedAt', 'workflow.name', 'now'] as const;
+
+export function templateReferences(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(REFERENCE)) {
+    const ref = m[1]!;
+    if (!out.includes(ref)) out.push(ref);
+  }
+  return out;
+}
+
+export function hasTemplates(text: string): boolean {
+  REFERENCE.lastIndex = 0;
+  return REFERENCE.test(text);
+}
+
+/** Substitutes what the resolver knows; leaves the rest in place and names it. */
+export function renderTemplate(
+  text: string, resolve: (ref: string) => string | null,
+): { text: string; missing: string[] } {
+  const missing: string[] = [];
+  const rendered = text.replace(REFERENCE, (whole, ref: string) => {
+    const value = resolve(ref);
+    if (value === null) { if (!missing.includes(ref)) missing.push(ref); return whole; }
+    return value;
+  });
+  return { text: rendered, missing };
+}
+
+/** Every field of a node that may carry a template, with its text (§1.6). */
+export function templatedFields(node: Node): { field: string; text: string }[] {
+  switch (node.kind) {
+    case 'shell': return [{ field: 'params.script', text: node.params.script }];
+    case 'script': return Object.entries(node.params.files).map(([k, v]) => ({ field: `params.files.${k}`, text: v }));
+    case 'tool': return Object.entries(node.params.values).map(([k, v]) => ({ field: `params.values.${k}`, text: v }));
+    case 'prompt': return [{ field: 'params.prompt', text: node.params.prompt }];
+    case 'http': return node.params.body === undefined ? [] : [{ field: 'params.body', text: node.params.body }];
+    case 'notify': return [{ field: 'params.text', text: node.params.text }];
+    case 'artifact': return [
+      { field: 'params.path', text: node.params.path },
+      ...(node.params.content === undefined ? [] : [{ field: 'params.content', text: node.params.content }]),
+    ];
+    case 'if': return 'phrase' in node.params.when ? [{ field: 'params.when.phrase', text: node.params.when.phrase }] : [];
+    case 'repeat': return node.params.until && 'phrase' in node.params.until
+      ? [{ field: 'params.until.phrase', text: node.params.until.phrase }] : [];
+    default: return [];
+  }
+}
+
+/** The node a reference reads, or null for inputs and run facts. */
+function referencedNode(ref: string): string | null {
+  const parts = ref.split('.');
+  return parts[0] === 'nodes' && parts.length === 3 ? parts[1]! : null;
+}
+
+export function referenceProblems(w: Workflow): Problem[] {
+  const problems: Problem[] = [];
+  const nodes = nodeMap(w);
+  const inputs = new Set(w.inputs.map((i) => i.name));
+  const ancestors = ancestorsOf(w);
+  const enclosing = bodyOf(w);
+
+  for (const node of w.nodes) {
+    for (const { field, text } of templatedFields(node)) {
+      for (const ref of templateReferences(text)) {
+        const parts = ref.split('.');
+        const quoted = `"{{ ${ref} }}"`;
+
+        if ((RUN_FACTS as readonly string[]).includes(ref)) continue;
+
+        if (parts[0] === 'inputs' && parts.length === 2) {
+          if (!inputs.has(parts[1]!)) problems.push(problem(node.id, field, `${quoted} names an input this workflow does not declare.`));
+          continue;
+        }
+
+        if (parts[0] === 'nodes' && parts.length === 3) {
+          const [, targetId, prop] = parts as [string, string, string];
+          const target = nodes.get(targetId);
+          if (!target) { problems.push(problem(node.id, field, `${quoted} refers to "${targetId}", which is not a node.`)); continue; }
+
+          const fields: readonly string[] = target.kind === 'repeat' ? REPEAT_FIELDS : NODE_FIELDS;
+          if (!fields.includes(prop)) {
+            problems.push(problem(node.id, field, target.kind === 'repeat'
+              ? `${quoted} asks for "${prop}"; a repeat offers outputs, numbers or count.`
+              : `${quoted} asks for "${prop}"; a node offers output, number, exitCode or file.`));
+            continue;
+          }
+
+          const targetBody = enclosing.get(targetId);
+          const ownBody = enclosing.get(node.id);
+          if (targetBody !== undefined && targetBody !== ownBody) {
+            problems.push(problem(node.id, field,
+              `${quoted} refers to "${targetId}", which runs inside a repeat; read "{{ nodes.${targetBody}.outputs }}" instead.`));
+            continue;
+          }
+
+          if (!(ancestors.get(node.id)?.has(targetId))) {
+            problems.push(problem(node.id, field, `${quoted} refers to "${targetId}", which does not run before "${node.id}".`));
+          }
+          continue;
+        }
+
+        problems.push(problem(node.id, field, `${quoted} is not something a template can read.`));
+      }
+    }
+  }
+  return problems;
+}
+
+/* ── taint (§2.1) ───────────────────────────────────────────────────────── */
+
+/** Whether a kind's own work stays inside the owner's machine. */
+export function isTrusted(node: Node): boolean {
+  if (node.kind === 'http') return false;
+  if (node.kind === 'prompt') return node.params.profile === 'host';
+  return true;
+}
+
+/** Nodes whose result came from outside, or was shaped by one that did. */
+export function untrustedNodes(w: Workflow): Set<string> {
+  const untrusted = new Set<string>();
+  const nodes = nodeMap(w);
+  const order = topologicalOrder(w) ?? w.nodes.map((n) => n.id);
+  const bodies = repeatBodies(w);
+
+  const readsUntrusted = (node: Node): boolean =>
+    templatedFields(node).some(({ text }) =>
+      templateReferences(text).some((ref) => { const id = referencedNode(ref); return id !== null && untrusted.has(id); }));
+
+  for (const id of order) {
+    const node = nodes.get(id);
+    if (!node) continue;
+    if (!isTrusted(node)) { untrusted.add(id); continue; }
+    if (node.kind === 'repeat') {
+      const body = bodies.get(id) ?? new Set<string>();
+      const collected = node.params.collect ?? [...body].find((b) => outgoing(w, b).length === 0);
+      // Body nodes come later in the order than the repeat itself; settle them
+      // first so the repeat's own taint is known when `done` continues.
+      for (const b of body) { const bn = nodes.get(b); if (bn && (!isTrusted(bn) || readsUntrusted(bn))) untrusted.add(b); }
+      if (collected && untrusted.has(collected)) untrusted.add(id);
+      continue;
+    }
+    if ((node.kind === 'script' || node.kind === 'tool' || node.kind === 'notify' || node.kind === 'artifact') && readsUntrusted(node)) {
+      untrusted.add(id);
+    }
+  }
+  return untrusted;
+}
+
+export function taintProblems(w: Workflow): Problem[] {
+  const problems: Problem[] = [];
+  const untrusted = untrustedNodes(w);
+  for (const node of w.nodes) {
+    const hostBound = node.kind === 'shell' || (node.kind === 'prompt' && node.params.profile === 'host');
+    if (!hostBound) continue;
+    const what = node.kind === 'shell' ? 'a script on this PC' : 'a prompt with host tools';
+    for (const { field, text } of templatedFields(node)) {
+      for (const ref of templateReferences(text)) {
+        const id = referencedNode(ref);
+        if (id !== null && untrusted.has(id)) {
+          problems.push(problem(node.id, field, `"{{ ${ref} }}" came from outside (${id}); ${what} may only use trusted values.`));
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+/* ── static payloads (§2.2) ─────────────────────────────────────────────── */
+
+export interface StaticPayload { node: string; kind: 'shell' | 'http'; text: string }
+
+/** Nodes whose payload is fixed text and can therefore be approved on save. */
+export function staticPayloads(w: Workflow): StaticPayload[] {
+  const out: StaticPayload[] = [];
+  for (const node of w.nodes) {
+    if (node.kind === 'shell' && !hasTemplates(node.params.script)) out.push({ node: node.id, kind: 'shell', text: node.params.script });
+    if (node.kind === 'http' && !hasTemplates(node.params.body ?? '')) out.push({ node: node.id, kind: 'http', text: node.params.body ?? '' });
+  }
+  return out;
+}
+
+/* ── validation, whole (§1.7) ───────────────────────────────────────────── */
+
+export interface Validation {
+  ok: boolean;
+  workflow: Workflow | null;
+  problems: Problem[];
+  staticPayloads: StaticPayload[];
+}
+
+export function validateWorkflow(raw: unknown): Validation {
+  const parsed = Workflow.safeParse(raw);
+  if (!parsed.success) {
+    const draft = (raw ?? {}) as { nodes?: { id?: unknown }[] };
+    const problems = parsed.error.issues.map((issue) => {
+      const path = issue.path.map(String);
+      let node: string | null = null;
+      let field: string | null = path.join('.') || null;
+      if (path[0] === 'nodes' && path[1] !== undefined) {
+        const id = draft.nodes?.[Number(path[1])]?.id;
+        node = typeof id === 'string' ? id : `nodes[${path[1]}]`;
+        field = path.slice(2).join('.') || null;
+      }
+      return problem(node, field, issue.message.endsWith('.') ? issue.message : `${issue.message}.`);
+    });
+    return { ok: false, workflow: null, problems, staticPayloads: [] };
+  }
+
+  const w = parsed.data;
+  const problems = [...graphProblems(w)];
+  if (topologicalOrder(w) !== null) problems.push(...referenceProblems(w), ...taintProblems(w));
+  if (problems.length > 0) return { ok: false, workflow: null, problems, staticPayloads: [] };
+  return { ok: true, workflow: w, problems: [], staticPayloads: staticPayloads(w) };
+}
+
+/* ── runs (§3) ──────────────────────────────────────────────────────────── */
+
+export interface NodeResult {
+  ok: boolean;
+  skipped: boolean;
+  output: string;
+  number: number | null;
+  exitCode: number | null;
+  file: string | null;
+  untrusted: boolean;
+  /** Which port fired. Null when the node was skipped or failed the run. */
+  port: Port | null;
+  error: string | null;
+  startedAt: string;
+  endedAt: string;
+  /** Repeat only. */
+  count?: number;
+  outputs?: string[];
+  numbers?: number[];
+  lastIteration?: Record<string, NodeResult>;
+}
+
+export type RunStatus = 'running' | 'done' | 'failed' | 'blocked' | 'awaiting-approval' | 'stopped';
+export type RunTrigger = 'ui' | 'cli' | 'schedule' | 'chat';
+
+export interface WorkflowRun {
+  id: string;
+  name: string;
+  version: number;
+  trigger: RunTrigger;
+  args: Record<string, string>;
+  status: RunStatus;
+  nodes: Record<string, NodeResult>;
+  error: string | null;
+  awaitingNode: string | null;
+  awaitingApprovalId: string | null;
+  /** Time spent parked on an approval; the wall clock excludes it. */
+  pausedMs: number;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export function firstNumber(text: string): number | null {
+  const m = /-?\d+(?:\.\d+)?/.exec(text);
+  return m ? Number(m[0]) : null;
+}
+
+/** The output of the last node in walk order that produced one (§8). */
+export function resultText(run: WorkflowRun, w: Workflow): string {
+  const order = topologicalOrder(w) ?? w.nodes.map((n) => n.id);
+  for (const id of [...order].reverse()) {
+    const r = run.nodes[id];
+    if (r && !r.skipped && r.output.trim()) return r.output;
+  }
+  return '';
+}
