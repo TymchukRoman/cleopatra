@@ -117,3 +117,15 @@ describe('a replaced question is withdrawn (review minors)', () => {
     expect(approvals.get(old!.id)?.status).toBe('approved');
   });
 });
+
+describe('a withdrawn question leaves no live buttons (gateway audit B5)', () => {
+  it('says so to whoever delivered the card, with the denied approval', () => {
+    const withdrawn: string[] = [];
+    const book = new GrantBook({ store: store.workflows, approvals, endpoints, workspace: 'C:\ws', onApprovalRaised: () => {}, onWithdrawn: (a) => { withdrawn.push(`${a.id}:${a.status}`); } });
+    const first = parse([start, shell('install', 'npm install left-pad')], [{ from: 'start', port: 'out', to: 'install' }]);
+    const [old] = book.reconcile(first.w, book.needs(first.w, first.statics));
+    const second = parse([start, shell('install', 'npm install right-pad')], [{ from: 'start', port: 'out', to: 'install' }]);
+    book.reconcile(second.w, book.needs(second.w, second.statics));
+    expect(withdrawn).toEqual([`${old!.id}:denied`]);
+  });
+});

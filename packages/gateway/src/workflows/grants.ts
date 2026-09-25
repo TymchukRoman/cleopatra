@@ -38,6 +38,8 @@ export interface GrantBookDeps {
   endpoints: EndpointBook;
   workspace: string;
   onApprovalRaised: (approvalId: string) => void;
+  /** A question withdrawn because its text changed; the gateway resolves its delivered cards. */
+  onWithdrawn?: (approval: Approval) => void;
 }
 
 export class GrantBook {
@@ -124,7 +126,10 @@ export class GrantBook {
 
   private withdraw(approvalId: string): void {
     if (this.deps.approvals.get(approvalId)?.status !== 'pending') return;
-    this.deps.approvals.deny(approvalId, 'Replaced: the workflow was saved with different text for this step.');
+    const denied = this.deps.approvals.deny(approvalId, 'Replaced: the workflow was saved with different text for this step.');
+    // The card on Telegram or Discord still had live buttons, and the flow kept
+    // its delivery record forever (audit B5); whoever delivered it resolves it.
+    this.deps.onWithdrawn?.(denied);
   }
 
   granted(workflow: string, node: string, hash: string): string | null {

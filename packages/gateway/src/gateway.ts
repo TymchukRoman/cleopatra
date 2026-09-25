@@ -1112,6 +1112,7 @@ ${text}
     const workflowGrants = new GrantBook({
       store: store.workflows, approvals, endpoints: endpointBook, workspace: WORKSPACE_DIR,
       onApprovalRaised: (id) => { void flow.deliver(id); },
+      onWithdrawn: (approval) => { void flow.afterWebDecision(approval); },
     });
     workflowBook = new WorkflowBook({
       store: store.workflows, grants: workflowGrants, jobBook, endpoints: endpointBook,
