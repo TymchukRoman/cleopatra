@@ -138,6 +138,9 @@ export function launchDetached(options: LaunchOptions): number | null {
       windowsHide: true,
       env: { ...process.env, CLEOPATRA_STATE: options.stateDir },
     });
+    // A failed launch arrives as an 'error' event; unheard, it is thrown into
+    // this process. The health poll after it is what reports the failure.
+    child.on('error', () => { /* the poll that follows says it did not come up */ });
     child.unref();
     return child.pid ?? null;
   } catch {

@@ -125,3 +125,18 @@ describe('ollama is started when nothing answers', () => {
     }
   });
 });
+
+describe('a launch that fails after spawn returns (gateway audit A10)', () => {
+  it('an error event from the child is logged, not thrown into the process', async () => {
+    const { EventEmitter } = await import('node:events');
+    const child = Object.assign(new EventEmitter(), { unref: () => {}, pid: 4242 });
+    const warn = vi.fn();
+    const s = new OllamaStarter({
+      url: 'http://127.0.0.1:11434', locate: () => 'ollama.exe',
+      spawn: () => child as never, log: { info: vi.fn(), warn } as never,
+    });
+    expect(await s.ensure(false)).toBe('started');
+    expect(() => child.emit('error', Object.assign(new Error('spawn EACCES'), { code: 'EACCES' }))).not.toThrow();
+    expect(warn).toHaveBeenCalled();
+  });
+});

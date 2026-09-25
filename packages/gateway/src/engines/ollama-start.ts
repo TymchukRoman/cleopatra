@@ -150,6 +150,10 @@ export class OllamaStarter {
         stdio: 'ignore',
         windowsHide: true,
       });
+      // A launch can fail after spawn returns (EACCES, a binary removed since
+      // `locate`), as an 'error' event. With no listener that event is thrown
+      // into the process from the 60 s probe (audit A10).
+      child.on('error', (err: Error) => { this.options.log.warn({ error: String(err) }, 'ollama failed to start'); });
       child.unref();
       this.options.log.info(
         { attempt: this.attempts, pid: child.pid },
