@@ -4,37 +4,46 @@ import { Icon } from './design/icons.js';
 /**
  * Navigation (Design §4, D-20 as amended).
  *
- * Sixteen destinations in four groups. "Exactly six" left two specified surfaces
- * homeless — job *definitions* (Tasks shows runs) and the Digest, which Home
- * absorbs — and Tools, Repos and Links each earned one by being a feature
- * rather than a panel. Grouping is what keeps twelve scannable; a feature with
- * no destination is a feature nobody can reach.
+ * Eleven destinations: ten in two groups, and Settings pinned to the rail's
+ * foot. Overview is what the owner looks at and reaches for; Ledger is the
+ * record of what happened and what is kept. A feature with no destination is a
+ * feature nobody can reach, and a destination nobody opens is a feature that
+ * should go — eleven is what was left after the second rule was applied.
  *
- * Projects and Repos are deliberately separate destinations rather than one.
- * A repo is a folder agents may write in; a project is the workspace built
- * around a piece of work, which may point at several repos, or none. They were
- * briefly the same word and it made both of them unfindable.
+ * `tests/e2e/rail.test.ts` measures the rail against a 1440×900 laptop, so
+ * the next destination pays for itself there.
  *
  * Routing is a hash, not a router library, with one optional segment used by
- * the project page (`#/projects/<id>`) and by search (`#/search/<query>`, so a
- * search survives a reload and can be linked to). One user, sixteen screens,
- * one level of nesting — a router dependency here would be more machinery than
- * navigation.
+ * the tool page (`#/tools/<name>`) and by chat (`#/chat/<id>`). One user,
+ * eleven screens, one level of nesting — a router dependency here would be
+ * more machinery than navigation.
  */
 
 export type ViewId =
-  | 'home' | 'chat' | 'approvals' | 'search' | 'tools'
-  | 'projects' | 'repos'
-  | 'tasks' | 'jobs' | 'watches' | 'digest' | 'library' | 'memory' | 'links' | 'logs'
+  | 'home' | 'chat' | 'todos' | 'approvals' | 'tools' | 'workflows'
+  | 'jobs' | 'digest' | 'library' | 'links' | 'logs'
   | 'settings';
 
-export type NavGroup = 'Overview' | 'Build' | 'Ledger' | null;
+export type NavGroup = 'Overview' | 'Ledger' | null;
 
 export interface Destination {
   id: ViewId;
   label: string;
   group: NavGroup;
   icon: () => ReactElement;
+  /**
+   * Pinned to the foot of the rail rather than listed in a group (ledger #160).
+   *
+   * The design requirements have said "Settings, pinned bottom" since they were
+   * written, and it was not: it sat at the end of the list, which was fine while
+   * the list fitted. When the list stopped fitting the end of it was cut off —
+   * so the two controls you reach for when a screen has gone wrong were the two
+   * the screen would not show you.
+   *
+   * A pinned destination is outside the scroll region, so no number of
+   * destinations above it can push it off.
+   */
+  pinned?: true;
 }
 
 /**
@@ -45,69 +54,81 @@ export const DESTINATIONS: Destination[] = [
   { id: 'home', label: 'Home', group: 'Overview', icon: Icon.home },
   { id: 'chat', label: 'Chat', group: 'Overview', icon: Icon.chat },
   /**
-   * Search is a destination as well as a keystroke (D-49).
+   * The owner's own list, under Overview rather than Ledger (ledger #132).
    *
-   * ⌘K reaches it faster and is how it will mostly be used, but a capability
-   * that exists only as a shortcut is one that half the people who would want it
-   * never discover. It sits under Overview because "where did I put that" is an
-   * overview question, not a ledger one.
+   * The Ledger group is *her* record — what she ran, what she keeps, what she
+   * watched. This is the one list on the dashboard that belongs to the owner,
+   * and it is looked at daily, which is what Overview is for.
    */
-  { id: 'search', label: 'Search', group: 'Overview', icon: Icon.search },
+  { id: 'todos', label: 'To do', group: 'Overview', icon: Icon.check },
   { id: 'approvals', label: 'Approvals', group: 'Overview', icon: Icon.seal },
-
-  { id: 'projects', label: 'Projects', group: 'Build', icon: Icon.project },
-  { id: 'repos', label: 'Repos', group: 'Build', icon: Icon.repo },
-  { id: 'tools', label: 'Tools', group: 'Build', icon: Icon.tools },
+  /** Tools, skills and endpoints — what the owner has taught her to reach. */
+  { id: 'tools', label: 'Tools', group: 'Overview', icon: Icon.tools },
+  /** Workflows — programs of nodes that run on this PC (D-149). */
+  { id: 'workflows', label: 'Workflows', group: 'Overview', icon: Icon.flow },
 
   /**
-   * Renamed from "Tasks", which the owner asked the meaning of — fairly.
-   *
-   * A `task` is a durable queue row and only channel messages ever became one:
-   * `TaskQueue.enqueue` is called from nowhere. So the screen listed a single
-   * Telegram message while the real record of her work — chats, jobs, watches,
-   * tool runs — lived in `activities` and had no destination at all.
+   * Automations, and everything else that runs without being asked: the
+   * built-in jobs, the owner's own, and the reminders, follow-ups and watches
+   * waiting on the clock.
    */
-  { id: 'tasks', label: 'Activity', group: 'Ledger', icon: Icon.tasks },
   { id: 'jobs', label: 'Jobs', group: 'Ledger', icon: Icon.clock },
-  /**
-   * Watches, out of the tracker list and onto a screen of their own.
-   *
-   * They were a line of text inside Jobs, so there was no way to see when one
-   * last looked or whether it still worked — and the normal state of a working
-   * watch is silence, which is indistinguishable from a broken one without a
-   * place to look.
-   */
-  { id: 'watches', label: 'Watches', group: 'Ledger', icon: Icon.eye },
   /**
    * The digest archive, under Ledger because that is what it is.
    *
-   * Home absorbs *today's* digest, which is why this destination did not exist:
-   * the header above used to say the Digest was homeless and Home took it in.
-   * That is still true for today's. What was missing is every other day — a
+   * Home absorbs *today's* digest. What was missing is every other day — a
    * message scrolled past at 07:30 is not a record, and the quiet mornings,
    * which are most of them, left no trace at all.
    */
   { id: 'digest', label: 'Mornings', group: 'Ledger', icon: Icon.sun },
   /**
-   * The Library, beside Links and Memory — the three places things are kept.
+   * The Library, beside Links — the two places things are kept.
    *
-   * Links are addresses, Memory is what she has learned, and this is the files.
-   * Until it existed, anything she wrote to disk was findable only by knowing
-   * the path.
+   * Links are addresses, and this is the files. Until it existed, anything she
+   * wrote to disk was findable only by knowing the path.
    */
   { id: 'library', label: 'Library', group: 'Ledger', icon: Icon.book },
-  { id: 'memory', label: 'Memory', group: 'Ledger', icon: Icon.memory },
   { id: 'links', label: 'Links', group: 'Ledger', icon: Icon.link },
   { id: 'logs', label: 'Logs', group: 'Ledger', icon: Icon.logs },
 
-  { id: 'settings', label: 'Settings', group: null, icon: Icon.gear },
+  { id: 'settings', label: 'Settings', group: null, icon: Icon.gear, pinned: true },
 ];
 
 const IDS = new Set(DESTINATIONS.map((d) => d.id));
 
+/**
+ * The two that can never be taken off the rail.
+ *
+ * Home is where every other route falls back to, and Settings is where the
+ * switch that hid things lives — hiding it would be a one-way door. A setting
+ * that can strand you is a setting nobody dares use.
+ */
+export const ALWAYS_SHOWN: ViewId[] = ['home', 'settings'];
+
+/** Every destination the owner is allowed to hide, in rail order. */
+export function hideable(): Destination[] {
+  return DESTINATIONS.filter((d) => !ALWAYS_SHOWN.includes(d.id));
+}
+
+/**
+ * Hidden means off the rail, not gone.
+ *
+ * ⌘K still lists it, `g x` still goes there, and a link into it still works.
+ * The rail is a shortcut bar, and this is the owner saying which shortcuts they
+ * want — not which parts of the product exist.
+ */
+function shown(hidden: readonly string[]): Destination[] {
+  return DESTINATIONS.filter(
+    (d) => ALWAYS_SHOWN.includes(d.id) || !hidden.includes(d.id),
+  );
+}
+
 /** The hash, split into a destination and an optional id. */
 export function currentRoute(hash: string = window.location.hash): { view: ViewId; id: string | null } {
-  const [head, tail] = hash.replace(/^#\/?/, '').split('/');
+  // The query string is stripped before matching, so a link that carries one
+  // still lands on its screen rather than silently falling back to Home.
+  const [path] = hash.replace(/^#\/?/, '').split('?');
+  const [head, tail] = (path ?? '').split('/');
   const view = (head ?? '') as ViewId;
   return { view: IDS.has(view) ? view : 'home', id: tail ?? null };
 }
@@ -120,13 +141,31 @@ export function go(id: ViewId, sub?: string): void {
   window.location.hash = sub ? `#/${id}/${sub}` : `#/${id}`;
 }
 
-/** Grouped for rendering, preserving declaration order. */
-export function grouped(): { group: NavGroup; items: Destination[] }[] {
+/**
+ * Grouped for rendering, preserving declaration order.
+ *
+ * Pinned destinations are not here — they are rendered by the rail's foot, and a
+ * destination in both places would be two buttons for one screen.
+ */
+export function grouped(hidden: readonly string[] = []): { group: NavGroup; items: Destination[] }[] {
   const out: { group: NavGroup; items: Destination[] }[] = [];
-  for (const dest of DESTINATIONS) {
+  for (const dest of shown(hidden)) {
+    if (dest.pinned) continue;
     const last = out.at(-1);
     if (last && last.group === dest.group) last.items.push(dest);
     else out.push({ group: dest.group, items: [dest] });
   }
   return out;
+}
+
+/** The destinations the rail keeps in its foot, in declaration order. */
+export function pinned(): Destination[] {
+  return DESTINATIONS.filter((d) => d.pinned === true);
+}
+
+/** A group with every one of its destinations hidden draws no heading. */
+export function groupsWithItems(
+  hidden: readonly string[] = [],
+): { group: NavGroup; items: Destination[] }[] {
+  return grouped(hidden).filter((g) => g.items.length > 0);
 }

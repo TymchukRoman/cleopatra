@@ -1,0 +1,104 @@
+import { useState, type ReactElement } from 'react';
+import { workflows as api, type WorkflowSummary } from '../api.js';
+import { Icon } from '../design/icons.js';
+import { IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
+import { Empty, Failed, Loading, useResource, when } from './shared.js';
+import { useCreate } from '../create/CreationManager.js';
+import { go } from '../nav.js';
+
+/**
+ * The Workflows screen (D-149, spec §9.1).
+ *
+ * The shared `.row` layout, two inline actions at most — Run, because it is
+ * the frequent one, and the menu — and the rest behind `⋯` (D-74).
+ */
+export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, onDelete }: {
+  workflows: WorkflowSummary[];
+  onRun: (name: string) => void; onOpen: (name: string) => void; onRuns: (name: string) => void;
+  onDuplicate: (name: string) => void; onDelete: (name: string) => void;
+}): ReactElement {
+  return (
+    <ul className="rows" aria-label="Workflows">
+      {workflows.map((w) => {
+        const state = w.grants.pending.length > 0
+          ? <Meta tone="warn">waiting for approval</Meta>
+          : w.grants.refused.length > 0 ? <Meta tone="danger">refused</Meta> : null;
+        const held = w.grants.pending.length > 0 || w.grants.refused.length > 0;
+        return (
+          <li className="row" key={w.name}>
+            <div className="row__main">
+              <button type="button" className="row__title" onClick={() => onOpen(w.name)}>{w.name}</button>
+              <div className="row__sub">{w.description}</div>
+            </div>
+            <div className="row__meta">
+              <Meta tone="quiet">{w.trigger}</Meta>
+              <Meta tone="quiet" num>{w.inputs} input{w.inputs === 1 ? '' : 's'}</Meta>
+              {w.lastRun && (
+                <Meta tone={w.lastRun.status === 'done' ? 'ok' : w.lastRun.status === 'running' ? undefined : 'danger'}>
+                  {w.lastRun.status} · {when(w.lastRun.startedAt)}
+                </Meta>
+              )}
+              {state}
+            </div>
+            <div className="row__acts">
+              <IconAction label={`Run ${w.name}`} icon={Icon.refresh({ size: 15 })} onSelect={() => onRun(w.name)} disabled={held} />
+              <RowMenu label={`Actions for ${w.name}`} items={[
+                { label: 'Open', icon: Icon.edit({ size: 15 }), onSelect: () => onOpen(w.name) },
+                { label: 'Runs', icon: Icon.clock({ size: 15 }), onSelect: () => onRuns(w.name) },
+                { label: 'Duplicate', icon: Icon.branch({ size: 15 }), onSelect: () => onDuplicate(w.name) },
+                { label: 'Delete', icon: Icon.trash({ size: 15 }), danger: true, separated: true, onSelect: () => onDelete(w.name) },
+              ]} />
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function WorkflowsView(): ReactElement {
+  const create = useCreate();
+  const { data, error, loading, reload } = useResource(() => api.list(), [create.created]);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function act(what: () => Promise<unknown>, said: string): Promise<void> {
+    try { await what(); setNote(said); reload(); } catch (err) { setNote(err instanceof Error ? err.message : String(err)); }
+  }
+
+  return (
+    <section className="page">
+      <PageHead
+        title="Workflows"
+        info="Programs of nodes that run on this PC — from here, from a terminal, or on a schedule. Each node is a script, a sandboxed computation, a prompt, an endpoint call or a message; a canvas shows how they connect."
+      >
+        <IconAction label="New workflow" icon={Icon.plus({ size: 16 })} onSelect={() => create.open({ entity: 'workflow' })} />
+      </PageHead>
+      {note && <p className="clp-field__hint" role="status">{note}</p>}
+      {loading && <Loading rows={4} />}
+      {error && <Failed reason={error} />}
+      {data && data.workflows.length === 0 && (
+        <Empty title="No workflows yet" mark="shabti" action={{ label: 'Start from a template', onSelect: () => go('workflows', 'new') }}>
+          A workflow is a graph of nodes that runs on this machine. Start from the PC temperature report or the image generator, or draw one from nothing.
+        </Empty>
+      )}
+      {data && data.workflows.length > 0 && (
+        <WorkflowRows
+          workflows={data.workflows}
+          onRun={(name) => go('workflows', `${name}?run=1`)}
+          onOpen={(name) => go('workflows', name)}
+          onRuns={(name) => go('workflows', `${name}?runs=1`)}
+          onDuplicate={(name) => void act(async () => {
+            const stored = await api.get(name);
+            const copy = { ...stored.workflow, name: `${name}-copy`.slice(0, 40) };
+            await api.put(copy.name, copy);
+          }, `${name} duplicated.`)}
+          onDelete={(name) => {
+            if (window.confirm(`Delete the workflow "${name}"? Its runs and its schedule go with it.`)) {
+              void act(() => api.remove(name), `${name} deleted.`);
+            }
+          }}
+        />
+      )}
+    </section>
+  );
+}

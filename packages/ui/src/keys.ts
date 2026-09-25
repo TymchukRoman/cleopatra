@@ -45,6 +45,8 @@ export interface GlobalKeyHandlers {
   onGo: (id: string) => void;
   onPalette: () => void;
   onHelp: () => void;
+  /** Open the creation manager. Bare `c`, because making things is the point. */
+  onCreate: () => void;
 }
 
 export function useGlobalKeys(handlers: GlobalKeyHandlers): void {
@@ -56,7 +58,7 @@ export function useGlobalKeys(handlers: GlobalKeyHandlers): void {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      const { destinations, onGo, onPalette, onHelp } = latest.current;
+      const { destinations, onGo, onPalette, onHelp, onCreate } = latest.current;
 
       // ⌘K / Ctrl-K works while typing, deliberately: it is a chord, it collides
       // with nothing, and wanting the palette mid-sentence is common.
@@ -83,6 +85,18 @@ export function useGlobalKeys(handlers: GlobalKeyHandlers): void {
       switch (e.key) {
         case 'g':
           armed.current = Date.now();
+          break;
+        case 'c':
+          /**
+           * A bare letter, and it is safe because of `isTyping` above.
+           *
+           * `c` for compose is what every mail client and every issue tracker
+           * has trained people to expect, and the one place it would be a
+           * disaster — firing mid-sentence — is already ruled out by the check
+           * this whole file is built around.
+           */
+          e.preventDefault();
+          onCreate();
           break;
         case '/':
           // The search key everywhere on the web. Opening the palette rather
@@ -165,33 +179,42 @@ export function useListKeys(count: number, onOpen?: (index: number) => void): {
  * two cannot disagree — a help screen that lists a key which does nothing is
  * worse than no help screen.
  */
-export const SHORTCUTS: { keys: string; what: string }[] = [
+export const SHORTCUTS: { keys: string; what: string; go?: string }[] = [
   { keys: '⌘K', what: 'Open the palette — capture, ask, or go' },
   { keys: '/', what: 'The same, from the keyboard' },
-  { keys: 'g h', what: 'Home' },
-  { keys: 'g c', what: 'Chat' },
-  { keys: 'g s', what: 'Search' },
-  { keys: 'g a', what: 'Approvals' },
-  { keys: 'g w', what: 'Watches' },
-  { keys: 'g j', what: 'Jobs' },
-  { keys: 'g l', what: 'Links' },
-  { keys: 'g m', what: 'Memory' },
-  { keys: 'g ,', what: 'Settings' },
+  { keys: 'c', what: 'Make something — a to-do, a link, a watch' },
+  { keys: 'g h', what: 'Home', go: 'home' },
+  { keys: 'g c', what: 'Chat', go: 'chat' },
+  // `g u`: d and l are taken by Mornings and Links, so the list takes the
+  // letter nothing else wanted rather than displacing one.
+  { keys: 'g u', what: 'To do', go: 'todos' },
+  { keys: 'g a', what: 'Approvals', go: 'approvals' },
+  { keys: 'g o', what: 'Tools', go: 'tools' },
+  { keys: 'g w', what: 'Workflows', go: 'workflows' },
+  { keys: 'g j', what: 'Jobs', go: 'jobs' },
+  { keys: 'g d', what: 'Mornings', go: 'digest' },
+  { keys: 'g b', what: 'Library', go: 'library' },
+  { keys: 'g l', what: 'Links', go: 'links' },
+  { keys: 'g x', what: 'Logs', go: 'logs' },
+  { keys: 'g ,', what: 'Settings', go: 'settings' },
   { keys: 'j / k', what: 'Move down and up a list' },
   { keys: 'Enter', what: 'Open what is selected' },
   { keys: 'Esc', what: 'Close, or clear the selection' },
   { keys: '?', what: 'This list' },
 ];
 
-/** The `g`-sequence table, derived from the same source the help sheet renders. */
-export const GO_KEYS: Record<string, string> = {
-  h: 'home',
-  c: 'chat',
-  s: 'search',
-  a: 'approvals',
-  w: 'watches',
-  j: 'jobs',
-  l: 'links',
-  m: 'memory',
-  ',': 'settings',
-};
+/**
+ * The `g`-sequence table, **derived** from the list the help sheet renders.
+ *
+ * The comment above claimed this for some time while `GO_KEYS` was a second
+ * hand-written literal beside it — so the two could disagree, and did the
+ * moment destinations were added to one and not the other. A help screen
+ * listing a key that does nothing is worse than no help screen, and the only
+ * way to mean it is to build one from the other (D-57).
+ */
+export const GO_KEYS: Record<string, string> = Object.fromEntries(
+  SHORTCUTS
+    .filter((s): s is { keys: string; what: string; go: string } => Boolean(s.go))
+    .map((s) => [s.keys.slice(2), s.go]),
+);
+

@@ -1,30 +1,27 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { DESTINATIONS, currentRoute, go, grouped, type ViewId } from './nav.js';
 import {
-  api, activities as activityApi, Unauthorized,
-  type CapabilityReport, type Health, type Summary,
+  DESTINATIONS, currentRoute, go, groupsWithItems, pinned, type ViewId,
+} from './nav.js';
+import {
+  api, Unauthorized,
+  type CapabilityReport, type Health, type Reach, type Summary,
 } from './api.js';
 import { Icon } from './design/icons.js';
-import { ThemeToggle } from './ThemeToggle.js';
 import { Home } from './Home.js';
 import { LinksView } from './views/LinksView.js';
+import { TodosView } from './views/TodosView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
+import { WorkflowsView } from './views/WorkflowsView.js';
+import { WorkflowPage } from './views/WorkflowPage.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { EngineSwitch } from './EngineSwitch.js';
 import { paletteActions, putHandoff, type PaletteAction } from './palette-actions.js';
-import { links as linksApi, agenda } from './api.js';
-import { ProjectsView } from './views/ProjectsView.js';
-import { ReposView } from './views/ReposView.js';
-import { RepoPage } from './views/RepoPage.js';
+import { links as linksApi } from './api.js';
 import { SettingsView } from './views/SettingsView.js';
 import { Loading } from './views/shared.js';
-import { ActivityView } from './views/ActivityView.js';
 import { LogsView } from './views/LogsView.js';
 import { JobsView } from './views/JobsView.js';
-import { MemoryView } from './views/MemoryView.js';
-import { WatchesView } from './views/WatchesView.js';
-import { SearchView } from './views/SearchView.js';
 import { DigestView } from './views/DigestView.js';
 import { LibraryView } from './views/LibraryView.js';
 import { useGlobalKeys, SHORTCUTS, GO_KEYS } from './keys.js';
@@ -32,6 +29,12 @@ import { Approvals } from './Cartouche.js';
 import { Chat } from './Chat.js';
 import { Orb, orbState } from './design/Orb.js';
 import { ActivityFeed, useActivities } from './activity.js';
+import { CreateProvider, useCreate } from './create/CreationManager.js';
+import { PinsProvider } from './pins.js';
+import { NavProvider, useHiddenNav } from './nav-prefs.js';
+import { IconAction } from './ui/controls.js';
+import { CivilDay } from './ui/marks.js';
+import { sunForm } from './ui/egypt.js';
 
 /**
  * The Control UI shell.
@@ -60,7 +63,7 @@ function useHashRoute(): { view: ViewId; id: string | null } {
  * An overlay must not survive a navigation.
  *
  * The palette closes itself when you choose something or press Escape, but the
- * hash can change by other routes — the back button, a link from a project page.
+ * hash can change by other routes — the back button, a link from another screen.
  * An overlay still covering a screen you have already left is a screen you
  * cannot use, and the only way out is a keystroke nobody thinks to try.
  */
@@ -93,12 +96,23 @@ function Greeting(): ReactElement {
     : hour < 12 ? 'Good morning'
       : hour < 18 ? 'Good afternoon' : 'Good evening';
 
+  // The same three parts of the day the sun itself was named in three (D-77).
+  const sun = sunForm(hour);
+
   return (
     <span className="topbar-greeting">
-      <span className="topbar-greeting__word">{greeting}</span>
+      <span className="topbar-greeting__word" title={`${sun.name} — ${sun.means}.`}>
+        {greeting}
+      </span>
       <span className="clp-num topbar-greeting__when">
         {now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}
       </span>
+      {/* And the same day in the calendar Egypt actually ran on (D-77).
+          Three characters wide, next to a clock that is already there, and it
+          changes every day — which is the difference between an easter egg and
+          a mascot. Once a year it stops naming a month at all and names a god
+          instead, because for five days there is no month to name. */}
+      <CivilDay at={now} />
     </span>
   );
 }
@@ -133,6 +147,7 @@ function Shortcuts({ onClose }: { onClose: () => void }): ReactElement {
 }
 
 function Palette({ onClose }: { onClose: () => void }): ReactElement {
+  const create = useCreate();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -164,17 +179,21 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
           onClose();
           break;
         case 'watch':
-          await agenda.addTracker({ kind: 'watch', what: action.payload });
+          /**
+           * Handed to the form rather than created here (D-55).
+           *
+           * ⌘K used to create the watch outright, which meant it silently got
+           * the whole-page mode — the one that fires on adverts and datestamps.
+           * A watch you did not choose the terms of is a notification you will
+           * learn to ignore, so the palette carries the address and the form
+           * asks the one question that matters.
+           *
+           * Straight into the creation manager now, rather than through
+           * `sessionStorage` to a form on the Jobs page. One fewer indirection,
+           * and a draft the owner typed never touches storage.
+           */
           onClose();
-          // Watches have their own screen now, and landing on it is how you find
-          // out that it exists.
-          go('watches');
-          break;
-        case 'search':
-          // No request from here: the view owns the query, the debounce and the
-          // filters, and a second fetch fired by the palette would race it.
-          onClose();
-          go('search', encodeURIComponent(action.payload));
+          create.open({ entity: 'watch', seed: { url: action.payload } });
           break;
         case 'ask':
           // Handed over rather than sent from here: the socket lives in Chat,
@@ -186,9 +205,8 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
         case 'remind':
           // No time is guessed. The text is carried to the form and the time is
           // picked there — one click slower, and never the wrong Thursday.
-          putHandoff({ to: 'remind', text: action.payload });
           onClose();
-          go('jobs');
+          create.open({ entity: 'reminder', seed: { what: action.payload } });
           break;
       }
     } catch (err) {
@@ -274,15 +292,17 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
 function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
   const { view, id: routeId } = useHashRoute();
   const { running } = useActivities();
+  const create = useCreate();
+  const { hidden } = useHiddenNav();
   const [health, setHealth] = useState<Health | null>(null);
   const [caps, setCaps] = useState<CapabilityReport[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
+  /** Where anything urgent would land, beside the capability rows (D-102). */
+  const [reach, setReach] = useState<Reach | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [booting, setBooting] = useState(true);
-  const [taskCount, setTaskCount] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
-  const [history, setHistory] = useState<{ day: string; count: number }[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -290,18 +310,12 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
       setHealth(h);
       setCaps(c.capabilities);
       setSummary(c.summary);
-
-      // Real telemetry only — a tile never invents a value to fill the row.
-      const t = await api.tasks().catch(() => ({ tasks: [] }));
-      setTaskCount(t.tasks.length);
+      setReach(c.reach);
 
       // The rail badge was hardcoded to zero, so a waiting approval was
       // invisible from every screen except its own.
       const a = await api.approvals().catch(() => ({ approvals: [] }));
       setPendingApprovals(a.approvals.length);
-
-      const feed = await activityApi.list().catch(() => null);
-      if (feed) setHistory(feed.history);
     } catch (err) {
       if (err instanceof Unauthorized) onSignedOut();
     } finally {
@@ -311,6 +325,20 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
 
   useEffect(() => { void load(); }, [load]);
   useClosedOnNavigation(useCallback(() => setPaletteOpen(false), []));
+
+  /**
+   * Show the owner where they are, even when the rail is taller than the screen.
+   *
+   * The rail scrolls on a short panel, and arriving on Logs while the rail is
+   * showing Home is a dashboard that cannot answer "where am I". `nearest`
+   * matters: it scrolls the one container that needs it, by the least it can,
+   * and does nothing at all when the row is already in view — which is every
+   * time on a screen tall enough, so nobody ever sees it move.
+   */
+  useEffect(() => {
+    document.querySelector('.clp-sidenav__scroll .is-active')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [view]);
 
   /**
    * The keyboard, properly (D-49).
@@ -326,6 +354,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
     onGo: (id) => { go(id as never); },
     onPalette: () => setPaletteOpen(true),
     onHelp: () => setHelpOpen((v) => !v),
+    onCreate: () => create.open(),
   });
 
   useEffect(() => {
@@ -355,28 +384,49 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           <span className="clp-brand brand-word">Cleopatra</span>
         </div>
 
-        {grouped().map(({ group, items }) => (
-          <div key={group ?? 'system'}>
-            {group && <div className="clp-sidenav__label">{group}</div>}
-            {items.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                className={`clp-sidenav__item${view === d.id ? ' is-active' : ''}`}
-                aria-current={view === d.id ? 'page' : undefined}
-                onClick={() => go(d.id)}
-              >
-                {d.icon()}
-                <span>{d.label}</span>
-                {d.id === 'approvals' && pendingApprovals > 0 && (
-                  <span className="clp-badge clp-badge--gold clp-sidenav__end">{pendingApprovals}</span>
-                )}
-              </button>
-            ))}
-          </div>
-        ))}
+        {/* Three bands: the brand, a list that gives way, and the two ways out.
+            Only the middle one scrolls (ledger #160). The rail is twenty
+            destinations tall and a laptop is not, and what it used to do was not
+            scroll but *clip* — `.app` hides its overflow, so on a 1366×768 panel
+            Memory, Links, Logs, Settings and Sign out simply were not drawn.
+            Pinning the foot outside the scroll region is what makes that
+            impossible to reproduce, whatever the list above it does. */}
+        <div className="clp-sidenav__scroll">
+          {groupsWithItems(hidden).map(({ group, items }) => (
+            <div key={group ?? 'system'}>
+              {group && <div className="clp-sidenav__label">{group}</div>}
+              {items.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  className={`clp-sidenav__item${view === d.id ? ' is-active' : ''}`}
+                  aria-current={view === d.id ? 'page' : undefined}
+                  onClick={() => go(d.id)}
+                >
+                  {d.icon()}
+                  <span>{d.label}</span>
+                  {d.id === 'approvals' && pendingApprovals > 0 && (
+                    <span className="clp-badge clp-badge--gold clp-sidenav__end">{pendingApprovals}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
 
         <div className="clp-sidenav__foot">
+          {pinned().map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              className={`clp-sidenav__item${view === d.id ? ' is-active' : ''}`}
+              aria-current={view === d.id ? 'page' : undefined}
+              onClick={() => go(d.id)}
+            >
+              {d.icon()}
+              <span>{d.label}</span>
+            </button>
+          ))}
           <button
             type="button"
             className="clp-sidenav__item"
@@ -418,10 +468,16 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
               })}
               onSelect={() => go(pendingApprovals > 0 ? 'approvals' : 'home')}
             />
-            {/* Beside the theme toggle, because the moment you want it is the
-                moment you notice the warning on it. */}
+            {/* In the top bar, because the moment you want it is the moment
+                you notice the warning on it. */}
             <EngineSwitch />
-            <ThemeToggle />
+            {/* Making something is a global act, not a property of the screen
+                you happen to be on — so it lives in the chrome, beside ⌘K, and
+                every page below is free of the form it used to carry. */}
+            <IconAction
+              label="Make something · c" icon={Icon.plus({ size: 17 })}
+              onSelect={() => create.open()} below
+            />
             <button
               type="button"
               className="clp-btn clp-btn--ghost clp-btn--sm"
@@ -437,8 +493,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           <div className="app-measure">
           {/* Keyed on the route, so a view that threw gets a fresh attempt when
               you navigate back rather than staying a tombstone. One view's crash
-              must not blank the whole dashboard — that is what "the repo page is
-              not working" looked like from the outside. */}
+              must not blank the whole dashboard. */}
           <ErrorBoundary where={view} key={`${view}/${routeId ?? ''}`}>
           {booting && <Loading />}
 
@@ -447,9 +502,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
               health={health}
               summary={summary}
               caps={caps}
-              taskCount={taskCount}
               pendingApprovals={pendingApprovals}
-              history={history}
               onChanged={() => void load()}
             />
           )}
@@ -460,24 +513,20 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
               conversationId={routeId}
             />
           )}
+          {!booting && view === 'todos' && <TodosView />}
           {!booting && view === 'approvals' && <Approvals />}
           {/* One optional segment names the tool. The list and the tool are
               different screens, not one screen with a row expanded. */}
           {!booting && view === 'tools' && (routeId ? <ToolPage name={routeId} /> : <ToolsView />)}
-          {!booting && view === 'projects' && <ProjectsView id={routeId} />}
-          {/* Finding a repo and working in one are different screens. */}
-          {!booting && view === 'repos' && (routeId ? <RepoPage id={routeId} /> : <ReposView />)}
-          {!booting && view === 'tasks' && <ActivityView />}
+          {!booting && view === 'workflows' && (routeId ? <WorkflowPage name={routeId} /> : <WorkflowsView />)}
           {!booting && view === 'jobs' && <JobsView />}
-          {!booting && view === 'watches' && <WatchesView />}
           {!booting && view === 'digest' && <DigestView />}
           {!booting && view === 'library' && <LibraryView />}
-          {!booting && view === 'search' && <SearchView />}
-          {!booting && view === 'memory' && <MemoryView caps={caps} />}
           {!booting && view === 'links' && <LinksView />}
           {!booting && view === 'logs' && <LogsView />}
           {!booting && view === 'settings' && summary && (
-            <SettingsView caps={caps} summary={summary} onChanged={() => void load()} />
+            <SettingsView caps={caps} summary={summary} reach={reach ?? undefined}
+                          onChanged={() => void load()} />
           )}
           </ErrorBoundary>
           </div>
@@ -498,9 +547,25 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
  * you navigate would each reconnect. Work outlives a view, so its feed has to.
  */
 export function Shell({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
+  /**
+   * One creation manager for the whole app, above the router.
+   *
+   * Mounted here so `c` works on every screen and so the modal survives the
+   * navigation it performs — "make it, then go and look" would otherwise
+   * unmount the dialog announcing that it worked.
+   *
+   * Screens learn to reload by reading `useCreate().created` — see the note on
+   * that field.
+   */
   return (
     <ActivityFeed>
-      <ShellBody onSignedOut={onSignedOut} />
+      <NavProvider>
+        <PinsProvider>
+          <CreateProvider>
+            <ShellBody onSignedOut={onSignedOut} />
+          </CreateProvider>
+        </PinsProvider>
+      </NavProvider>
     </ActivityFeed>
   );
 }
