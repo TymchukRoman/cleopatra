@@ -25,6 +25,7 @@ export const KIND_INFO: Record<NodeKind, { label: string; sentence: string; glyp
   notify: { label: 'Notify me', sentence: 'A message to your channels, with values from earlier nodes.', glyph: 'send' },
   artifact: { label: 'Keep a file', sentence: 'Writes text, or copies a file an earlier node produced, into the Library.', glyph: 'book' },
   extract: { label: 'Read a value', sentence: 'Takes one value out of an earlier output by JSON path or pattern. Nothing runs; it is as trusted as what it reads.', glyph: 'filter' },
+  workflow: { label: 'Run a workflow', sentence: 'Runs another of your workflows with values from this one; its result becomes this node output. It is as trusted as what it can return.', glyph: 'flow' },
   wait: { label: 'Wait', sentence: 'Pauses for a number of seconds.', glyph: 'clock' },
   repeat: { label: 'Repeat', sentence: 'Runs the nodes on its each port N times or for a while, then continues from done with what it collected.', glyph: 'refresh' },
   if: { label: 'If', sentence: 'One typed check; true or false continues.', glyph: 'branch' },
@@ -51,6 +52,7 @@ export function defaultParams(kind: NodeKind): Node['params'] {
     case 'notify': return { text: '' };
     case 'artifact': return { path: '', content: '' };
     case 'extract': return { from: '', json: 'value', group: 0, onError: 'stop' };
+    case 'workflow': return { workflow: '', args: {}, onError: 'stop' };
     case 'wait': return { seconds: 5 };
     case 'repeat': return { times: 3 };
     case 'if': return { when: { check: 'ok', node: '' } };
@@ -68,6 +70,7 @@ export function summaryOf(node: Node): string {
     case 'notify': return node.params.text.split('\n')[0] ?? '';
     case 'artifact': return node.params.path;
     case 'extract': return `${node.params.from} · ${node.params.json ?? node.params.regex ?? ''}`;
+    case 'workflow': return node.params.workflow;
     case 'wait': return `${node.params.seconds}s`;
     case 'repeat': return node.params.times !== undefined ? `${node.params.times} times` : `for ${node.params.forSeconds}s`;
     case 'if': return `${node.params.when.check}${'node' in node.params.when ? ` ${node.params.when.node}` : ''}`;

@@ -1,5 +1,6 @@
 import {
-  validateWorkflow, type Workflow, type Problem, type WorkflowInput,
+  validateWorkflow, untrustedNodes, untrustedArgs, taintProblems, MAX_CALL_DEPTH,
+  Workflow as WorkflowSchema, type Workflow, type Problem, type WorkflowInput, type TaintContext,
 } from '@cleo/shared';
 import { describeSchedule, type JobBook } from '../jobs/job-book.js';
 import type { EndpointBook } from '../mcp/endpoints.js';
@@ -44,6 +45,8 @@ export interface WorkflowSummary {
   updatedAt: string;
   /** Empty for a workflow that validates; otherwise why it will not run. */
   problems: string[];
+  /** Whether a call to it returns only trusted content (round 2). */
+  outputTrusted: boolean;
 }
 
 function rawDescription(spec: string): string {
@@ -87,8 +90,50 @@ export class WorkflowBook {
    * upsert, and "New workflow" with a familiar name replaced the old one
    * without a word — there is no version history to get it back from.
    */
+  /** A stored spec, checked against the schema only: enough to read a call target. */
+  private peek(name: string): Workflow | null {
+    const row = this.deps.store.get(name);
+    if (!row) return null;
+    try { const p = WorkflowSchema.safeParse(JSON.parse(row.spec)); return p.success ? p.data : null; } catch { return null; }
+  }
+
+  /**
+   * What the stored workflows say about calls (round 2): a called workflow
+   * can return outside content unless nothing in it is untrusted, given which
+   * of its inputs this call fills from outside. A call that cannot be read,
+   * loops, or goes deeper than MAX_CALL_DEPTH counts as outside content.
+   */
+  taintContext(untrustedInputs: ReadonlySet<string> = new Set()): TaintContext {
+    const trusted = (name: string, inputs: ReadonlySet<string>, stack: string[]): boolean => {
+      if (stack.includes(name) || stack.length >= MAX_CALL_DEPTH) return false;
+      const child = this.peek(name);
+      if (!child) return false;
+      return untrustedNodes(child, { untrustedInputs: inputs, childOutputTrusted: (n, i) => trusted(n, i, [...stack, name]) }).size === 0;
+    };
+    return { untrustedInputs, childOutputTrusted: (n, i) => trusted(n, i, []) };
+  }
+
+  /** Validation as the gateway sees it: the shared rules, with what the stored workflows imply. */
+  validate(raw: unknown): ReturnType<typeof validateWorkflow> {
+    return validateWorkflow(raw, this.taintContext());
+  }
+
+  /** The chain of calls from `from` that reaches `target`, or null. */
+  private callPath(from: string, target: string, stack: string[]): string[] | null {
+    if (stack.includes(from) || stack.length > MAX_CALL_DEPTH + 1) return null;
+    const w = this.peek(from);
+    if (!w) return null;
+    for (const node of w.nodes) {
+      if (node.kind !== 'workflow') continue;
+      if (node.params.workflow === target) return [from, target];
+      const rest = this.callPath(node.params.workflow, target, [...stack, from]);
+      if (rest) return [from, ...rest];
+    }
+    return null;
+  }
+
   save(raw: unknown, source: 'ui' | 'chat' | 'cli', opts: { create?: boolean } = {}): SaveResult {
-    const v = validateWorkflow(raw);
+    const v = this.validate(raw);
     if (!v.ok || !v.workflow) return { ok: false, problems: v.problems };
     const w = v.workflow;
 
@@ -119,6 +164,37 @@ export class WorkflowBook {
       if (node.kind === 'http' && !this.deps.endpoints.get(node.params.endpoint)) {
         problems.push({ node: node.id, field: 'params.endpoint',
           message: `There is no endpoint called "${node.params.endpoint}". Register it on the Tools screen first.` });
+      }
+    }
+
+    // Calls (round 2): the target exists, gets its required inputs, does not
+    // come back here, and is not handed outside content it would run on this PC.
+    const ctx = this.taintContext();
+    for (const node of w.nodes) {
+      if (node.kind !== 'workflow') continue;
+      const child = this.peek(node.params.workflow);
+      if (!child) {
+        problems.push({ node: node.id, field: 'params.workflow', message: `There is no workflow called "${node.params.workflow}".` });
+        continue;
+      }
+      for (const input of child.inputs) {
+        if (!input.optional && input.default === undefined && !(input.name in node.params.args)) {
+          problems.push({ node: node.id, field: `params.args.${input.name}`, message: `"${child.name}" needs "${input.label}" (${input.name}); give it a value here.` });
+        }
+      }
+      const loop = this.callPath(child.name, w.name, []);
+      if (loop) {
+        problems.push({ node: node.id, field: 'params.workflow', message: `Calling "${child.name}" comes back to "${w.name}": ${loop.join(' → ')}.` });
+        continue;
+      }
+      const outside = untrustedArgs(w, node.id, ctx);
+      if (outside.size > 0) {
+        const leak = taintProblems(child, this.taintContext(outside))[0];
+        if (leak) {
+          const ref = /"\{\{[^"]*\}\}"/.exec(leak.message)?.[0] ?? '';
+          problems.push({ node: node.id, field: 'params.args',
+            message: `Passing outside content into "${child.name}" would reach a script on this PC there (${leak.node}: ${ref}).` });
+        }
       }
     }
 
@@ -167,7 +243,7 @@ export class WorkflowBook {
     if (!row) return null;
     let raw: unknown;
     try { raw = JSON.parse(row.spec); } catch { return null; }
-    const parsed = validateWorkflow(raw);
+    const parsed = this.validate(raw);
     // A stored spec always validated when it was saved; one that no longer
     // does is not runnable, and `list` and `problemsWith` say why.
     if (!parsed.ok || !parsed.workflow) return null;
@@ -195,12 +271,14 @@ export class WorkflowBook {
           name: row.name, description: rawDescription(row.spec), version: row.version, source: row.source,
           trigger: 'does not run until it is fixed', inputs: 0, grants: this.deps.grants.stateFor(row.name),
           lastRun, updatedAt: row.updatedAt, problems: problems.map((p) => (p.node ? `${p.node}: ${p.message}` : p.message)),
+          outputTrusted: false,
         };
       }
       return {
         name: row.name, description: stored.workflow.description, version: row.version, source: row.source,
         trigger: stored.trigger, inputs: stored.workflow.inputs.length, grants: stored.grants,
         lastRun, updatedAt: row.updatedAt, problems: [],
+        outputTrusted: untrustedNodes(stored.workflow, this.taintContext()).size === 0,
       };
     });
   }

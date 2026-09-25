@@ -25,7 +25,7 @@ import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, histo
  * verdict on save is pinned to the same nodes.
  */
 
-const KINDS: NodeKind[] = ['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'wait', 'repeat', 'if'];
+const KINDS: NodeKind[] = ['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'workflow', 'wait', 'repeat', 'if'];
 
 function blank(name: string): Workflow {
   return validateWorkflow({ name, description: 'A new workflow.', nodes: [
@@ -99,6 +99,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     endpoints: (await endpointsApi.list()).endpoints.map((e) => e.name),
     tools: (await toolsApi.list()).tools.map((t) => t.name),
     templates: (await api.templates()).templates,
+    workflows: (await api.list()).workflows.map((w) => ({ name: w.name, outputTrusted: w.outputTrusted ?? false })),
   }));
 
   // The draft with its undo history (round 2). Loading resets it; every edit
@@ -138,7 +139,10 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     if (stored.data) setDraft(stored.data.workflow);
   }, [stored.data, isNew]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const live = useMemo(() => (draft ? validateWorkflow(draft) : null), [draft]);
+  // Calls are judged by what the gateway says each workflow can return; the
+  // save is checked again there with each call's own arguments.
+  const trustedOutputs = useMemo(() => new Set((catalog.data?.workflows ?? []).filter((w) => w.outputTrusted).map((w) => w.name)), [catalog.data]);
+  const live = useMemo(() => (draft ? validateWorkflow(draft, { childOutputTrusted: (n, filled) => filled.size === 0 && trustedOutputs.has(n) }) : null), [draft, trustedOutputs]);
   const problems = useMemo(() => group([...(live?.problems ?? []), ...serverProblems]), [live, serverProblems]);
 
   // The run in flight names its node (the gateway knows; a label can repeat),
@@ -420,6 +424,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
               awaitingNode={currentRun?.awaitingNode ?? null} selected={selected} onSelect={setSelected} onChange={change} />
       {node ? (
         <NodePanel workflow={draft} node={node} problems={problems.byField[node.id] ?? []} endpoints={catalog.data.endpoints} tools={catalog.data.tools}
+                   workflows={catalog.data.workflows.map((w) => w.name)}
                    onChange={(next) => change({ ...draft, nodes: draft.nodes.map((n) => (n.id === next.id ? next : n)) })}
                    onConnect={(port, to) => connect(node.id, port, to)} onDisconnect={(port, to) => disconnect(node.id, port, to)} onDelete={() => removeNode(node.id)}
                    {...(canRun ? { onRunUntil: () => runUpTo(node.id) } : {})} />

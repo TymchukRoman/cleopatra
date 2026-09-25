@@ -406,6 +406,40 @@ describe('http path and query (round 2)', () => {
   });
 });
 
+describe('calling another workflow (round 2)', () => {
+  const call = (id: string, workflow: string, args: Record<string, string> = {}) => ({ id, kind: 'workflow', label: id, position: { x: 0, y: 0 }, params: { workflow, args } });
+
+  it('a call takes a workflow name and templated arguments, checked like any template', () => {
+    const v = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a'), call('c', 'child', { word: '{{ nodes.a.output }}', bad: '{{ inputs.nope }}' })], edges: [edge('start', 'a'), edge('a', 'c')] });
+    expect(messages(v.problems)).toEqual(['c: "{{ inputs.nope }}" names an input this workflow does not declare.']);
+    expect(validateWorkflow({ name: 'demo', description: 'x', nodes: [start, call('c', 'demo')], edges: [edge('start', 'c')] }).problems.map((p) => p.message))
+      .toContain('A workflow cannot call itself.');
+  });
+
+  it('without knowing the child, its result counts as outside content; with it, as the child says', () => {
+    const w = wf([start, call('c', 'child'), shell('use', 'echo {{ nodes.c.output }}')], [edge('start', 'c'), edge('c', 'use')]);
+    expect(untrustedNodes(w).has('c')).toBe(true);
+    expect(taintProblems(w)).toHaveLength(1);
+    expect(untrustedNodes(w, { childOutputTrusted: () => true }).has('c')).toBe(false);
+    expect(taintProblems(w, { childOutputTrusted: () => true })).toEqual([]);
+  });
+
+  it('an input a caller filled from outside is outside content inside the called workflow', () => {
+    const child = wf([start, shell('run', 'echo {{ inputs.word }}'), { id: 's', kind: 'script', label: 's', position: { x: 0, y: 0 }, params: { language: 'python', code: 'x', files: { w: '{{ inputs.word }}' } } }],
+      [edge('start', 'run'), edge('run', 's')]);
+    expect(taintProblems(child)).toEqual([]);
+    const tainted = taintProblems(child, { untrustedInputs: new Set(['word']) });
+    expect(messages(tainted)).toEqual(['run: "{{ inputs.word }}" was filled from outside by the workflow that called this one; a script on this PC may only use trusted values.']);
+    expect(untrustedNodes(child, { untrustedInputs: new Set(['word']) }).has('s')).toBe(true);
+  });
+
+  it('names the arguments of a call that carry outside content', async () => {
+    const { untrustedArgs } = await import('../src/workflow.js');
+    const w = wf([start, http('h'), shell('a'), call('c', 'child', { page: '{{ nodes.h.output }}', word: '{{ nodes.a.output }}' })], [edge('start', 'h'), edge('h', 'a'), edge('a', 'c')]);
+    expect([...untrustedArgs(w, 'c')]).toEqual(['page']);
+  });
+});
+
 describe('a template check leaves nothing behind (round 2, found while testing calls)', () => {
   it('validating one workflow with a template cannot blind the next validation to an untrusted reference', () => {
     // hasTemplates used .test() on the shared /g regex, leaving lastIndex past

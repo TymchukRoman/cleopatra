@@ -114,3 +114,17 @@ describe('run up to here (round 2)', () => {
     expect(start).not.toContain('Run up to here');
   });
 });
+
+describe('calling another workflow (round 2)', () => {
+  it('offers the other workflows, never this one, and takes arguments as templates', () => {
+    const node = { id: 'c', kind: 'workflow', label: 'C', position: { x: 0, y: 0 }, params: { workflow: 'greet', args: { who: '{{ nodes.a.output }}' }, onError: 'stop' } } as Node;
+    const html = renderToStaticMarkup(
+      <NodePanel workflow={base} node={node} problems={[]} endpoints={[]} tools={[]} workflows={['greet', 'demo', 'other']}
+        onChange={noop} onConnect={noop} onDisconnect={noop} onDelete={noop} />,
+    );
+    expect(html).toContain('aria-label="Workflow to run"');
+    expect(html).toContain('<option value="greet" selected="">');
+    expect(html).not.toContain('<option value="demo">');
+    expect(html).toContain('who = {{ nodes.a.output }}');
+  });
+});

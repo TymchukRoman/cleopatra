@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { Workflow, WORKFLOW_TEMPLATES, WORKFLOW_NAME, validateWorkflow } from '@cleo/shared';
+import { Workflow, WORKFLOW_TEMPLATES, WORKFLOW_NAME } from '@cleo/shared';
 import type { WorkflowStore } from '../store/workflows.js';
 import type { WorkflowBook } from './book.js';
 import { WorkflowEngine, checkArgs, RunProblem } from './engine.js';
@@ -57,7 +57,8 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
 
   app.post('/api/workflows/validate', async (req) => {
     const body = req.body as { spec?: unknown } | undefined;
-    const v = validateWorkflow(body?.spec);
+    // Through the book, so a call is judged by what the called workflow is now.
+    const v = book.validate(body?.spec);
     return { problems: v.problems, approvalsNeeded: v.ok ? v.staticPayloads.map((p) => p.node) : [] };
   });
 

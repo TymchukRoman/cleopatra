@@ -459,3 +459,84 @@ describe('retry from a node (round 2)', () => {
     expect(() => e.rerun('live', 'a', w, 1)).toThrow('That run has not finished.');
   });
 });
+
+describe('calling another workflow (round 2)', () => {
+  const call = (id: string, name: string, args: Record<string, string> = {}) => ({ id, kind: 'workflow', label: id, position: { x: 0, y: 0 }, params: { workflow: name, args } });
+  const httpNode = (id: string) => ({ id, kind: 'http', label: id, position: { x: 0, y: 0 }, params: { endpoint: 'api' } });
+
+  async function withCalls(children: Record<string, Workflow>, behaviours: Partial<Record<RunnerKind, StepRunner>> = {}) {
+    const { untrustedNodes } = await import('@cleo/shared');
+    const fallback = fakeRunner(echo);
+    const runners = Object.fromEntries((['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact'] as RunnerKind[])
+      .map((k) => [k, behaviours[k] ?? fallback])) as Record<RunnerKind, StepRunner>;
+    const trusted = (n: string, i: ReadonlySet<string>): boolean => (children[n] ? untrustedNodes(children[n]!, { untrustedInputs: i, childOutputTrusted: trusted }).size === 0 : false);
+    return new WorkflowEngine({
+      store: store.workflows, runners, runsDir: mkdtempSync(join(tmpdir(), 'wf-runs-')), log, now: () => clock, sleep: async (ms) => { clock += ms; },
+      calls: {
+        load: (name) => (children[name] ? { workflow: children[name]!, version: 1 } : null),
+        taintContext: (untrustedInputs = new Set()) => ({ untrustedInputs, childOutputTrusted: trusted }),
+      },
+    });
+  }
+
+  it('runs the child with its arguments, and the child result is the node output', async () => {
+    const child = wf([start, shell('say', 'hello {{ inputs.who }}')], [edge('start', 'say')], { name: 'greet', inputs: [{ kind: 'text', name: 'who', label: 'Who' }] });
+    const parent = wf([start, shell('a', 'world'), call('c', 'greet', { who: '{{ nodes.a.output }}' }), notify('n', 'got {{ nodes.c.output }}')], [edge('start', 'a'), edge('a', 'c'), edge('c', 'n')]);
+    const e = await withCalls({ greet: child });
+    const done = await e.start({ workflow: parent, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(done.nodes['c']?.output).toBe('hello world');
+    expect(calls.at(-1)?.rendered).toBe('got hello world');
+    const childRun = store.workflows.listRuns('greet', 1)[0]!;
+    expect(childRun.plan).toMatchObject({ calledBy: done.id, depth: 1 });
+    expect(childRun.trigger).toBe('workflow');
+  });
+
+  it('a child that fails fails the call with its reason; one that waits blocks it', async () => {
+    const child = wf([start, shell('boom')], [edge('start', 'boom')], { name: 'breaks' });
+    const parent = wf([start, call('c', 'breaks')], [edge('start', 'c')]);
+    const failing = await withCalls({ breaks: child }, { shell: fakeRunner(() => ({ kind: 'ran', ok: false, output: '', error: 'no disk' })) });
+    const failed = await failing.start({ workflow: parent, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toBe('"c" failed: "breaks" failed: "boom" failed: no disk');
+    const asking = await withCalls({ breaks: child }, { shell: fakeRunner(() => ({ kind: 'awaiting-approval', approvalId: 'ap' })) });
+    const blocked = await asking.start({ workflow: parent, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(blocked.status).toBe('blocked');
+    expect(blocked.error).toContain('waiting for your approval');
+  });
+
+  it('stopping the caller stops the child', async () => {
+    const hang = fakeRunner(() => new Promise(() => {}));
+    const child = wf([start, shell('slow')], [edge('start', 'slow')], { name: 'slow' });
+    const parent = wf([start, call('c', 'slow')], [edge('start', 'c')]);
+    const e = await withCalls({ slow: child }, { shell: hang });
+    const { run, settled } = e.start({ workflow: parent, version: 1, args: {}, trigger: 'ui' });
+    await new Promise((r) => setTimeout(r, 20));
+    e.stop(run.id);
+    expect((await settled).status).toBe('stopped');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.workflows.listRuns('slow', 1)[0]?.status).toBe('stopped');
+  });
+
+  it('refuses a fourth call inside three', async () => {
+    const leaf = wf([start, shell('x')], [edge('start', 'x')], { name: 'ee' });
+    const d = wf([start, call('go', 'ee')], [edge('start', 'go')], { name: 'dd' });
+    const c = wf([start, call('go', 'dd')], [edge('start', 'go')], { name: 'cc' });
+    const b = wf([start, call('go', 'cc')], [edge('start', 'go')], { name: 'bb' });
+    const a = wf([start, call('go', 'bb')], [edge('start', 'go')], { name: 'aa' });
+    const e = await withCalls({ bb: b, cc: c, dd: d, ee: leaf });
+    const done = await e.start({ workflow: a, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toContain('more than 3 deep');
+  });
+
+  it('re-checks trust when it calls: a child changed to run an input on this PC refuses outside content', async () => {
+    const child = wf([start, shell('run', 'echo {{ inputs.word }}')], [edge('start', 'run')], { name: 'runner', inputs: [{ kind: 'text', name: 'word', label: 'Word' }] });
+    const parent = wf([start, httpNode('h'), call('c', 'runner', { word: '{{ nodes.h.output }}' })], [edge('start', 'h'), edge('h', 'c')]);
+    const e = await withCalls({ runner: child });
+    const done = await e.start({ workflow: parent, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toContain('would carry outside content onto this PC');
+    expect(calls.map((c) => c.node)).not.toContain('run');
+  });
+});

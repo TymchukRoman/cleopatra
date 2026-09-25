@@ -149,6 +149,16 @@ export const Node = z.discriminatedUnion('kind', [
     group: z.number().int().min(0).max(9).default(0),
     onError: OnError,
   }) }),
+  /**
+   * Runs another of the owner's workflows as one step (round 2): its inputs
+   * filled from templates, its result as this node's output. It is how a
+   * workflow is built from workflows instead of copied into each one.
+   */
+  z.object({ ...base, kind: z.literal('workflow'), params: z.object({
+    workflow: z.string().regex(WORKFLOW_NAME),
+    args: z.record(z.string().regex(FIELD_NAME), Template).default({}),
+    onError: OnError,
+  }) }),
   z.object({ ...base, kind: z.literal('wait'), params: z.object({
     seconds: z.number().int().min(1).max(3600),
   }) }),
@@ -164,8 +174,11 @@ export const Node = z.discriminatedUnion('kind', [
 export type Node = z.infer<typeof Node>;
 export type NodeKind = Node['kind'];
 export const NODE_KINDS: NodeKind[] = [
-  'start', 'shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'wait', 'repeat', 'if',
+  'start', 'shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'workflow', 'wait', 'repeat', 'if',
 ];
+
+/** How deep workflows may call workflows: a call inside a call inside a call. */
+export const MAX_CALL_DEPTH = 3;
 
 /** The upper bound of each repeat field, for a value that arrives from an input. */
 export const REPEAT_BOUNDS = { times: MAX_ITERATIONS, forSeconds: 86_400, everySeconds: 3600 } as const;
@@ -453,6 +466,9 @@ export function graphProblems(w: Workflow): Problem[] {
   }
 
   for (const node of w.nodes) {
+    if (node.kind === 'workflow' && node.params.workflow === w.name) {
+      problems.push(problem(node.id, 'params.workflow', 'A workflow cannot call itself.'));
+    }
     if (node.kind === 'extract') {
       const { json, regex } = node.params;
       if (json !== undefined && regex !== undefined) problems.push(problem(node.id, null, 'An extract takes a JSON path or a pattern, not both.'));
@@ -550,6 +566,7 @@ export function templatedFields(node: Node): { field: string; text: string }[] {
       ...(node.params.body === undefined ? [] : [{ field: 'params.body', text: node.params.body }]),
     ];
     case 'notify': return [{ field: 'params.text', text: node.params.text }];
+    case 'workflow': return Object.entries(node.params.args).map(([k, v]) => ({ field: `params.args.${k}`, text: v }));
     case 'artifact': return [
       { field: 'params.path', text: node.params.path },
       ...(node.params.content === undefined ? [] : [{ field: 'params.content', text: node.params.content }]),
@@ -666,6 +683,7 @@ function namedReferences(node: Node): { field: string; word: string; node?: stri
     case 'repeat': return node.params.until ? ofCondition('until', node.params.until) : [];
     case 'artifact': return node.params.from === undefined ? [] : [{ field: 'params.from', word: 'from', node: node.params.from }];
     case 'extract': return [{ field: 'params.from', word: 'from', node: node.params.from }];
+    case 'workflow': return [];
     default: return [];
   }
 }
@@ -679,33 +697,65 @@ export function isTrusted(node: Node): boolean {
   return true;
 }
 
+/**
+ * What the taint analysis cannot see in the spec itself (round 2): which
+ * inputs a caller filled from outside, and whether a called workflow can
+ * return outside content. Without it, a call is outside content and every
+ * input is the owner's own, which is the safe reading of what it cannot know.
+ */
+export interface TaintContext {
+  untrustedInputs?: ReadonlySet<string>;
+  /** Whether workflow `name`, called with those inputs filled from outside, can return outside content. */
+  childOutputTrusted?: (name: string, untrustedInputs: ReadonlySet<string>) => boolean;
+}
+
+function inputOf(ref: string): string | null {
+  const parts = ref.split('.');
+  return parts[0] === 'inputs' && parts.length === 2 ? parts[1]! : null;
+}
+
 /** Nodes whose result came from outside, or was shaped by one that did. */
-export function untrustedNodes(w: Workflow): Set<string> {
+export function untrustedNodes(w: Workflow, ctx: TaintContext = {}): Set<string> {
   const untrusted = new Set<string>();
   const nodes = nodeMap(w);
   const order = topologicalOrder(w) ?? w.nodes.map((n) => n.id);
   const bodies = repeatBodies(w);
+  const outsideInputs = ctx.untrustedInputs ?? new Set<string>();
 
+  const refIsUntrusted = (ref: string): boolean => {
+    const id = referencedNode(ref);
+    if (id !== null) return untrusted.has(id);
+    const input = inputOf(ref);
+    return input !== null && outsideInputs.has(input);
+  };
   const readsUntrusted = (node: Node): boolean =>
-    templatedFields(node).some(({ text }) =>
-      templateReferences(text).some((ref) => { const id = referencedNode(ref); return id !== null && untrusted.has(id); }));
+    templatedFields(node).some(({ text }) => templateReferences(text).some(refIsUntrusted));
+  /** A call's result: outside content unless the context says the child cannot return any. */
+  const callIsTrusted = (node: Node & { kind: 'workflow' }): boolean => {
+    if (!ctx.childOutputTrusted) return false;
+    const filled = new Set(Object.entries(node.params.args)
+      .filter(([, text]) => templateReferences(text).some(refIsUntrusted)).map(([k]) => k));
+    return ctx.childOutputTrusted(node.params.workflow, filled);
+  };
+  const shaped = (node: Node): boolean =>
+    (node.kind === 'script' || node.kind === 'tool' || node.kind === 'notify' || node.kind === 'artifact') && readsUntrusted(node);
+  const ownUntrusted = (node: Node): boolean =>
+    !isTrusted(node) || (node.kind === 'workflow' && !callIsTrusted(node));
 
   for (const id of order) {
     const node = nodes.get(id);
     if (!node) continue;
-    if (!isTrusted(node)) { untrusted.add(id); continue; }
+    if (ownUntrusted(node)) { untrusted.add(id); continue; }
     if (node.kind === 'repeat') {
       const body = bodies.get(id) ?? new Set<string>();
       const collected = node.params.collect ?? [...body].find((b) => outgoing(w, b).length === 0);
       // Body nodes come later in the order than the repeat itself; settle them
       // first so the repeat's own taint is known when `done` continues.
-      for (const b of body) { const bn = nodes.get(b); if (bn && (!isTrusted(bn) || readsUntrusted(bn))) untrusted.add(b); }
+      for (const b of body) { const bn = nodes.get(b); if (bn && (ownUntrusted(bn) || shaped(bn))) untrusted.add(b); }
       if (collected && untrusted.has(collected)) untrusted.add(id);
       continue;
     }
-    if ((node.kind === 'script' || node.kind === 'tool' || node.kind === 'notify' || node.kind === 'artifact') && readsUntrusted(node)) {
-      untrusted.add(id);
-    }
+    if (shaped(node)) untrusted.add(id);
     // A kept file is the file it copies: an artifact `from` an untrusted node
     // carries the mark, or the drawer would show a downloaded file as trusted.
     if (node.kind === 'artifact' && node.params.from !== undefined && untrusted.has(node.params.from)) untrusted.add(id);
@@ -715,9 +765,24 @@ export function untrustedNodes(w: Workflow): Set<string> {
   return untrusted;
 }
 
-export function taintProblems(w: Workflow): Problem[] {
+/** The arguments of call `nodeId` whose values carry outside content. */
+export function untrustedArgs(w: Workflow, nodeId: string, ctx: TaintContext = {}): Set<string> {
+  const node = w.nodes.find((n) => n.id === nodeId);
+  if (!node || node.kind !== 'workflow') return new Set();
+  const untrusted = untrustedNodes(w, ctx);
+  const outsideInputs = ctx.untrustedInputs ?? new Set<string>();
+  return new Set(Object.entries(node.params.args).filter(([, text]) => templateReferences(text).some((ref) => {
+    const id = referencedNode(ref);
+    if (id !== null) return untrusted.has(id);
+    const input = inputOf(ref);
+    return input !== null && outsideInputs.has(input);
+  })).map(([k]) => k));
+}
+
+export function taintProblems(w: Workflow, ctx: TaintContext = {}): Problem[] {
   const problems: Problem[] = [];
-  const untrusted = untrustedNodes(w);
+  const untrusted = untrustedNodes(w, ctx);
+  const outsideInputs = ctx.untrustedInputs ?? new Set<string>();
   for (const node of w.nodes) {
     const hostBound = node.kind === 'shell' || (node.kind === 'prompt' && node.params.profile === 'host');
     if (!hostBound) continue;
@@ -727,6 +792,10 @@ export function taintProblems(w: Workflow): Problem[] {
         const id = referencedNode(ref);
         if (id !== null && untrusted.has(id)) {
           problems.push(problem(node.id, field, `"{{ ${ref} }}" came from outside (${id}); ${what} may only use trusted values.`));
+        }
+        const input = inputOf(ref);
+        if (input !== null && outsideInputs.has(input)) {
+          problems.push(problem(node.id, field, `"{{ ${ref} }}" was filled from outside by the workflow that called this one; ${what} may only use trusted values.`));
         }
       }
     }
@@ -761,7 +830,7 @@ export interface Validation {
   staticPayloads: StaticPayload[];
 }
 
-export function validateWorkflow(raw: unknown): Validation {
+export function validateWorkflow(raw: unknown, ctx: TaintContext = {}): Validation {
   const parsed = Workflow.safeParse(raw);
   if (!parsed.success) {
     const draft = (raw ?? {}) as { nodes?: { id?: unknown }[] };
@@ -781,7 +850,7 @@ export function validateWorkflow(raw: unknown): Validation {
 
   const w = parsed.data;
   const problems = [...graphProblems(w)];
-  if (topologicalOrder(w) !== null) problems.push(...referenceProblems(w), ...taintProblems(w));
+  if (topologicalOrder(w) !== null) problems.push(...referenceProblems(w), ...taintProblems(w, ctx));
   if (problems.length > 0) return { ok: false, workflow: null, problems, staticPayloads: [] };
   return { ok: true, workflow: w, problems: [], staticPayloads: staticPayloads(w) };
 }
@@ -811,7 +880,7 @@ export interface NodeResult {
 }
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'blocked' | 'awaiting-approval' | 'stopped';
-export type RunTrigger = 'ui' | 'cli' | 'schedule' | 'chat';
+export type RunTrigger = 'ui' | 'cli' | 'schedule' | 'chat' | 'workflow';
 
 export interface WorkflowRun {
   id: string;
@@ -839,6 +908,11 @@ export interface RunPlan {
   /** Run again from this node, keeping every earlier result of `rerunOf`. */
   from?: string;
   rerunOf?: string;
+  /** Called by another run (round 2): its id, how deep, the chain of names, and inputs it filled from outside. */
+  calledBy?: string;
+  depth?: number;
+  chain?: string[];
+  untrustedInputs?: string[];
 }
 
 export function firstNumber(text: string): number | null {

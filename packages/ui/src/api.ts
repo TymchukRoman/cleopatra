@@ -1157,6 +1157,8 @@ export interface WorkflowSummary {
   updatedAt: string;
   /** Why it will not run, when its stored spec no longer validates. */
   problems?: string[];
+  /** Whether a call to it returns only trusted content. */
+  outputTrusted?: boolean;
 }
 export interface NodeResultView {
   ok: boolean; skipped: boolean; output: string; number: number | null; exitCode: number | null; file: string | null;

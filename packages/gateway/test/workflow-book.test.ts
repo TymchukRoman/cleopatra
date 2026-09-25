@@ -138,3 +138,48 @@ describe('review minors', () => {
     expect(book.problemsWith('demo')?.length).toBeGreaterThan(0);
   });
 });
+
+describe('calling another workflow (round 2)', () => {
+  const call = (id: string, workflow: string, args: Record<string, string> = {}) => ({ id, kind: 'workflow', label: id, position: { x: 0, y: 0 }, params: { workflow, args } });
+  const http = (id: string) => ({ id, kind: 'http', label: id, position: { x: 0, y: 0 }, params: { endpoint: 'lights' } });
+  const childSpec = (name: string, nodes: unknown[], edges: unknown[], inputs: unknown[] = []) => ({ name, description: 'A child.', inputs, nodes: [start(), ...nodes], edges });
+  const messages = (out: ReturnType<WorkflowBook['save']>) => (out.ok ? [] : out.problems.map((p) => `${p.node ?? '-'}: ${p.message}`));
+
+  it('refuses a workflow that does not exist, and a required input left empty', () => {
+    expect(book.save(childSpec('child', [shell('a', 'echo {{ inputs.word }}')], [{ from: 'start', port: 'out', to: 'a' }], [{ kind: 'text', name: 'word', label: 'Word' }]), 'ui').ok).toBe(true);
+    const out = book.save(spec({ nodes: [start(), call('c', 'ghost'), call('d', 'child')], edges: [{ from: 'start', port: 'out', to: 'c' }, { from: 'c', port: 'out', to: 'd' }] }), 'ui');
+    expect(messages(out)).toEqual([
+      'c: There is no workflow called "ghost".',
+      'd: "child" needs "Word" (word); give it a value here.',
+    ]);
+  });
+
+  it('refuses calls that go round in a circle', () => {
+    expect(book.save(childSpec('first', [call('c', 'second')], [{ from: 'start', port: 'out', to: 'c' }]), 'ui').ok).toBe(false);
+    expect(book.save(childSpec('second', [shell('a')], [{ from: 'start', port: 'out', to: 'a' }]), 'ui').ok).toBe(true);
+    expect(book.save(childSpec('first', [call('c', 'second')], [{ from: 'start', port: 'out', to: 'c' }]), 'ui').ok).toBe(true);
+    const loop = book.save(childSpec('second', [call('back', 'first')], [{ from: 'start', port: 'out', to: 'back' }]), 'ui');
+    expect(messages(loop)).toEqual(['back: Calling "first" comes back to "second": first → second.']);
+  });
+
+  it('a trusted child result may reach a script; a child that fetches from outside may not', () => {
+    book.save(childSpec('quiet', [shell('a', 'echo 41')], [{ from: 'start', port: 'out', to: 'a' }]), 'ui');
+    book.save(childSpec('fetcher', [http('h')], [{ from: 'start', port: 'out', to: 'h' }]), 'ui');
+    expect(book.save(spec({ nodes: [start(), call('c', 'quiet'), shell('use', 'echo {{ nodes.c.output }}')], edges: [{ from: 'start', port: 'out', to: 'c' }, { from: 'c', port: 'out', to: 'use' }] }), 'ui').ok).toBe(true);
+    const leak = book.save(spec({ nodes: [start(), call('c', 'fetcher'), shell('use', 'echo {{ nodes.c.output }}')], edges: [{ from: 'start', port: 'out', to: 'c' }, { from: 'c', port: 'out', to: 'use' }] }), 'ui');
+    expect(leak.ok).toBe(false);
+  });
+
+  it('refuses passing outside content into an input the child runs on this PC', () => {
+    book.save(childSpec('runner', [shell('run', 'echo {{ inputs.word }}')], [{ from: 'start', port: 'out', to: 'run' }], [{ kind: 'text', name: 'word', label: 'Word' }]), 'ui');
+    const out = book.save(spec({ nodes: [start(), http('h'), call('c', 'runner', { word: '{{ nodes.h.output }}' })], edges: [{ from: 'start', port: 'out', to: 'h' }, { from: 'h', port: 'out', to: 'c' }] }), 'ui');
+    expect(messages(out)).toEqual(['c: Passing outside content into "runner" would reach a script on this PC there (run: "{{ inputs.word }}").']);
+  });
+
+  it('the list says whether each workflow can return outside content', () => {
+    book.save(childSpec('quiet', [shell('a', 'echo 41')], [{ from: 'start', port: 'out', to: 'a' }]), 'ui');
+    book.save(childSpec('fetcher', [http('h')], [{ from: 'start', port: 'out', to: 'h' }]), 'ui');
+    const trusted = Object.fromEntries(book.list().map((w) => [w.name, w.outputTrusted]));
+    expect(trusted).toMatchObject({ quiet: true, fetcher: false });
+  });
+});

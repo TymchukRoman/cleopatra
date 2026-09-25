@@ -6,6 +6,7 @@ import {
   type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition, type RunPlan,
   topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes, taintProblems, ancestorsOf,
   firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES, REPEAT_BOUNDS, boundInput,
+  MAX_CALL_DEPTH, untrustedArgs, resultText, type TaintContext,
 } from '@cleo/shared';
 import { extractValue } from './extract.js';
 import { validateValues, type ToolInput } from '../tools-creator/spec.js';
@@ -61,6 +62,11 @@ export interface EngineDeps {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Arms `fn` after `ms` and returns the disarm; injectable so a test can fire a deadline. */
   timer?: (ms: number, fn: () => void) => () => void;
+  /** Other workflows, for `workflow` nodes (round 2): load one as it is now, and what the stored ones imply about trust. */
+  calls?: {
+    load(name: string): { workflow: Workflow; version: number } | null;
+    taintContext(untrustedInputs?: ReadonlySet<string>): TaintContext;
+  };
 }
 
 export interface StartInput {
@@ -129,6 +135,8 @@ interface WalkState {
   run: WorkflowRun; workflow: Workflow; nodes: Map<string, Node>; order: string[];
   bodies: Map<string, Set<string>>; enclosing: Map<string, string>; untrusted: Set<string>;
   deadline: number; runDir: string; signal: AbortSignal; report: (text: string) => void;
+  /** Which inputs came from outside and what called workflows return: the taint the walk judged by. */
+  ctx: TaintContext;
   iterations: number; resume: { node: string; approvedBy: string } | null;
 }
 
@@ -293,9 +301,12 @@ export class WorkflowEngine {
     const activity = this.deps.activities?.start({ kind: 'workflow', label: `Workflow ${run.name}`, taskId: `workflow-run:${run.id}` });
     const report = (text: string): void => { if (activity) this.deps.activities!.step(activity.id, text); };
 
+    // A called run judges its own inputs by what its caller filled from outside.
+    const outsideInputs = new Set(run.plan?.untrustedInputs ?? []);
+    const ctx: TaintContext = this.deps.calls?.taintContext(outsideInputs) ?? { untrustedInputs: outsideInputs };
     const state: WalkState = {
-      run, workflow, nodes: nodeMap(workflow), order: topologicalOrder(workflow) ?? [],
-      bodies: repeatBodies(workflow), enclosing: bodyOf(workflow), untrusted: untrustedNodes(workflow),
+      run, workflow, nodes: nodeMap(workflow), order: topologicalOrder(workflow) ?? [], ctx,
+      bodies: repeatBodies(workflow), enclosing: bodyOf(workflow), untrusted: untrustedNodes(workflow, ctx),
       deadline: Date.parse(run.startedAt) + workflow.limits.wallClockMinutes * 60_000 + run.pausedMs,
       runDir, signal: abort.signal, report, iterations: 0, resume,
     };
@@ -319,7 +330,7 @@ export class WorkflowEngine {
       // The book validated this spec when it was saved and again when it was
       // loaded; this is the third look, for any caller that did neither.
       // Nothing reaches the host from a spec that carries untrusted content there.
-      const taint = taintProblems(workflow);
+      const taint = taintProblems(workflow, state.ctx);
       if (taint.length > 0) { settle('blocked', `A step would carry untrusted content onto this PC: ${taint[0]!.message}`); return run; }
 
       // Up to a node: that node and what it needs, nothing after or beside it.
@@ -466,6 +477,7 @@ export class WorkflowEngine {
           ? base({ output: out.value, number: firstNumber(out.value) })
           : base({ ok: false, error: out.error }) };
       }
+      case 'workflow': return this.call(node, state, render, base);
       default: {
         const runner = this.deps.runners[node.kind];
         // Tried again on an ordinary failure, never on a question or a block:
@@ -500,6 +512,62 @@ export class WorkflowEngine {
         }) };
       }
     }
+  }
+
+  /**
+   * One workflow run as a step of another (round 2).
+   *
+   * The child is loaded as it is now and the trust check is made again: it
+   * may have changed since the caller was saved, and a child that now runs an
+   * input on this PC must not be handed outside content. It runs as its own
+   * run (on its own Runs list, marked as called), under the caller's Stop,
+   * and its result text becomes this node's output. A child that parks for an
+   * approval blocks the call; the caller cannot wait inside a step.
+   */
+  private async call(node: Node & { kind: 'workflow' }, state: WalkState, render: (t: string) => string, base: (p: Partial<NodeResult>) => NodeResult): Promise<Exec> {
+    const fail = (error: string): Exec => ({ kind: 'result', result: base({ ok: false, error }) });
+    const calls = this.deps.calls;
+    if (!calls) return fail('Calling another workflow is not available here.');
+    const name = node.params.workflow;
+    const depth = (state.run.plan?.depth ?? 0) + 1;
+    const chain = state.run.plan?.chain ?? [state.workflow.name];
+    if (depth > MAX_CALL_DEPTH) return fail(`Workflows call each other more than ${MAX_CALL_DEPTH} deep; "${name}" was not run.`);
+    if (chain.includes(name)) return fail(`Calling "${name}" would come back round: ${[...chain, name].join(' → ')}.`);
+    const loaded = calls.load(name);
+    if (!loaded) return fail(`There is no workflow called "${name}" that can run.`);
+
+    // Trust first: it needs no values, and nothing is rendered for a call
+    // that must not happen.
+    const outside = untrustedArgs(state.workflow, node.id, state.ctx);
+    const leak = taintProblems(loaded.workflow, calls.taintContext(outside))[0];
+    if (leak) {
+      return fail(`Calling "${name}" now would carry outside content onto this PC (${leak.node}). It has changed since this workflow was saved; save this one again to see why.`);
+    }
+
+    const args = Object.fromEntries(Object.entries(node.params.args).map(([k, t]) => [k, render(t)]));
+    const bound = checkArgs(loaded.workflow, args);
+    if (!bound.ok) return fail(`"${name}" is missing: ${Object.values(bound.fields).join(' ')}`);
+
+    const started = this.start({
+      workflow: loaded.workflow, version: loaded.version, args: bound.args, trigger: 'workflow',
+      plan: { calledBy: state.run.id, depth, chain: [...chain, name], untrustedInputs: [...outside] },
+    });
+    state.report(`${node.label}: running ${name}`);
+    const onAbort = (): void => { this.stop(started.run.id); };
+    state.signal.addEventListener('abort', onAbort, { once: true });
+    let finished: WorkflowRun;
+    try { finished = await started.settled; } finally { state.signal.removeEventListener('abort', onAbort); }
+    // The caller was stopped (by the owner or its own clock): so is this step.
+    if (state.signal.aborted) throw new RunStopped();
+
+    if (finished.status === 'done') {
+      const output = resultText(finished, loaded.workflow);
+      return { kind: 'result', result: base({ output, number: firstNumber(output) }) };
+    }
+    if (finished.status === 'awaiting-approval') {
+      return { kind: 'blocked', reason: `"${name}" is waiting for your approval of "${finished.awaitingNode ?? '?'}". Decide it on Approvals, then run this again.` };
+    }
+    return fail(`"${name}" ${finished.status}: ${finished.error ?? 'no detail'}`);
   }
 
   private async repeat(node: Node & { kind: 'repeat' }, view: View, state: WalkState, render: (t: string) => string, base: (p: Partial<NodeResult>) => NodeResult): Promise<Exec> {

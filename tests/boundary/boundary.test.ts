@@ -155,6 +155,27 @@ describe('workflows cannot carry untrusted content to the host (D-149)', () => {
     expect(grants.granted('demo', 'other', payloadHash('shell', 'npm install a'))).toBeNull();
   });
 
+  it('a call cannot launder outside content: not out of a child that fetches, not into a child that runs it', async () => {
+    const { WorkflowBook } = await import('../../packages/gateway/src/workflows/book.js');
+    const { JobBook } = await import('../../packages/gateway/src/jobs/job-book.js');
+    const store = Store.open(':memory:');
+    const approvals = new ApprovalBook(store, { ttlWakingMs: DEFAULT_APPROVAL_TTL_MS });
+    const endpoints = new EndpointBook(store);
+    endpoints.add({ name: 'api', url: 'https://example.invalid/x', method: 'GET', description: 'x' });
+    const grants = new GrantBook({ store: store.workflows, approvals, endpoints, workspace: 'C:/ws', onApprovalRaised: () => {} });
+    const book = new WorkflowBook({ store: store.workflows, grants, jobBook: new JobBook(store, 'UTC'), endpoints, tools: { get: () => null }, onScheduleChanged: () => {} });
+    const call = (id: string, name: string, args: Record<string, string> = {}) => ({ id, kind: 'workflow', label: id, position: { x: 0, y: 0 }, params: { workflow: name, args } });
+    const shellOf = (id: string, script: string) => ({ id, kind: 'shell', label: id, position: { x: 0, y: 0 }, params: { language: 'cmd', script } });
+
+    expect(book.save({ name: 'fetcher', description: 'x', nodes: [start, http], edges: edges('start', 'fetch') }, 'ui').ok).toBe(true);
+    expect(book.save({ name: 'runner', description: 'x', inputs: [{ kind: 'text', name: 'word', label: 'Word' }], nodes: [start, shellOf('run', 'echo {{ inputs.word }}')], edges: edges('start', 'run') }, 'ui').ok).toBe(true);
+
+    const outOf = book.save({ name: 'outof', description: 'x', nodes: [start, call('c', 'fetcher'), shellOf('s', 'echo {{ nodes.c.output }}')], edges: edges('start', 'c', 's') }, 'ui');
+    expect(outOf.ok).toBe(false);
+    const into = book.save({ name: 'into', description: 'x', nodes: [start, http, call('c', 'runner', { word: '{{ nodes.fetch.output }}' })], edges: edges('start', 'fetch', 'c') }, 'ui');
+    expect(into.ok).toBe(false);
+  });
+
   it('no untrusted-reading profile can reach a workflow tool', () => {
     for (const [name, p] of profiles) {
       if (!p.readsUntrusted) continue;

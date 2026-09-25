@@ -113,12 +113,14 @@ function ConditionFields({ value, field, nodesAvailable, inputs, problems, onCha
   );
 }
 
-export function NodePanel({ workflow, node, problems, endpoints, tools, onChange, onConnect, onDisconnect, onDelete, onRunUntil }: {
+export function NodePanel({ workflow, node, problems, endpoints, tools, workflows = [], onChange, onConnect, onDisconnect, onDelete, onRunUntil }: {
   workflow: Workflow;
   node: Node;
   problems: FieldProblem[];
   endpoints: string[];
   tools: string[];
+  /** The workflows a call may run (round 2). */
+  workflows?: string[];
   onChange: (next: Node) => void;
   onConnect: (port: string, to: string) => void;
   onDisconnect: (port: string, to: string) => void;
@@ -241,6 +243,21 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
           <Field label="Values" field="params.values" problems={problems} hint="One per line: input = {{ reference }} or text">
             <textarea className="clp-input wf-mono" rows={3} aria-label="Values" value={showPairs(node.params.values)}
                       onChange={(e) => setParam('values', parsePairs(e.target.value))} />
+          </Field>
+        </>
+      )}
+
+      {node.kind === 'workflow' && (
+        <>
+          <Field label="Workflow to run" field="params.workflow" problems={problems} hint="Another of your workflows. Its result becomes this node output.">
+            <select className="clp-input" value={node.params.workflow} aria-label="Workflow to run" onChange={(e) => setParam('workflow', e.target.value)}>
+              <option value="">Choose…</option>
+              {workflows.filter((w) => w !== workflow.name).map((w) => <option key={w} value={w}>{w}</option>)}
+            </select>
+          </Field>
+          <Field label="Its inputs" field="params.args" problems={problems} hint="One per line: input = {{ reference }} or text">
+            <textarea className="clp-input wf-mono" rows={3} aria-label="Its inputs" value={showPairs(node.params.args)}
+                      onChange={(e) => setParam('args', parsePairs(e.target.value))} />
           </Field>
         </>
       )}

@@ -1114,8 +1114,14 @@ ${text}
       tools: generatedTools, onScheduleChanged: () => scheduler.syncCustomJobs(),
     });
     const workflowRunsDir = join(options.stateDir, 'workflow-runs');
+    const book = workflowBook;
     workflowEngine = new WorkflowEngine({
       store: store.workflows, runsDir: workflowRunsDir, activities, log,
+      // A `workflow` node runs another workflow as it is saved now (round 2).
+      calls: {
+        load: (name) => { const s = book.get(name); return s ? { workflow: s.workflow, version: s.version } : null; },
+        taintContext: (untrustedInputs) => book.taintContext(untrustedInputs),
+      },
       runners: buildRunners({
         hostExec: new HostExec(store), workspace: WORKSPACE_DIR, grants: workflowGrants, approvals, store,
         onApprovalRaised: (id) => { void flow.deliver(id); },
