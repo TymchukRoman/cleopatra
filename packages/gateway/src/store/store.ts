@@ -1827,6 +1827,17 @@ export class Store {
     this.db.exec(sql);
   }
 
+  /**
+   * A complete, consistent copy of the live database at `dest` (audit A4).
+   *
+   * SQLite's online backup API, page by page and asynchronous: it includes
+   * what is still in the WAL, and a checkpoint mid-copy cannot tear it, which
+   * is exactly what reading the file off disk could not promise.
+   */
+  async snapshotTo(dest: string): Promise<void> {
+    await this.db.backup(dest);
+  }
+
   close(): void {
     this.db.close();
   }

@@ -136,6 +136,12 @@ export interface GitMirrorOptions {
   token?: string | undefined;
   /** The JSON note the last push left behind, so `capability()` can read it. */
   lastResult?: () => string | null;
+  /**
+   * Writes a consistent copy of the live database to `dest` (Store.snapshotTo).
+   * Without it the file is read off disk, which is only safe when nothing has
+   * it open.
+   */
+  snapshot?: (dest: string) => Promise<void>;
 }
 
 export class GitMirror implements StorageSync {
@@ -233,7 +239,7 @@ export class GitMirror implements StorageSync {
    * locally actually disappears from the backup instead of living on as a file
    * nothing updates any more.
    */
-  private stage(): { plaintext: number; encrypted: boolean } {
+  private async stage(): Promise<{ plaintext: number; encrypted: boolean }> {
     const { stateDir, passphrase } = this.options;
 
     for (const dir of ['memory', 'skills']) {
@@ -290,7 +296,20 @@ export class GitMirror implements StorageSync {
     let encrypted = false;
     const db = join(stateDir, 'cleopatra.sqlite');
     if (existsSync(db)) {
-      const bytes = readFileSync(db);
+      // A snapshot, not the file: the gateway holds it open in WAL mode, and
+      // the file alone misses everything since the last checkpoint (audit A4).
+      let bytes: Buffer;
+      if (this.options.snapshot) {
+        const copy = join(stateDir, '.backup-snapshot.sqlite');
+        try {
+          await this.options.snapshot(copy);
+          bytes = readFileSync(copy);
+        } finally {
+          rmSync(copy, { force: true });
+        }
+      } else {
+        bytes = readFileSync(db);
+      }
       const digest = createHash('sha256').update(bytes).digest('hex');
       const markerPath = join(this.workDir, HASH_MARKER);
       const previous = existsSync(markerPath) ? readFileSync(markerPath, 'utf8').trim() : '';
@@ -310,7 +329,7 @@ export class GitMirror implements StorageSync {
   async push(reason: string): Promise<PushResult> {
     try {
       this.ensureRepo();
-      const staged = this.stage();
+      const staged = await this.stage();
 
       /**
        * Untrack the hash marker if an older version committed it.
@@ -354,7 +373,7 @@ export function resolveSync(
   secrets: SecretStore,
   stateDir: string,
   /** Optional so the existing tests keep constructing it with two arguments. */
-  store?: { getSetting: (key: string) => string | null },
+  store?: { getSetting: (key: string) => string | null; snapshotTo?: (dest: string) => Promise<void> },
 ): StorageSync {
   const remote = secrets.get('storage.gitRemote');
   if (!remote) return new LocalOnly();
@@ -373,5 +392,6 @@ export function resolveSync(
     stateDir,
     token: secrets.get('storage.gitToken') ?? undefined,
     lastResult: () => store?.getSetting('backup.last') ?? null,
+    ...(store?.snapshotTo ? { snapshot: (dest: string) => store.snapshotTo!(dest) } : {}),
   });
 }
