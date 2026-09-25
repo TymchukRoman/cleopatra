@@ -5,6 +5,7 @@ import type {
 } from './adapter.js';
 import type { SecretStore } from '../secrets/secret-store.js';
 import { Transcriber } from './transcribe.js';
+import { SerialTurns, answersAtOnce } from './serial-turns.js';
 
 /**
  * Telegram via long-polling — never webhook mode, which would need a public
@@ -14,6 +15,9 @@ export class TelegramAdapter implements ChannelAdapter {
   readonly id = 'telegram' as const;
   readonly label = 'Telegram';
   private bot: Bot | null = null;
+  private readonly turns = new SerialTurns((err) => {
+    console.error(JSON.stringify({ event: 'telegram_turn_failed', error: err instanceof Error ? err.message : String(err) }));
+  });
   private decide: DecisionHandler | null = null;
 
   /**
@@ -60,11 +64,13 @@ export class TelegramAdapter implements ChannelAdapter {
     const token = this.secrets.get('telegram.botToken');
     if (!token) return; // Unconfigured is not an error. Nothing to start.
 
-    const bot = new Bot(token);
+    // grammY's default API timeout is 500 s; a hung send held a heartbeat for
+    // that long and let the next one send the same reminder again (audit A3).
+    const bot = new Bot(token, { client: { timeoutSeconds: 30 } });
     bot.on('message:text', async (ctx) => {
       const from = ctx.from?.id;
       if (from === undefined) return;
-      await onMessage({
+      const msg: InboundMessage = {
         channel: 'telegram',
         senderId: String(from),
         ...(ctx.from?.username ? { username: ctx.from.username } : {}),
@@ -73,7 +79,11 @@ export class TelegramAdapter implements ChannelAdapter {
         messageId: `telegram:${ctx.chat.id}:${ctx.message.message_id}`,
         replyTo: async (text: string) => { await ctx.reply(text); },
         typing: async () => { await ctx.replyWithChatAction('typing'); },
-      });
+      };
+      // A command is answered now, even mid-turn; a turn waits for the one
+      // before it but not on grammY's loop (channels/serial-turns.ts).
+      if (answersAtOnce(msg.text)) { await onMessage(msg); return; }
+      this.turns.enqueue(() => onMessage(msg));
     });
 
     /**
@@ -105,30 +115,34 @@ export class TelegramAdapter implements ChannelAdapter {
         return;
       }
 
-      let text: string;
-      try {
-        const file = await ctx.getFile();
-        const url = `https://api.telegram.org/file/bot${token}/${file.file_path ?? ''}`;
-        const audio = Buffer.from(await (await fetch(url)).arrayBuffer());
-        text = await this.transcriber.transcribe(audio, 'oga');
-      } catch (err) {
-        await ctx.reply(`I could not make that out: ${err instanceof Error ? err.message : String(err)}`);
-        return;
-      }
-      if (!text) {
-        await ctx.reply('That came through as silence — nothing to act on.');
-        return;
-      }
+      // Transcribing takes seconds and the turn minutes; both wait their turn
+      // off grammY's loop, like a typed message.
+      this.turns.enqueue(async () => {
+        let text: string;
+        try {
+          const file = await ctx.getFile();
+          const url = `https://api.telegram.org/file/bot${token}/${file.file_path ?? ''}`;
+          const audio = Buffer.from(await (await fetch(url, { signal: AbortSignal.timeout(60_000) })).arrayBuffer());
+          text = await this.transcriber.transcribe(audio, 'oga');
+        } catch (err) {
+          await ctx.reply(`I could not make that out: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+        if (!text) {
+          await ctx.reply('That came through as silence — nothing to act on.');
+          return;
+        }
 
-      await onMessage({
-        channel: 'telegram',
-        senderId: String(from),
-        ...(ctx.from?.username ? { username: ctx.from.username } : {}),
-        isGroup: ctx.chat.type !== 'private',
-        text,
-        messageId: `telegram:${ctx.chat.id}:${ctx.message.message_id}`,
-        replyTo: async (reply: string) => { await ctx.reply(reply); },
-        typing: async () => { await ctx.replyWithChatAction('typing'); },
+        await onMessage({
+          channel: 'telegram',
+          senderId: String(from),
+          ...(ctx.from?.username ? { username: ctx.from.username } : {}),
+          isGroup: ctx.chat.type !== 'private',
+          text,
+          messageId: `telegram:${ctx.chat.id}:${ctx.message.message_id}`,
+          replyTo: async (reply: string) => { await ctx.reply(reply); },
+          typing: async () => { await ctx.replyWithChatAction('typing'); },
+        });
       });
     });
 
@@ -164,8 +178,17 @@ export class TelegramAdapter implements ChannelAdapter {
     });
 
     this.bot = bot;
-    // start() resolves only when the bot stops, so it is deliberately not awaited.
-    void bot.start();
+    // start() resolves only when the bot stops, so it is deliberately not
+    // awaited. It *rejects* on a revoked token (401) or a second poller (409),
+    // which, unhandled, crashed the gateway on this boot and every boot after
+    // it (audit A2). The channel stops; the rest of her keeps running.
+    bot.start().catch((err: unknown) => {
+      if (this.bot === bot) this.bot = null;
+      console.error(JSON.stringify({
+        event: 'telegram_stopped',
+        error: err instanceof GrammyError ? `${err.error_code} ${err.description}` : String(err),
+      }));
+    });
   }
 
   async notifyOwner(card: OutboundCard): Promise<DeliveredCard | null> {
