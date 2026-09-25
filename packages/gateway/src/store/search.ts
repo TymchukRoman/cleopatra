@@ -33,7 +33,10 @@ import type { Store } from './store.js';
 
 export type ResultKind =
   | 'link' | 'memory' | 'conversation' | 'activity'
-  | 'tool' | 'automation' | 'watch' | 'audit' | 'task';
+  | 'tool' | 'automation' | 'watch' | 'audit' | 'task'
+  // The five places things were kept that the box did not reach (D-55). The
+  // screen said "everything the owner keeps" and meant nine kinds of fourteen.
+  | 'digest' | 'project' | 'repo' | 'endpoint' | 'artifact';
 
 export interface SearchResult {
   kind: ResultKind;
@@ -50,6 +53,17 @@ export interface SearchResult {
 export interface SearchOptions {
   kinds?: ResultKind[];
   limit?: number;
+  /**
+   * Library artifacts, which live on disk rather than in the database.
+   *
+   * Passed in rather than read here so this function stays a fan-out over the
+   * store and can still be tested without a filesystem — the same reason
+   * `searchMemory` is a separate function. The gateway supplies it; a caller
+   * that does not simply gets no artifacts.
+   */
+  library?: {
+    name: string; path: string; source: string; modifiedAt: string; describes?: string;
+  }[];
 }
 
 /** Enough context to recognise a match, never the whole document. */
@@ -173,6 +187,82 @@ export function search(store: Store, query: string, options: SearchOptions = {})
         snippet: entry.taskId ? `task ${entry.taskId.slice(0, 8)}` : 'system',
         href: '#/logs',
         at: entry.at,
+      });
+    }
+  }
+
+  if (want('digest')) {
+    for (const digest of store.listDigests(60)) {
+      const text = [digest.footer, ...digest.items.map((i) => i.text)].join(' ');
+      if (!has(text, needle)) continue;
+      out.push({
+        kind: 'digest',
+        title: digest.quiet ? 'A quiet morning' : 'Morning digest',
+        snippet: snippet(text, needle),
+        href: '#/digest',
+        at: digest.at,
+      });
+    }
+  }
+
+  if (want('project')) {
+    for (const project of store.listProjects()) {
+      if (!has(project.name, needle) && !has(project.summary, needle)) continue;
+      out.push({
+        kind: 'project',
+        title: project.name,
+        snippet: project.summary || project.state,
+        href: `#/projects/${project.id}`,
+        at: project.updatedAt,
+      });
+    }
+  }
+
+  if (want('repo')) {
+    for (const repo of store.listRepos()) {
+      // The path as well as the name: "where did I put that checkout" is the
+      // question this answers, and the answer is the path.
+      if (!has(repo.name, needle) && !has(repo.root, needle)) continue;
+      out.push({
+        kind: 'repo',
+        title: repo.name,
+        snippet: repo.root,
+        href: '#/repos',
+        at: repo.addedAt,
+      });
+    }
+  }
+
+  if (want('endpoint')) {
+    for (const endpoint of store.listEndpoints()) {
+      /**
+       * Name and description, never the URL.
+       *
+       * `http_request` reaches an endpoint by name and never by URL, which is
+       * the whole control (D-49). A search box that matched on the URL would
+       * teach the owner to think of them as addresses again.
+       */
+      if (!has(endpoint.name, needle) && !has(endpoint.description, needle)) continue;
+      out.push({
+        kind: 'endpoint',
+        title: endpoint.name,
+        snippet: `${endpoint.method} · ${endpoint.description}`,
+        href: '#/tools',
+        at: endpoint.createdAt,
+      });
+    }
+  }
+
+  if (want('artifact')) {
+    for (const artifact of options.library ?? []) {
+      if (!has(artifact.name, needle) && !has(artifact.path, needle)
+        && !has(artifact.describes, needle)) continue;
+      out.push({
+        kind: 'artifact',
+        title: artifact.name,
+        snippet: artifact.describes ?? artifact.path,
+        href: '#/library',
+        at: artifact.modifiedAt,
       });
     }
   }

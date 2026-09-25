@@ -121,4 +121,32 @@ describe('engine environment (D-42)', () => {
     // corrupted a whole round of fixtures. No engine gets to reopen that.
     expect(buildSpawnOptions({ prompt: 'hi', env: { X: '1' } }).shell).toBe(false);
   });
+
+  /**
+   * No console window, ever (D-54).
+   *
+   * `launchDetached` starts the gateway with `detached: true`, which on Windows
+   * is `DETACHED_PROCESS` — she then has no console at all. A console-less
+   * parent spawning a console application with no creation flags makes Windows
+   * allocate a *new console* for the child, so every chat opened a cmd window
+   * on the owner's desktop and left it there for the length of the run.
+   *
+   * Invisible for as long as she was only ever started from a terminal, whose
+   * console the child quietly inherited. Start-at-logon is what exposed it.
+   *
+   * Every other spawn site in this tree already sets this — `speak`,
+   * `transcribe`, `doctor`, `restart`, `service`, and the CLI auth probe. This
+   * was the one that did not.
+   */
+  it('hides the console window, so a detached gateway does not litter the desktop', () => {
+    expect(buildSpawnOptions({ prompt: 'hi' }).windowsHide).toBe(true);
+  });
+
+  it('hides it whatever the engine asks for', () => {
+    // The engine controls the environment, never the window. A local-engine run
+    // is spawned through the same path and must not be the exception.
+    expect(buildSpawnOptions({
+      prompt: 'hi', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' },
+    }).windowsHide).toBe(true);
+  });
 });

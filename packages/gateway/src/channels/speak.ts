@@ -90,7 +90,6 @@ export async function voiceCapability(): Promise<CapabilityState> {
     known = {
       status: 'unconfigured',
       needs: ['windows.speech'],
-      setupHref: '/connections/voice',
     };
   }
   return known;

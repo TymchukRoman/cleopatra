@@ -23,8 +23,15 @@ describe.each(adapters)('%s adapter', (_name, make, secretName) => {
     const state = make().capability();
     expect(state.status).toBe('unconfigured');
     if (state.status === 'unconfigured') {
+      /**
+       * What it needs, by credential name — which is the part a screen can act
+       * on. It used to also assert `setupHref` matched `/connections/…`, a
+       * route that has never existed in a sixteen-destination hash router: the
+       * test was checking the shape of a dead link rather than whether anyone
+       * could follow it. The field is gone (D-55).
+       */
       expect(state.needs).toContain(secretName);
-      expect(state.setupHref).toMatch(/^\/connections\//);
+      expect(state.needs.length).toBeGreaterThan(0);
     }
   });
 

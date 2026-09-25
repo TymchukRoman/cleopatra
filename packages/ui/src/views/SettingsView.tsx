@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import {
-  preferences as prefsApi, activities as activityApi,
+  preferences as prefsApi, activities as activityApi, api,
   type CapabilityReport, type Summary, type Preferences,
 } from '../api.js';
+import { useResource, relative } from './shared.js';
 import { Capabilities } from '../Capabilities.js';
 import { useActivityOutcome, ActivityLine } from '../activity.js';
 import { motionPreference, setMotionPreference, type MotionChoice } from '../motion.js';
@@ -170,6 +171,156 @@ function Rhythm(): ReactElement {
   );
 }
 
+/**
+ * Stored credentials, and a way to remove one (D-55).
+ *
+ * They could be written from the dashboard and removed only with `cleo secret
+ * rm` from a terminal — the wrong asymmetry, because the moment you most want a
+ * token gone is the moment you have decided it leaked, and that is not a moment
+ * to go looking for a shell.
+ *
+ * Names and dates only. A value is never shown, not even masked (Design §8).
+ */
+function StoredCredentials(): ReactElement {
+  const stored = useResource(() => api.secrets());
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const secrets = stored.data?.secrets ?? [];
+
+  async function remove(name: string): Promise<void> {
+    setBusy(name);
+    try {
+      await api.removeSecret(name);
+      stored.reload();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="clp-card settings-block">
+      <div className="clp-card__title">Stored credentials</div>
+      {secrets.length === 0 ? (
+        <p className="settings-note">
+          Nothing stored yet. Running with none configured is a supported state (D-36).
+        </p>
+      ) : (
+        <ul className="settings-list">
+          {secrets.map((secret) => (
+            <li className="settings-row" key={secret.name}>
+              <span className="clp-num">{secret.name}</span>
+              <span className="settings-row__when">set {relative(secret.setAt)}</span>
+              {/*
+                * No Remove on the dashboard password.
+                *
+                * The server refuses it — deleting it would drop the dashboard
+                * back to no-password, which D-41 makes a change to what she
+                * binds to rather than a preference. A button that is present
+                * and answers 400 is the bug this whole block exists to fix, so
+                * it says why instead of offering one.
+                */}
+              {secret.name === 'ui.password' ? (
+                <span className="settings-row__when">changed in the sign-in form</span>
+              ) : (
+                <button
+                  type="button" className="clp-btn clp-btn--ghost clp-btn--sm"
+                  disabled={busy === secret.name}
+                  onClick={() => void remove(secret.name)}
+                >
+                  {busy === secret.name ? 'Removing…' : 'Remove'}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="settings-note">
+        Values are never shown back, here or anywhere. Removing one takes effect
+        at once; whatever needed it reports <em>unconfigured</em> again.
+      </p>
+    </section>
+  );
+}
+
+/**
+ * Signed-in browsers, and a way to sign them all out (D-55).
+ *
+ * She can be reached from a phone over Tailscale, and there was no way to end
+ * that session from here — `listSessionTokens` existed and was called by one
+ * test. A count, never the tokens.
+ */
+function SignIns(): ReactElement {
+  const sessions = useResource(() => api.sessions());
+  const [busy, setBusy] = useState(false);
+
+  async function revoke(): Promise<void> {
+    setBusy(true);
+    try {
+      await api.revokeSessions();
+      // Including this browser — the page will ask for the password again.
+      window.location.reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const active = sessions.data?.active ?? 0;
+
+  return (
+    <section className="clp-card settings-block">
+      <div className="clp-card__title">Signed in</div>
+      <p className="settings-note">
+        {active === 1
+          ? 'One browser is signed in — this one.'
+          : `${active} browsers are signed in.`}
+        {' '}Signing out everywhere ends this session too, which is the point: one
+        that spared the browser you are holding could not help you when the
+        browser you are worried about is elsewhere.
+      </p>
+      <button
+        type="button" className="clp-btn clp-btn--ghost clp-btn--sm"
+        disabled={busy || active === 0}
+        onClick={() => void revoke()}
+      >
+        {busy ? 'Signing out…' : 'Sign out everywhere'}
+      </button>
+    </section>
+  );
+}
+
+/**
+ * What quiet hours are holding (D-55).
+ *
+ * Notifications are held in a table and released on the first heartbeat past
+ * the window. Nothing showed what was waiting, so a long quiet window and a
+ * dead channel looked identical from here — both perfectly silent.
+ */
+function Holding(): ReactElement | null {
+  const held = useResource(() => api.heldNotifications());
+  const waiting = held.data?.held ?? [];
+
+  // Nothing held is the ordinary case, and it needs no card.
+  if (waiting.length === 0) return null;
+
+  return (
+    <section className="clp-card settings-block">
+      <div className="clp-card__title">Waiting for quiet hours to end</div>
+      <ul className="settings-list">
+        {waiting.map((item) => (
+          <li className="settings-row" key={item.id}>
+            <span className="settings-row__what">{item.text}</span>
+            <span className="settings-row__when">held {relative(item.heldAt)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="settings-note">
+        These go out on the first check after the window ends. Nothing is lost by
+        waiting; an approval's clock is paused while it waits.
+      </p>
+    </section>
+  );
+}
+
 export function SettingsView({ caps, summary, onChanged }: {
   caps: CapabilityReport[]; summary: Summary; onChanged: () => void;
 }): ReactElement {
@@ -177,7 +328,10 @@ export function SettingsView({ caps, summary, onChanged }: {
     <div className="stack">
       <Capabilities caps={caps} summary={summary} onChanged={onChanged} />
       <Rhythm />
+      <Holding />
       <Backups />
+      <StoredCredentials />
+      <SignIns />
       <ServiceBlock />
       <Motion />
     </div>

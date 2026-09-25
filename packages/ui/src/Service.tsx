@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { service, awaitPid, type ServiceInfo } from './api.js';
+import { api, service, awaitPid, type ServiceInfo } from './api.js';
 
 /**
  * Stopping and restarting her from the app.
@@ -205,9 +205,14 @@ export function ServiceBlock(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState(false);
   const { phase, restart, stop, dismiss } = useLifecycle();
+  /** Where she is listening, from the health check that already computed it. */
+  const [addresses, setAddresses] = useState<string[]>([]);
 
   useEffect(() => {
     void service.get().then(setInfo).catch(() => { /* the block simply stays quiet */ });
+    void api.health()
+      .then((h) => setAddresses(h.bind.addresses ?? []))
+      .catch(() => { /* the line simply does not appear */ });
   }, []);
 
   async function toggleLogon(enabled: boolean): Promise<void> {
@@ -237,6 +242,29 @@ export function ServiceBlock(): ReactElement {
               {' '}on node <span className="clp-num">{info.node}</span>.</>
           : 'Asking her what she is running as…'}
       </p>
+
+      {/*
+        * Where she can be reached (D-57).
+        *
+        * `decideBind` has computed this since D-27 and never sent it, so the
+        * one thing needed to *use* remote access — the tailnet address you type
+        * into a phone — was known to the process and to nobody else. Loopback
+        * is always first; a second entry means Tailscale is live.
+        */}
+      {addresses.length > 0 && (
+        <p className="settings-block__note">
+          Listening on{' '}
+          {addresses.map((address, i) => (
+            <span key={address}>
+              {i > 0 && ', '}
+              <span className="clp-num">{address}:{info?.port ?? ''}</span>
+            </span>
+          ))}
+          {addresses.length === 1
+            ? ' — this machine only. Remote access over Tailscale is off.'
+            : ' — the second one reaches her from your phone on the tailnet.'}
+        </p>
+      )}
 
       {info?.logon.available && (
         <div className="settings-block__row">

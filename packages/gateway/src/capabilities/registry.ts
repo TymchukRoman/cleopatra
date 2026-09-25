@@ -52,7 +52,9 @@ export class CapabilityRegistry {
       state = { status: 'failed', reason: err instanceof Error ? err.message : String(err) };
     }
 
-    return { id: entry.id, label: entry.label, state, checkedAt: new Date().toISOString() };
+    // No `checkedAt`: this function knows when it was *called*, not when the
+    // capability was probed — and the cached ones differ (D-59).
+    return { id: entry.id, label: entry.label, state };
   }
 
   /** Probes are re-run on every read, so fixing a credential needs no restart. */

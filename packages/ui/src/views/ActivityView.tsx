@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react';
-import { api, activities as activityApi, type TaskRow, type Activity } from '../api.js';
+import { api, activities as activityApi, agenda, type TaskRow, type Activity } from '../api.js';
 import { Loading, Empty, Failed, useResource, badgeTone, relative } from './shared.js';
+import { Journal } from '../Journal.js';
 
 /**
  * Activity — everything she has done, and what it cost (D-49).
@@ -50,6 +51,13 @@ function Row({ item }: { item: Activity }): ReactElement {
       {item.state === 'running' && item.steps.length > 0 && (
         <p className="act__step">{item.steps.at(-1)?.text}</p>
       )}
+
+      {/*
+        * Only where it is real. `steer` addresses a task, so a run without one
+        * — a backup, a link being filed — gets no box rather than one that
+        * answers 409 (the same rule the Stop button follows on Home).
+        */}
+      {item.state === 'running' && item.taskId && <Steer taskId={item.taskId} />}
       {/*
         * The detail, unless the receipt below already says it.
         *
@@ -96,7 +104,108 @@ function Row({ item }: { item: Activity }): ReactElement {
           <div><dt>Ended</dt><dd>{receipt.stoppedBy}</dd></div>
         </dl>
       )}
+
+      {/*
+        * What it did, for the ones where the outcome is not enough (D-50).
+        *
+        * Offered on anything settled, not only on failures: "it finished, but
+        * what did it actually touch" is the same question with a happier
+        * ending, and a control that appears only when something went wrong is
+        * one nobody knows exists until the bad morning.
+        */}
+      {item.state !== 'running' && <Journal activityId={item.id} />}
     </li>
+  );
+}
+
+/**
+ * Undo, on a screen (D-03, D-55).
+ *
+ * D-03 makes tier 2 "runs-then-reports, with Revert". The Revert half existed
+ * as `/api/reverts` and a `/undo` chat command that undoes exactly one thing —
+ * so the affordance the tier model is built on was reachable from Telegram and
+ * not from the dashboard where the action was most likely taken.
+ *
+ * Renders nothing when there is nothing to undo, which is most of the time.
+ */
+function Reversible(): ReactElement | null {
+  const handles = useResource(() => agenda.reverts());
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const available = (handles.data?.reverts ?? []).filter((r) => r.state === 'available');
+  if (available.length === 0) return null;
+
+  async function undo(id: string): Promise<void> {
+    setBusy(id);
+    try {
+      await agenda.revert(id);
+      handles.reload();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="act-reversible">
+      <span className="clp-caps act-reversible__title">Can be undone</span>
+      <ul className="settings-list">
+        {available.map((handle) => (
+          <li className="settings-row" key={handle.id}>
+            <span className="settings-row__what">{handle.describes}</span>
+            <span className="settings-row__when">{relative(handle.createdAt)}</span>
+            <button
+              type="button" className="clp-btn clp-btn--ghost clp-btn--sm"
+              disabled={busy === handle.id}
+              onClick={() => void undo(handle.id)}
+            >
+              {busy === handle.id ? 'Undoing…' : 'Undo'}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * A note to a running task (D-55).
+ *
+ * `steer` means "leave a message for the next turn", not "interrupt now" —
+ * `POST /api/tasks/:id/steer` and a websocket frame both existed and no screen
+ * used either. Stopping was the only control, which makes every correction a
+ * restart.
+ */
+function Steer({ taskId }: { taskId: string }): ReactElement {
+  const [note, setNote] = useState('');
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function send(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!note.trim()) return;
+    setBusy(true);
+    try {
+      await api.steerTask(taskId, note.trim());
+      setNote('');
+      setSent(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="act-steer" onSubmit={(e) => void send(e)}>
+      <input
+        className="clp-input clp-input--sm" value={note} aria-label="Steer this run"
+        placeholder="Say something to the run — it lands on the next turn"
+        onChange={(e) => { setNote(e.target.value); setSent(false); }}
+      />
+      <button type="submit" className="clp-btn clp-btn--ghost clp-btn--sm"
+              disabled={busy || !note.trim()}>
+        {busy ? 'Sending…' : 'Steer'}
+      </button>
+      {sent && <span className="act-steer__sent">It will see that on its next turn.</span>}
+    </form>
   );
 }
 
@@ -185,6 +294,8 @@ export function ActivityView(): ReactElement {
           </table>
         </div>
       )}
+
+      <Reversible />
 
       {shown.length === 0 ? (
         <Empty title={kind ? `Nothing of kind “${kind}”` : 'Nothing yet'}>

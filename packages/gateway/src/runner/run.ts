@@ -371,7 +371,7 @@ export const WORKSPACE_DIR =
  * block is case-insensitive and rebuilding it can drop `Path`.
  */
 export function buildSpawnOptions(opts: RunOptions): {
-  cwd: string; shell: false; env?: NodeJS.ProcessEnv;
+  cwd: string; shell: false; windowsHide: true; env?: NodeJS.ProcessEnv;
 } {
   return {
     cwd: opts.cwd ?? WORKSPACE_DIR,
@@ -380,6 +380,20 @@ export function buildSpawnOptions(opts: RunOptions): {
     // silently corrupted the first round of Phase S fixtures. No engine setting
     // gets to reopen that.
     shell: false,
+    /**
+     * No console window, ever (D-54).
+     *
+     * `launchDetached` starts the gateway with `detached: true`, which on
+     * Windows is `DETACHED_PROCESS`: she has no console at all. A console-less
+     * parent spawning a console application with no creation flags makes
+     * Windows allocate a *new* console for the child — so every chat put a cmd
+     * window on the owner's desktop and left it there for the length of the run.
+     *
+     * This was invisible while she was only ever started from a terminal, whose
+     * console the child inherited silently. Start-at-logon is what exposed it,
+     * and it is the one spawn site in this tree that had been missed.
+     */
+    windowsHide: true,
     ...(opts.env && Object.keys(opts.env).length > 0
       // Inherited then overlaid. Replacing outright loses PATH, and the child
       // cannot find its own binary.

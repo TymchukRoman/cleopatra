@@ -65,7 +65,6 @@ export class Transcriber {
       return {
         status: 'unconfigured',
         needs: ['whisper model'],
-        setupHref: '/connections/voice',
       };
     }
     return { status: 'ready' };

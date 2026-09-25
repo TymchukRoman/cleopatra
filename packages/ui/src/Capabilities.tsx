@@ -38,6 +38,15 @@ const SETUP_HELP: Record<string, { note: string; command?: string }> = {
   calendar: {
     note: 'Needs a Google OAuth project of your own. Until then she simply has no calendar.',
   },
+  'sandbox.docker': {
+    note: 'Docker Desktop, running. Everything that reads the open web happens '
+      + 'inside a container (D-02), so without it fetching, watching and browsing are off.',
+  },
+  'voice.in': {
+    note: 'Voice notes sent to a channel, transcribed on this machine (D-35). '
+      + 'Needs a whisper.cpp model on disk — nothing is sent anywhere.',
+    command: 'set CLEO_WHISPER_MODEL',
+  },
   'voice.out': {
     note: 'Windows speech. Hear it with `cleo say "something"` before deciding whether it will do.',
   },

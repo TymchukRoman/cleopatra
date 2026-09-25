@@ -45,7 +45,6 @@ export class LocalOnly implements StorageSync {
     return {
       status: 'unconfigured',
       needs: ['storage.gitRemote'],
-      setupHref: '/connections/backups',
     };
   }
 

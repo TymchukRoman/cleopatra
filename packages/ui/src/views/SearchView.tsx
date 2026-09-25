@@ -36,11 +36,18 @@ const KINDS: { id: SearchKind; label: string }[] = [
   { id: 'automation', label: 'Automations' },
   { id: 'watch', label: 'Watches' },
   { id: 'audit', label: 'Ledger' },
+  // The places things are kept, now that the box actually reaches them (D-55).
+  { id: 'artifact', label: 'Library' },
+  { id: 'digest', label: 'Mornings' },
+  { id: 'project', label: 'Project' },
+  { id: 'repo', label: 'Repo' },
+  { id: 'endpoint', label: 'Endpoint' },
 ];
 
 const KIND_LABEL: Record<SearchKind, string> = {
   link: 'Link', memory: 'Memory', conversation: 'Chat', activity: 'Activity',
   tool: 'Tool', automation: 'Automation', watch: 'Watch', audit: 'Ledger', task: 'Reminder',
+  artifact: 'Library', digest: 'Morning', project: 'Project', repo: 'Repo', endpoint: 'Endpoint',
 };
 
 /** The query in the hash, so a search survives a reload and can be linked to. */

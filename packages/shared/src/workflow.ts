@@ -485,8 +485,45 @@ export function referenceProblems(w: Workflow): Problem[] {
         problems.push(problem(node.id, field, `${quoted} is not something a template can read.`));
       }
     }
+
+    // A condition's node or input and an artifact's source are named in a
+    // field, not in `{{ }}`, and answer to the same rules — otherwise an `if`
+    // on a node that is not there saves cleanly and is false forever.
+    for (const named of namedReferences(node)) {
+      const verb = named.word === 'from' ? 'names' : 'looks at';
+      if (named.input !== undefined) {
+        if (!inputs.has(named.input)) {
+          problems.push(problem(node.id, named.field, `"${named.word}" names an input this workflow does not declare: "${named.input}".`));
+        }
+        continue;
+      }
+      const targetId = named.node!;
+      if (!nodes.has(targetId)) { problems.push(problem(node.id, named.field, `"${named.word}" ${verb} "${targetId}", which is not a node.`)); continue; }
+      // A repeat's until reads its own body, and graphProblems keeps it there.
+      if (node.kind === 'repeat') continue;
+      const targetBody = enclosing.get(targetId);
+      if (targetBody !== undefined && targetBody !== enclosing.get(node.id)) {
+        problems.push(problem(node.id, named.field, `"${named.word}" ${verb} "${targetId}", which runs inside a repeat; look at "${targetBody}" instead.`));
+        continue;
+      }
+      if (!(ancestors.get(node.id)?.has(targetId))) {
+        problems.push(problem(node.id, named.field, `"${named.word}" ${verb} "${targetId}", which does not run before "${node.id}".`));
+      }
+    }
   }
   return problems;
+}
+
+/** Fields that name a node or an input without a template: conditions, and an artifact's source. */
+function namedReferences(node: Node): { field: string; word: string; node?: string; input?: string }[] {
+  const ofCondition = (field: string, c: Condition): { field: string; word: string; node?: string; input?: string }[] =>
+    c.check === 'input' ? [{ field: `params.${field}.name`, word: field, input: c.name }] : [{ field: `params.${field}.node`, word: field, node: c.node }];
+  switch (node.kind) {
+    case 'if': return ofCondition('when', node.params.when);
+    case 'repeat': return node.params.until ? ofCondition('until', node.params.until) : [];
+    case 'artifact': return node.params.from === undefined ? [] : [{ field: 'params.from', word: 'from', node: node.params.from }];
+    default: return [];
+  }
 }
 
 /* ── taint (§2.1) ───────────────────────────────────────────────────────── */

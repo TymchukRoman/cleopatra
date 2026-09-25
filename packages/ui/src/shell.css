@@ -664,6 +664,18 @@
 .error-actions { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
 .app:has(.home) .app-content { margin-top: calc(var(--topbar-h) * -1); }
 .app:has(.home) .home__stage { padding-top: var(--topbar-h); }
+/* …unless Home is saying something.
+   The negative margin exists so the brain runs full-bleed under the topbar,
+   which is right on the ordinary day when Home is only the stage. A banner in
+   that space does not fit under the topbar, it collides with it: the restart
+   notice was overprinting the breadcrumb and the greeting, and z-index only
+   decided which half of the collision you could read. When there is a banner,
+   the content starts below the topbar like every other screen and the stage
+   gives back the padding it no longer needs. */
+.app:has(.home__notice) .app-content,
+.app:has(.home__attention) .app-content { margin-top: 0; }
+.app:has(.home__notice) .home__stage,
+.app:has(.home__attention) .home__stage { padding-top: 0; }
 .home__head {
   flex: none; display: flex; align-items: flex-start; justify-content: space-between;
   gap: var(--sp-4); padding: var(--sp-5) var(--sp-6) 0;
@@ -1524,3 +1536,160 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .act__why dd { margin: 0; color: var(--text-2); font-size: .78rem; }
 
 .act-queue { margin-block-end: var(--sp-4); }
+
+/* ---- Home as mission control (D-53) ---------------------------------------
+
+   The attention band sits above the stage, in flow, at full width — the same
+   place and the same z-index trick as `home__notice`, because it answers the
+   same kind of question and two warning surfaces in two idioms would read as
+   two unrelated systems.
+
+   It is absent on a good day. Every rule here is for the exception. */
+.home__attention {
+  position: relative; z-index: 1; flex: none;
+  margin: var(--sp-3) var(--sp-5) 0;
+  display: flex; flex-direction: column; gap: var(--sp-2);
+}
+.home__problem {
+  color: var(--warn);
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: 10px var(--sp-4); border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.home__problem-mark {
+  flex: none; width: 18px; height: 18px; border-radius: var(--r-full);
+  display: grid; place-items: center;
+  font-size: 12px; font-weight: var(--fw-semi);
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+}
+.home__problem-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.home__problem-what { font-size: 14px; font-weight: var(--fw-semi); color: var(--text-1); }
+/* Wraps rather than truncating: this is the half that says what to do about
+   it, and an ellipsis in the middle of a reason is worse than a second line. */
+.home__problem-why { font-size: 12px; color: var(--text-2); line-height: 1.45; }
+.home__problem-acts { flex: none; display: flex; gap: var(--sp-2); }
+
+/* Running work, at the top of the right rail. Built from the same card as
+   `home__now` so the rail reads as one column, with the clock and the stop
+   button as the only things that make it different. */
+.home__running { display: flex; flex-direction: column; gap: var(--sp-2); }
+.home__run {
+  display: flex; flex-direction: column; gap: 3px; align-items: flex-start;
+  padding: var(--sp-3); text-align: left;
+  background: color-mix(in oklab, var(--bg) 88%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-2); border-left: 2px solid var(--accent);
+  border-radius: var(--r-md);
+}
+/* Past the point where a spinner stops being reassuring. Colour is never the
+   only channel (D-19 §4) — the elapsed clock beside it says the same thing in
+   words, and is the reason this is legible at all. */
+.home__run[data-slow="true"] { border-left-color: var(--warn); }
+.home__run-head { display: flex; align-items: baseline; gap: var(--sp-2); width: 100%; }
+.home__run-what {
+  flex: 1 1 auto; min-width: 0; text-align: left; cursor: pointer;
+  font-size: 13px; color: var(--text-1);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.home__run-what:hover { color: var(--accent-text); }
+.home__run-what:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.home__run-age { flex: none; font-size: 11px; color: var(--text-3); }
+.home__run[data-slow="true"] .home__run-age { color: var(--warn); }
+.home__run-step { font-size: 11px; color: var(--text-3); max-width: 30ch; }
+.home__run-stop { margin-top: 2px; }
+
+/* ---- the journal (D-50) --------------------------------------------------- */
+.journal { margin-top: var(--sp-2); }
+/* Built like `.act__receipt`, the control directly above it — there is no
+   global button reset in this tree, so a control that omits one renders as a
+   default bordered button beside a text one. They sit on the same card. */
+.journal__toggle {
+  align-self: flex-start; border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--text-3); font-size: .74rem; text-align: left;
+}
+.journal__toggle:hover { color: var(--accent-text); }
+.journal__toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.journal__body { margin-top: var(--sp-2); }
+.journal__note { font-size: 12px; color: var(--text-3); }
+/* Scrolls inside itself. A run that reported four hundred steps must not make
+   the page it is on four hundred steps long. */
+.journal__lines {
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 280px; overflow-y: auto;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 1px solid var(--border-2);
+  list-style: none; margin: 0;
+}
+.journal__line { display: flex; gap: var(--sp-3); align-items: baseline; font-size: 12px; }
+.journal__at { flex: none; color: var(--text-3); font-size: 11px; }
+.journal__text { color: var(--text-2); line-height: 1.5; }
+
+/* ---- owner control surfaces (D-55) ---------------------------------------
+
+   Settings, Activity and Tools all grew a list of small rows with an action on
+   the right. One set of rules rather than three, because they are the same
+   object: a thing, when it happened, and what you can do about it. */
+.settings-list { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-row {
+  display: flex; align-items: baseline; gap: var(--sp-3);
+  padding: 6px var(--sp-3); border-radius: var(--r-sm);
+  background: var(--surface-2); font-size: 13px;
+}
+.settings-row__what {
+  flex: 1 1 auto; min-width: 0; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.settings-row__when { flex: none; font-size: 11px; color: var(--text-3); }
+.settings-row .clp-num { flex: none; color: var(--text-1); }
+.settings-note { font-size: 12px; color: var(--text-3); line-height: 1.5; margin-top: var(--sp-2); }
+
+/* Undo, above the activity list. Present only when something can be undone,
+   so it never occupies the top of a screen with nothing to offer. */
+.act-reversible {
+  display: flex; flex-direction: column; gap: var(--sp-1);
+  padding: var(--sp-3); border-radius: var(--r-md);
+  border: 1px solid var(--border-2); border-left: 2px solid var(--accent);
+  background: var(--surface-1);
+}
+.act-reversible__title { color: var(--text-3); }
+
+/* A note to a running task. Sits under the step line, at caption weight —
+   this is a correction, not the main event. */
+.act-steer { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); flex-wrap: wrap; }
+.act-steer .clp-input { flex: 1 1 220px; min-width: 0; font-size: 12px; }
+.act-steer__sent { font-size: 11px; color: var(--ok); }
+
+/* Endpoints, under the tool list. Same idiom as a tool row without pretending
+   to be one — a tool is code she runs, an endpoint is an address she calls. */
+.endpoints { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-5); }
+.endpoints__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.endpoints__head .clp-caps { color: var(--text-3); }
+.endpoints__form { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
+.endpoints__form .clp-input { flex: 1 1 160px; min-width: 0; }
+.endpoints__none { font-size: 12px; color: var(--text-3); line-height: 1.5; max-width: 62ch; }
+
+/* Renaming a conversation in place. Matches the title it replaces so the row
+   does not jump when the input appears. */
+.chat-list__rename { width: 100%; font-size: 13px; }
+.clp-input--sm { padding: 4px var(--sp-2); font-size: 12px; }
+
+/* ---- second-pass findings (D-57, D-58) ------------------------------------ */
+
+/* A Library row is an open button plus a remove button, so the row itself is
+   the flex container — the card can no longer be the whole row. */
+.artifact-row { display: flex; align-items: stretch; gap: var(--sp-2); }
+.artifact-row > .artifact { flex: 1 1 auto; min-width: 0; }
+.artifact__remove { flex: none; align-self: center; padding: 0 var(--sp-2); }
+/* Armed: it says "Remove?" and needs the width for the word. Colour is never
+   the only channel — the label changes too (D-19 §4). */
+.artifact__remove.is-armed { color: var(--danger); font-size: 12px; }
+
+/* What an automation last said, under when it last ran. Clamped to one line
+   with the full text in the title — the column is narrow and the answer is
+   often a paragraph. */
+.automation-result {
+  display: block; margin-top: 2px; max-width: 44ch;
+  font-size: 11px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

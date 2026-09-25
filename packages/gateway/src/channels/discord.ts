@@ -28,7 +28,6 @@ export class DiscordAdapter implements ChannelAdapter {
       return {
         status: 'unconfigured',
         needs: ['discord.botToken'],
-        setupHref: '/connections/discord',
       };
     }
     return this.client ? { status: 'ready' } : { status: 'degraded', reason: 'configured but not started' };

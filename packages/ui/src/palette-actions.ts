@@ -129,7 +129,7 @@ export function paletteActions(query: string): PaletteAction[] {
 const HANDOFF = 'cleo.handoff';
 
 export interface Handoff {
-  to: 'chat' | 'remind';
+  to: 'chat' | 'remind' | 'watch';
   text: string;
 }
 

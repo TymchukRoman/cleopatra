@@ -1,4 +1,5 @@
-/* The Cleopatra design system, vendored from design_system_temp.
+/* The Cleopatra design system, vendored from design_system_temp — a directory
+ * that is no longer in this tree, which is the point (D-45, README.md here).
  *
  * Copied rather than referenced so the app has no dependency on a directory
  * named "temp", and so an upgrade is a visible diff rather than a silent change

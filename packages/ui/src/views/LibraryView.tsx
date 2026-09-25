@@ -43,6 +43,26 @@ export function LibraryView(): ReactElement {
   const [filter, setFilter] = useState('');
   const [kind, setKind] = useState<Artifact['kind'] | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
+  /** Which row is one click from being removed, and which is going (D-58). */
+  const [armed, setArmed] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  /** Source and path together: two roots can hold the same relative path. */
+  function key(a: { source: string; path: string }): string {
+    return `${a.source}/${a.path}`;
+  }
+
+  async function remove(artifact: { source: string; path: string }): Promise<void> {
+    if (armed !== key(artifact)) { setArmed(key(artifact)); return; }
+    setArmed(null);
+    setRemoving(key(artifact));
+    try {
+      await library.remove(artifact.source, artifact.path);
+      reload();
+    } finally {
+      setRemoving(null);
+    }
+  }
   const [problem, setProblem] = useState<string | null>(null);
 
   const all = data?.artifacts ?? [];
@@ -131,7 +151,7 @@ export function LibraryView(): ReactElement {
       ) : (
         <ul className="stack artifact-list">
           {shown.map((artifact) => (
-            <li key={`${artifact.source}/${artifact.path}`}>
+            <li className="artifact-row" key={`${artifact.source}/${artifact.path}`}>
               <button
                 type="button"
                 className="clp-card artifact"
@@ -158,6 +178,27 @@ export function LibraryView(): ReactElement {
                 <span className="artifact__source clp-caps">
                   {artifact.source === 'tool-runs' ? 'tool' : 'workspace'}
                 </span>
+              </button>
+
+              {/*
+                * Removing one (D-58).
+                *
+                * Two steps rather than a confirm dialog: a modal would block the
+                * page, and this is a file the owner can see the name of. The
+                * armed state falls back on its own if they look away, so a
+                * half-pressed delete does not sit there waiting to catch them.
+                */}
+              <button
+                type="button"
+                className={`link-remove artifact__remove${armed === key(artifact) ? ' is-armed' : ''}`}
+                aria-label={armed === key(artifact)
+                  ? `Confirm removing ${artifact.name}`
+                  : `Remove ${artifact.name}`}
+                disabled={removing === key(artifact)}
+                onClick={() => void remove(artifact)}
+                onBlur={() => setArmed(null)}
+              >
+                {armed === key(artifact) ? 'Remove?' : '×'}
               </button>
             </li>
           ))}

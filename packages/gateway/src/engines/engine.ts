@@ -57,6 +57,14 @@ export interface EngineConfig {
    * boot, before the first probe has had a chance to run.
    */
   ollamaReachable?: boolean | null;
+  /**
+   * Has starting ollama been tried and given up on? (D-51)
+   *
+   * Distinguishes "not up yet, she is on it" from "not up, and she cannot fix
+   * it" — two states that read identically without this and want different
+   * things from the owner.
+   */
+  ollamaStartFailed?: boolean;
 }
 
 export class UnknownEngine extends Error {
@@ -205,7 +213,7 @@ class OmniRouteEngine implements Engine {
 
   capability(): CapabilityState {
     if (!this.config.omnirouteUrl) {
-      return { status: 'unconfigured', needs: ['omniroute.baseUrl'], setupHref: '/connections/engines' };
+      return { status: 'unconfigured', needs: ['omniroute.baseUrl'] };
     }
     // Liveness and whether any provider actually answers is `engines/omniroute.ts`'s
     // job — it needs the network, and this has to stay synchronous.
@@ -276,7 +284,7 @@ class LocalEngine implements Engine {
 
   capability(): CapabilityState {
     if (!this.config.ollamaUrl) {
-      return { status: 'unconfigured', needs: ['ollama.baseUrl'], setupHref: '/connections/engines' };
+      return { status: 'unconfigured', needs: ['ollama.baseUrl'] };
     }
     /**
      * A configured URL is not a running model.
@@ -287,10 +295,18 @@ class LocalEngine implements Engine {
      * stays optimistic; only a probe that came back empty says otherwise.
      */
     if (this.config.ollamaReachable === false) {
-      return {
-        status: 'degraded',
-        reason: `ollama is not answering on ${this.config.ollamaUrl} — start it, and this turns on by itself`,
-      };
+      /**
+       * She tries to start it herself now (D-51), so the reason has to say
+       * which of the two situations this is. "Start it yourself" was true
+       * before and is now advice for a case that usually resolves without the
+       * owner touching anything — and advice that is wrong four times out of
+       * five is worse than none.
+       */
+      const reason = this.config.ollamaStartFailed
+        ? `ollama is not answering on ${this.config.ollamaUrl}, and starting it did not work — `
+          + 'check that it is installed and runs from a terminal'
+        : `ollama is not answering on ${this.config.ollamaUrl} — starting it; this turns on by itself`;
+      return { status: 'degraded', reason };
     }
     return { status: 'ready' };
   }

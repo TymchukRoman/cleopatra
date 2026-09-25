@@ -56,7 +56,7 @@ export class Calendar {
 
   capability(): CapabilityState {
     if (!this.secrets.has('calendar.oauth')) {
-      return { status: 'unconfigured', needs: ['calendar.oauth'], setupHref: '/connections/calendar' };
+      return { status: 'unconfigured', needs: ['calendar.oauth'] };
     }
     if (!this.backend) {
       return { status: 'degraded', reason: 'Connected, but the calendar client is not running yet.' };

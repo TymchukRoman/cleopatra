@@ -85,7 +85,11 @@ function History({ checks }: { checks: WatchCheck[] }): ReactElement {
   );
 }
 
-function WatchRow({ watch, onDropped }: { watch: Watch; onDropped: () => void }): ReactElement {
+/**
+ * `onChanged`, not `onDropped` — the row can now check a watch as well as
+ * remove one, and both need the list re-read.
+ */
+function WatchRow({ watch, onChanged }: { watch: Watch; onChanged: () => void }): ReactElement {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const history = useResource(
@@ -93,11 +97,32 @@ function WatchRow({ watch, onDropped }: { watch: Watch; onDropped: () => void })
     [open, watch.id],
   );
 
+  const [checking, setChecking] = useState(false);
+
+  /**
+   * Fetch it now, then re-read the list so the verdict lands (D-55).
+   *
+   * The check runs as an activity on the server, so this returns as soon as it
+   * has started rather than when it has finished. Reloading after a beat is
+   * what makes the row's health and last-checked time move.
+   */
+  async function checkNow(): Promise<void> {
+    setChecking(true);
+    try {
+      await watches.checkNow(watch.id);
+      // The sweep opens a container; a moment is the honest wait.
+      await new Promise((r) => setTimeout(r, 2_500));
+      onChanged();
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function drop(): Promise<void> {
     setBusy(true);
     try {
       await agenda.dropTracker(watch.id);
-      onDropped();
+      onChanged();
     } finally {
       setBusy(false);
     }
@@ -142,6 +167,18 @@ function WatchRow({ watch, onDropped }: { watch: Watch; onDropped: () => void })
         <button type="button" className="clp-btn clp-btn--ghost"
                 aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? 'Hide history' : 'History'}
+        </button>
+        {/*
+          * Check it now (D-55).
+          *
+          * A broken watch could only be deleted from here, which is the wrong
+          * repair for the usual cause — a site that was down for an hour. The
+          * sweep would reach it within fifteen minutes; this is how you find out
+          * it is working again without waiting to see.
+          */}
+        <button type="button" className="clp-btn clp-btn--ghost" disabled={busy || checking}
+                onClick={() => void checkNow()}>
+          {checking ? 'Checking…' : 'Check now'}
         </button>
         <button type="button" className="clp-btn clp-btn--ghost" disabled={busy} onClick={drop}>
           Stop watching
@@ -206,7 +243,7 @@ export function WatchesView(): ReactElement {
       ) : (
         <ul className="stack watch-list">
           {sorted.map((watch) => (
-            <WatchRow key={watch.id} watch={watch} onDropped={reload} />
+            <WatchRow key={watch.id} watch={watch} onChanged={reload} />
           ))}
         </ul>
       )}

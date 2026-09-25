@@ -138,13 +138,39 @@ function AutomationAdd({ onAdded }: { onAdded: () => void }): ReactElement {
  * better than a paragraph would.
  */
 function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
-  const [kind, setKind] = useState<'reminder' | 'follow-up' | 'watch'>('reminder');
   // Prefilled when ⌘K sent something here. Read once, at mount, so typing over
   // it is not undone on the next render.
-  const [what, setWhat] = useState(() => takeHandoff('remind') ?? '');
+  /**
+   * Prefilled when ⌘K sent something here.
+   *
+   * A watch handoff carries a URL and arrives with the kind already set, so the
+   * palette can capture an address in one keystroke and still let the owner
+   * choose what the watch is actually waiting for (D-55).
+   */
+  const handedWatch = useState(() => takeHandoff('watch'))[0];
+  const [kind, setKind] = useState<'reminder' | 'follow-up' | 'watch'>(
+    handedWatch ? 'watch' : 'reminder',
+  );
+  const [what, setWhat] = useState(() => handedWatch ?? takeHandoff('remind') ?? '');
   const [dueAt, setDueAt] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  /**
+   * What the watch is actually waiting for (D-55).
+   *
+   * `watchFor` has been a typed union of four modes since watches shipped, and
+   * the form never sent one — so every watch made from the dashboard was the
+   * whole-page hash, which `api.ts` itself describes as firing "on adverts and
+   * datestamps". A monitor that cries wolf is one you stop reading, so the
+   * noisy mode is no longer the only one you can pick.
+   */
+  const [mode, setMode] = useState<'page' | 'phrase' | 'number' | 'feed'>('page');
+  const [phrase, setPhrase] = useState('');
+  const [phraseOp, setPhraseOp] = useState<'appears' | 'disappears'>('appears');
+  const [numberOp, setNumberOp] = useState<'above' | 'below'>('below');
+  const [threshold, setThreshold] = useState('');
+  const [numberLabel, setNumberLabel] = useState('');
 
   const needsTime = kind !== 'watch';
   /**
@@ -164,6 +190,29 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
     }
   })();
 
+  /** The chosen mode, in the shape the server validates. */
+  function watchSpec(): NonNullable<Parameters<typeof agenda.addTracker>[0]['watchFor']> {
+    switch (mode) {
+      case 'phrase':
+        return { mode: 'phrase', op: phraseOp, phrase: phrase.trim() };
+      case 'number':
+        return {
+          mode: 'number', op: numberOp, threshold: Number(threshold),
+          ...(numberLabel.trim() ? { label: numberLabel.trim() } : {}),
+        };
+      case 'feed':
+        return { mode: 'feed' };
+      default:
+        return { mode: 'page' };
+    }
+  }
+
+  /** A mode that needs a value cannot be submitted without one. */
+  const watchReady = kind !== 'watch'
+    || (mode === 'phrase' ? phrase.trim().length > 0
+      : mode === 'number' ? threshold.trim() !== '' && !Number.isNaN(Number(threshold))
+        : true);
+
   async function submit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!what.trim()) return;
@@ -176,6 +225,7 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
         what: what.trim(),
         // A local datetime string; the server reads it as a real time.
         ...(needsTime && dueAt ? { dueAt: new Date(dueAt).toISOString() } : {}),
+        ...(kind === 'watch' ? { watchFor: watchSpec() } : {}),
       });
       setWhat('');
       setDueAt('');
@@ -211,8 +261,47 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
         />
       )}
 
+      {kind === 'watch' && (
+        <>
+          <select className="clp-input" value={mode} aria-label="Watch for"
+            onChange={(e) => setMode(e.target.value as typeof mode)}>
+            <option value="page">Any change to the page</option>
+            <option value="phrase">A phrase appearing or going</option>
+            <option value="number">A number crossing a threshold</option>
+            <option value="feed">New entries in a feed</option>
+          </select>
+
+          {mode === 'phrase' && (
+            <>
+              <select className="clp-input" value={phraseOp} aria-label="Phrase changes"
+                onChange={(e) => setPhraseOp(e.target.value as typeof phraseOp)}>
+                <option value="appears">appears</option>
+                <option value="disappears">disappears</option>
+              </select>
+              <input className="clp-input" value={phrase} aria-label="Phrase"
+                placeholder="in stock" onChange={(e) => setPhrase(e.target.value)} />
+            </>
+          )}
+
+          {mode === 'number' && (
+            <>
+              <select className="clp-input" value={numberOp} aria-label="Number crosses"
+                onChange={(e) => setNumberOp(e.target.value as typeof numberOp)}>
+                <option value="below">goes below</option>
+                <option value="above">goes above</option>
+              </select>
+              <input className="clp-input" type="number" value={threshold} aria-label="Threshold"
+                placeholder="250" onChange={(e) => setThreshold(e.target.value)} />
+              <input className="clp-input" value={numberLabel} aria-label="Which number"
+                placeholder="which number, if the page has several"
+                onChange={(e) => setNumberLabel(e.target.value)} />
+            </>
+          )}
+        </>
+      )}
+
       <button className="clp-btn clp-btn--secondary clp-btn--md" type="submit"
-        disabled={busy || !what.trim() || (needsTime && !dueAt) || !watchableUrl}>
+        disabled={busy || !what.trim() || (needsTime && !dueAt) || !watchableUrl || !watchReady}>
         {busy ? 'Adding…' : 'Add'}
       </button>
 
@@ -220,6 +309,8 @@ function TrackerAdd({ onAdded }: { onAdded: () => void }): ReactElement {
         <p className="tracker-add__note">
           Checked every fifteen minutes. She will say <em>that</em> it changed and
           where — never what it now says, because the page is written by someone else.
+          {mode === 'page' && ' Any change means adverts and datestamps count too;'
+            + ' the other modes are quieter.'}
         </p>
       )}
       {what.trim() && !watchableUrl && (
@@ -361,6 +452,35 @@ export function JobsView(): ReactElement {
 
   return (
     <div className="stack">
+      {/*
+        * She stopped the mornings herself, and nothing used to say so (D-55).
+        *
+        * `digest.paused` is a different setting from `enabled`, so the row below
+        * went on showing the digest as scheduled with a next run while it had
+        * been returning early every morning for weeks. The owner was told once,
+        * by a notification, and then never again.
+        */}
+      {data.digestPaused && (
+        <div className="clp-alert clp-alert--warn" role="status">
+          <div className="clp-alert__body">
+            <div className="clp-alert__title">The morning digest has stopped itself</div>
+            <p>
+              {data.digestUnopened
+                ? `${data.digestUnopened} mornings went unopened, so she stopped sending them.`
+                : 'It went unread for long enough that she stopped sending it.'}
+              {' '}Nothing else is affected — watches and reminders still run.
+            </p>
+          </div>
+          <button
+            type="button" className="clp-btn clp-btn--ghost clp-btn--sm"
+            disabled={busy === 'digest'}
+            onClick={() => void act('digest', () => agenda.resumeDigest(), 'The mornings are back.')}
+          >
+            Start them again
+          </button>
+        </div>
+      )}
+
       {data.paused && (
         <div className="clp-alert clp-alert--warn" style={{ marginBottom: 'var(--sp-4)' }}>
           <div className="clp-alert__title">Background work is paused</div>
@@ -487,6 +607,20 @@ export function JobsView(): ReactElement {
                 <td className="automation-does">{a.prompt}</td>
                 <td className="clp-num">
                   {a.lastRunAt ? when(a.lastRunAt) : 'not yet'}
+                  {/*
+                    * What it actually said (D-57).
+                    *
+                    * The answer has been recorded — 400 characters of it — since
+                    * automations shipped, and the row showed only *when* it ran.
+                    * For `deliver: notify` that answer went to a chat channel and
+                    * left no trace on the screen that owns the automation, so
+                    * "is this thing producing anything useful" had no answer here.
+                    */}
+                  {a.lastResult && (
+                    <span className="automation-result" title={a.lastResult}>
+                      {a.lastResult.length > 90 ? `${a.lastResult.slice(0, 90)}…` : a.lastResult}
+                    </span>
+                  )}
                 </td>
                 <td className="automation-actions">
                   {/* Changed in place: where an answer goes is the thing most

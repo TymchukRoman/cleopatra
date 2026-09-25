@@ -49,11 +49,25 @@ interface Message {
   transcript?: TranscriptEvent[];
 }
 
-function metaLine(m: {
-  turns?: number; tokens?: number; stoppedBy?: string;
-}): string | undefined {
+/**
+ * The line under an answer: where it went, what it cost, how it ended.
+ *
+ * The model comes first because on auto it is the fact the owner cannot
+ * otherwise recover — turns and tokens are interesting, "this ran locally and
+ * spent no quota" is actionable. The engine is named only when it is not the
+ * subscription, so the common case stays short.
+ */
+function metaLine(
+  m: { turns?: number; tokens?: number; stoppedBy?: string },
+  routed?: { engine: string; model: string } | null,
+): string | undefined {
   if (m.turns === undefined) return undefined;
-  return `${m.turns} turn${m.turns === 1 ? 's' : ''} · ${(m.tokens ?? 0).toLocaleString()} tokens`
+
+  const where = routed
+    ? `${routed.model}${routed.engine === 'claude-subscription' ? '' : ` on ${routed.engine}`} · `
+    : '';
+  return where
+    + `${m.turns} turn${m.turns === 1 ? 's' : ''} · ${(m.tokens ?? 0).toLocaleString()} tokens`
     + (m.stoppedBy && m.stoppedBy !== 'end' ? ` · stopped: ${m.stoppedBy}` : '');
 }
 
@@ -70,6 +84,21 @@ export function Chat({ engineReady, conversationId }: {
   const [doing, setDoing] = useState<string | null>(null);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const [link, setLink] = useState<Link>('connecting');
+  /** Where this turn was sent, and why (D-57). Cleared when a new turn starts. */
+  const [routed, setRouted] = useState<
+    { engine: string; model: string; effort: string; reason: string } | null
+  >(null);
+  /**
+   * The same value, in a ref.
+   *
+   * The socket handler is registered once and closes over the first render's
+   * state, so reading `routed` inside it would always see `null` — the exact
+   * shape of bug that made `doing` need one too.
+   */
+  const routedRef = useRef<typeof routed>(null);
+  /** Which conversation is being renamed, and the draft for it (D-55). */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState('');
   const socketRef = useRef<WebSocket | null>(null);
   /** Read inside `send`, which is called from a form handler, not a render. */
   const optionsRef = useRef<RunOptionsChoice>({});
@@ -165,6 +194,25 @@ export function Chat({ engineReady, conversationId }: {
         return;
       }
 
+      /**
+       * Which model answered, kept past the answer (D-57).
+       *
+       * The server has always sent this — engine, model, effort and the
+       * router's own sentence — and the client dropped the frame on the floor.
+       * The only trace was a step line reading "Thinking with …", and `doing`
+       * is cleared by the first token, so the moment an answer arrived there
+       * was nothing left saying where it came from.
+       *
+       * On auto that is the question: this turn either spent subscription quota
+       * or ran on the owner's own GPU, and the two look identical afterwards.
+       */
+      if (type === 'routed') {
+        const d = data as { engine: string; model: string; effort: string; reason: string };
+        setRouted(d);
+        routedRef.current = d;
+        return;
+      }
+
       // A block of work — thinking, a tool call, its result — appended to the
       // reply being built. This is what makes a forty-second tool-using turn
       // legible while it happens rather than after (issue 5).
@@ -203,7 +251,7 @@ export function Chat({ engineReady, conversationId }: {
             // The server's copy is authoritative — a socket that dropped a frame
             // mid-run would otherwise leave a transcript with a hole in it.
             ...(d.transcript?.length ? { transcript: d.transcript } : {}),
-            ...(metaLine(d) ? { meta: metaLine(d)! } : {}),
+            ...(metaLine(d, routedRef.current) ? { meta: metaLine(d, routedRef.current)! } : {}),
           };
           return next;
         }
@@ -287,6 +335,16 @@ export function Chat({ engineReady, conversationId }: {
       return;
     }
 
+    /**
+     * A new turn is routed afresh.
+     *
+     * Without this the second message inherits the first's model on its meta
+     * line, which is worse than saying nothing — the whole point is that auto
+     * may send this turn somewhere else.
+     */
+    setRouted(null);
+    routedRef.current = null;
+
     setMessages((prev) => [...prev, { role: 'you', text }, { role: 'cleopatra', text: '' }]);
     socketRef.current.send(JSON.stringify({
       prompt: text,
@@ -327,6 +385,20 @@ export function Chat({ engineReady, conversationId }: {
     go('chat', conversation.id);
   }
 
+  /**
+   * Committed on blur and on Enter, abandoned on Escape.
+   *
+   * An empty name falls back to what was there — a conversation with no title
+   * is a row you cannot pick out of a sidebar.
+   */
+  async function commitRename(id: string): Promise<void> {
+    const next = draftTitle.trim();
+    setRenaming(null);
+    if (!next) return;
+    await api.rename(id, next);
+    refreshList();
+  }
+
   async function remove(id: string): Promise<void> {
     await api.remove(id).catch(() => {});
     refreshList();
@@ -349,12 +421,38 @@ export function Chat({ engineReady, conversationId }: {
               className={`chat-list__item${conversation.id === active ? ' is-active' : ''}`}
               key={conversation.id}
             >
-              <button
-                type="button" className="chat-list__title"
-                onClick={() => go('chat', conversation.id)}
-              >
-                {conversation.title}
-              </button>
+              {/*
+                * Renaming was built and unreachable (D-55).
+                *
+                * Titles are generated from the first message, which is right
+                * most of the time and wrong exactly when a conversation turns
+                * into something worth keeping. `conversations.rename` existed
+                * and no screen called it.
+                */}
+              {renaming === conversation.id ? (
+                <input
+                  className="clp-input clp-input--sm chat-list__rename"
+                  value={draftTitle} autoFocus aria-label="Conversation name"
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  onBlur={() => void commitRename(conversation.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void commitRename(conversation.id);
+                    if (e.key === 'Escape') setRenaming(null);
+                  }}
+                />
+              ) : (
+                <button
+                  type="button" className="chat-list__title"
+                  onClick={() => go('chat', conversation.id)}
+                  onDoubleClick={() => {
+                    setRenaming(conversation.id);
+                    setDraftTitle(conversation.title);
+                  }}
+                  title="Double-click to rename"
+                >
+                  {conversation.title}
+                </button>
+              )}
               <button
                 type="button" className="link-remove"
                 aria-label={`Delete ${conversation.title}`}

@@ -4,6 +4,7 @@ import type {
   ChannelAdapter, InboundMessage, OutboundCard, DeliveredCard, DecisionHandler,
 } from './adapter.js';
 import type { SecretStore } from '../secrets/secret-store.js';
+import { Transcriber } from './transcribe.js';
 
 /**
  * Telegram via long-polling — never webhook mode, which would need a public
@@ -15,6 +16,15 @@ export class TelegramAdapter implements ChannelAdapter {
   private bot: Bot | null = null;
   private decide: DecisionHandler | null = null;
 
+  /**
+   * Turns a voice note into the message body (D-35).
+   *
+   * Constructed here rather than injected: it reads its own environment and
+   * reports `unconfigured` when there is no model, which is the state a fresh
+   * install is in and is not an error (D-36).
+   */
+  private readonly transcriber = new Transcriber();
+
   constructor(private readonly secrets: SecretStore) {}
 
   capability(): CapabilityState {
@@ -22,7 +32,6 @@ export class TelegramAdapter implements ChannelAdapter {
       return {
         status: 'unconfigured',
         needs: ['telegram.botToken'],
-        setupHref: '/connections/telegram',
       };
     }
     return this.bot ? { status: 'ready' } : { status: 'degraded', reason: 'configured but not started' };
@@ -30,6 +39,17 @@ export class TelegramAdapter implements ChannelAdapter {
 
   isRunning(): boolean {
     return this.bot !== null;
+  }
+
+  /**
+   * Whether she can hear a voice note (D-35, D-55).
+   *
+   * Exposed so the capability registry can report it. It was computed inside
+   * the transcriber and asked by nobody, so a voice note simply went unanswered
+   * and no screen said why.
+   */
+  transcriptionCapability(): CapabilityState {
+    return this.transcriber.capability();
   }
 
   onDecision(handler: DecisionHandler): void {
@@ -52,6 +72,62 @@ export class TelegramAdapter implements ChannelAdapter {
         text: ctx.message.text,
         messageId: `telegram:${ctx.chat.id}:${ctx.message.message_id}`,
         replyTo: async (text: string) => { await ctx.reply(text); },
+        typing: async () => { await ctx.replyWithChatAction('typing'); },
+      });
+    });
+
+    /**
+     * Voice notes, transcribed and treated as the message body (D-35).
+     *
+     * D-35 is explicit that this is not "voice input" under D-23: there is no
+     * microphone, no wake word and no ambient listening. A voice note is a
+     * message the owner deliberately recorded and sent through the channel
+     * allowlist, and it was the one message type she silently ignored — the
+     * transcriber was written, tested, and wired to nothing.
+     *
+     * **The owner check runs before the download.** The pipeline's rule is
+     * allowlist first, before anything is parsed or logged (`pipeline.ts`), and
+     * an adapter that fetched the audio and spent a whisper run *before*
+     * emitting would have done both on a stranger's message. Text can afford to
+     * be gated downstream because reading it costs nothing; this cannot.
+     */
+    bot.on('message:voice', async (ctx) => {
+      const from = ctx.from?.id;
+      if (from === undefined) return;
+
+      const owner = this.secrets.get('channel.ownerId');
+      if (!owner || String(from) !== owner) return;
+
+      if (!this.transcriber.available()) {
+        // Saying so beats silence: a voice note that vanishes reads as her
+        // being broken rather than as a capability that was never set up.
+        await ctx.reply('I cannot listen to voice notes yet — no local model is set up. Type it instead.');
+        return;
+      }
+
+      let text: string;
+      try {
+        const file = await ctx.getFile();
+        const url = `https://api.telegram.org/file/bot${token}/${file.file_path ?? ''}`;
+        const audio = Buffer.from(await (await fetch(url)).arrayBuffer());
+        text = await this.transcriber.transcribe(audio, 'oga');
+      } catch (err) {
+        await ctx.reply(`I could not make that out: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      if (!text) {
+        await ctx.reply('That came through as silence — nothing to act on.');
+        return;
+      }
+
+      await onMessage({
+        channel: 'telegram',
+        senderId: String(from),
+        ...(ctx.from?.username ? { username: ctx.from.username } : {}),
+        isGroup: ctx.chat.type !== 'private',
+        text,
+        messageId: `telegram:${ctx.chat.id}:${ctx.message.message_id}`,
+        replyTo: async (reply: string) => { await ctx.reply(reply); },
         typing: async () => { await ctx.replyWithChatAction('typing'); },
       });
     });

@@ -37,7 +37,7 @@ export class OmniRoute {
   constructor(private readonly options: OmniRouteOptions) {
     this.cached = options.baseUrl
       ? { status: 'degraded', reason: 'not probed yet' }
-      : { status: 'unconfigured', needs: ['omniroute.baseUrl'], setupHref: '/connections/engines' };
+      : { status: 'unconfigured', needs: ['omniroute.baseUrl'] };
   }
 
   private get fetch(): typeof fetch {
@@ -72,7 +72,7 @@ export class OmniRoute {
 
   async capability(): Promise<CapabilityState> {
     if (!this.options.baseUrl) {
-      this.cached = { status: 'unconfigured', needs: ['omniroute.baseUrl'], setupHref: '/connections/engines' };
+      this.cached = { status: 'unconfigured', needs: ['omniroute.baseUrl'] };
       return this.cached;
     }
 

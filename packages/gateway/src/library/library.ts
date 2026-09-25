@@ -1,4 +1,4 @@
-import { readdirSync, statSync, existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, unlinkSync } from 'node:fs';
 import { join, extname, relative, sep } from 'node:path';
 
 import { confineToRoot } from '../fs/confine.js';
@@ -219,6 +219,31 @@ export class NotAnArtifact extends Error {
  * passes any symlink pointing out of the root. Without this the Library would be
  * an open-any-file-on-the-machine endpoint wearing a list.
  */
+/**
+ * Removes one artifact (D-58).
+ *
+ * The Library only ever grew — an automation on `deliver: 'artifact'` writes a
+ * file every run, and nothing anywhere could remove one. This is the owner's
+ * own tidy-up, reachable from the Library screen and **deliberately not offered
+ * as a tool**: a run that can delete the owner's files is a power with no
+ * compensating benefit, and D-03 would make every deletion an approval
+ * cartouche, which is absurd for housekeeping.
+ *
+ * Confinement is `resolveArtifact`'s, reused rather than reimplemented. That
+ * function also refuses a directory and a path that is not there, both of which
+ * matter more here: a recursive delete behind a one-click button is not a
+ * tidy-up.
+ *
+ * The source is checked strictly, which `resolveArtifact` does not do — it maps
+ * anything that is not `tool-runs` onto the workspace, which is forgiving for a
+ * read and wrong for a delete. An unrecognised source here means a caller has
+ * lost track of which root it is addressing, and that is the moment to stop.
+ */
+export function removeArtifact(roots: LibraryRoots, source: string, path: string): void {
+  if (source !== 'workspace' && source !== 'tool-runs') throw new NotAnArtifact(path);
+  unlinkSync(resolveArtifact(roots, source, path));
+}
+
 export function resolveArtifact(roots: LibraryRoots, source: string, path: string): string {
   const root = source === 'tool-runs' ? roots.toolRuns : roots.workspace;
 

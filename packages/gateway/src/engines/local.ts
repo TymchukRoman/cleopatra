@@ -85,7 +85,7 @@ export class LocalModel {
 
   capability(): CapabilityState {
     if (!this.options.baseUrl) {
-      return { status: 'unconfigured', needs: ['ollama.baseUrl'], setupHref: '/connections/engines' };
+      return { status: 'unconfigured', needs: ['ollama.baseUrl'] };
     }
     return { status: 'ready' };
   }

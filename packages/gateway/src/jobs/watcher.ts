@@ -113,6 +113,27 @@ export class Watcher {
     }
   }
 
+  /**
+   * One watch, checked now, on the owner's say-so (D-55).
+   *
+   * A broken watch could only be deleted from the dashboard, which is the wrong
+   * repair for the commonest cause — a site that was down for an hour. The
+   * sweep would have got to it within fifteen minutes anyway; what this buys is
+   * knowing *whether it is fixed* without waiting to find out.
+   *
+   * Returns false when there is nothing checkable under that id, so the route
+   * can answer 404 rather than reporting success for a watch that is not there.
+   */
+  async checkNow(id: string): Promise<boolean> {
+    const tracker = this.deps.trackers
+      .open()
+      .find((t) => t.id === id && t.kind === 'watch' && isWatchable(t.what));
+    if (!tracker) return false;
+
+    await this.check(tracker);
+    return true;
+  }
+
   private async check(tracker: Tracker): Promise<void> {
     let text: string;
     try {

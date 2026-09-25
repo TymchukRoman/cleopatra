@@ -272,3 +272,52 @@ describe('results', () => {
     expect(resultText(run, w)).toBe('first');
   });
 });
+
+describe('references that are not templates (final review, Important 5)', () => {
+  // A condition or an artifact names a node in a field, not in `{{ }}`. The
+  // same rules apply, or a condition that can never be true saves cleanly and
+  // answers false forever at run time.
+  const iff = (node: string, when: Record<string, unknown>) =>
+    ({ id: node, kind: 'if', label: node, position: { x: 0, y: 0 }, params: { when } });
+  const keep = (id: string, from: string) =>
+    ({ id, kind: 'artifact', label: id, position: { x: 0, y: 0 }, params: { path: 'x.txt', from } });
+
+  it('an if that looks at a node that is not there, or runs later, is a problem on the if', () => {
+    const w = wf(
+      [start, iff('a', { check: 'ok', node: 'ghost' }), iff('b', { check: 'contains', node: 'later', phrase: 'x' }), shell('later')],
+      [edge('start', 'a'), edge('a', 'b', 'true'), edge('b', 'later', 'true')],
+    );
+    const msgs = messages(referenceProblems(w));
+    expect(msgs).toContain('a: "when" looks at "ghost", which is not a node.');
+    expect(msgs).toContain('b: "when" looks at "later", which does not run before "b".');
+  });
+
+  it('a condition on an input the workflow does not declare is a problem', () => {
+    const rep = { id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params: { times: 2, until: { check: 'input', name: 'nope' } } };
+    const w = wf(
+      [start, iff('a', { check: 'input', name: 'missing' }), rep, shell('body')],
+      [edge('start', 'a'), edge('a', 'loop', 'true'), edge('loop', 'body', 'each')],
+    );
+    const msgs = messages(referenceProblems(w));
+    expect(msgs).toContain('a: "when" names an input this workflow does not declare: "missing".');
+    expect(msgs).toContain('loop: "until" names an input this workflow does not declare: "nope".');
+  });
+
+  it('an artifact that keeps a file from a node that is not there, or runs later, is a problem', () => {
+    const w = wf(
+      [start, keep('k1', 'ghost'), keep('k2', 'later'), shell('later')],
+      [edge('start', 'k1'), edge('k1', 'k2'), edge('k2', 'later')],
+    );
+    const msgs = messages(referenceProblems(w));
+    expect(msgs).toContain('k1: "from" names "ghost", which is not a node.');
+    expect(msgs).toContain('k2: "from" names "later", which does not run before "k2".');
+  });
+
+  it('a condition and an artifact that name a node that ran before them are fine', () => {
+    const w = wf(
+      [start, shell('a'), iff('b', { check: 'ok', node: 'a' }), keep('k', 'a')],
+      [edge('start', 'a'), edge('a', 'b'), edge('b', 'k', 'true')],
+      );
+    expect(messages(referenceProblems(w))).toEqual([]);
+  });
+});

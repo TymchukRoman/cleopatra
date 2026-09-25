@@ -2,6 +2,11 @@
 
 Copied from `design_system_temp` — the Cleopatra design system as supplied.
 
+**That directory is no longer in this tree.** It was deleted once these files
+existed, which is the outcome D-45 was written for: vendoring was chosen so the
+product would not depend on a path named "temp". Re-vendoring means obtaining
+the system again and diffing it against this directory.
+
 **Do not edit these files to change the app.** They are the system; app-specific
 composition belongs in `../app.css` and `../shell.css`. Re-vendoring should be a
 visible diff, which is why this is a copy rather than a path reference to a

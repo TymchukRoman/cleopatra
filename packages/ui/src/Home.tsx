@@ -6,6 +6,8 @@ import { useActivities } from './activity.js';
 import { useResource } from './views/shared.js';
 import { agenda, pins as pinsApi, watches as watchesApi, links as linksApi } from './api.js';
 import { Onboarding } from './Onboarding.js';
+import { Attention } from './home/Attention.js';
+import { Running } from './home/Running.js';
 import { RestartButton } from './Service.js';
 import type { CapabilityReport, Health, Summary, Activity } from './api.js';
 
@@ -188,14 +190,10 @@ function Now({ running, pendingApprovals }: {
         </button>
       )}
 
-      {running.length > 0 ? (
-        running.slice(0, 3).map((activity) => (
-          <div className="home__now" key={activity.id}>
-            <span className="home__now-what">{activity.label}</span>
-            <span className="home__now-detail">{activity.steps.at(-1)?.text ?? 'starting'}</span>
-          </div>
-        ))
-      ) : (
+      {/* The running rows moved to `Running`, which has the elapsed clock and
+          the stop button. What stays here is the *quiet* case, which is not a
+          list of nothing but a statement about the state of the house. */}
+      {running.length === 0 && (
         <div className="home__now home__now--quiet">
           <span className="home__now-what">Nothing running</span>
           <span className="home__now-detail">she is watching</span>
@@ -290,6 +288,16 @@ export function Home(props: HomeProps): ReactElement {
         </div>
       )}
 
+      {/*
+        * What is wrong, above everything (D-53).
+        *
+        * Over the stage rather than floating in a rail: a failure that has to
+        * compete with a moving graph for attention is one the owner scrolls
+        * past. It renders nothing on a good day, so the composition below is
+        * the one that shipped for anyone whose jobs are all healthy.
+        */}
+      <Attention caps={props.caps} onChanged={props.onChanged} />
+
       <section className="home__stage">
         <Brain state={state} running={running.length} />
 
@@ -312,6 +320,8 @@ export function Home(props: HomeProps): ReactElement {
               says what is running, so this is the same sentence in the place it
               belonged (D-19 §4). */}
           <span className="clp-caps home__side-title">{words.label}</span>
+          {/* First in the rail: what is happening now outranks what is next. */}
+          <Running running={running} onChanged={props.onChanged} />
           <Now running={running} pendingApprovals={pendingApprovals} />
           {/* First, and only while there is something to say. On a fresh install
               this rail is nearly empty, so it costs nothing; by the time there
