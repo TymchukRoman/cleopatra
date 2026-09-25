@@ -122,6 +122,7 @@ import { logonState, serviceInstall, serviceUninstall } from './cli/service.js';
 import { launchDetached, shutdownWithin } from './cli/restart.js';
 import { WorkflowEngine } from './workflows/engine.js';
 import { runScheduledWorkflow } from './workflows/scheduled.js';
+import { errorReply } from './http/error-reply.js';
 import { WorkflowBook } from './workflows/book.js';
 import { GrantBook } from './workflows/grants.js';
 import { buildRunners } from './workflows/runners.js';
@@ -1425,6 +1426,13 @@ ${text}
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
     // thing that should be writing, and per-request noise is not worth the volume.
     const app = Fastify({ logger: false });
+    // A route that throws: the owner gets a sentence, the log gets the detail,
+    // and SQLite text or a file path never reaches the browser (http/error-reply.ts).
+    app.setErrorHandler((err, req, reply) => {
+      const out = errorReply(err);
+      if (out.log) log.error({ err, method: req.method, url: req.url.split('?')[0] }, 'route failed');
+      return reply.code(out.status).send(out.body);
+    });
     // Durable, so a service restart does not sign the owner out (D-01, D-34).
     const sessions = new SessionStore({ ttlMs: DEFAULT_SESSION_TTL_MS }, store);
 
