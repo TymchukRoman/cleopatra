@@ -30,13 +30,23 @@ export interface ApprovalFlowDeps {
   store: Store;
   log: Logger;
   timezone: string;
+  /**
+   * A workflow step's decision is not a Claude session to resume (D-149).
+   * Returns true when it took the decision; the flow then stops.
+   */
+  onWorkflowDecision?: (approval: Approval) => Promise<boolean>;
 }
 
 export class ApprovalFlow {
   /** Where each card landed, so a decision rewrites every copy of it. */
   private readonly delivered = new Map<string, DeliveredCard[]>();
 
-  constructor(private readonly deps: ApprovalFlowDeps) {}
+  /** Attached after construction by the gateway, because the engine is built later. */
+  onWorkflowDecision: ((approval: Approval) => Promise<boolean>) | undefined;
+
+  constructor(private readonly deps: ApprovalFlowDeps) {
+    this.onWorkflowDecision = deps.onWorkflowDecision;
+  }
 
   /** Sends the cartouche. Called the moment a tool raises a request. */
   async deliver(approvalId: string): Promise<void> {
@@ -103,6 +113,8 @@ export class ApprovalFlow {
    * than on the approval id — an id would authorise "whatever it asks for next".
    */
   private async resume(approval: Approval): Promise<void> {
+    if (this.onWorkflowDecision && await this.onWorkflowDecision(approval)) return;
+
     if (!approval.claudeSessionId) {
       this.deps.log.warn({ id: approval.id }, 'approval decided but its run left no session to resume');
       await this.report(approval.status === 'approved'
@@ -169,6 +181,10 @@ export class ApprovalFlow {
     for (const approval of this.deps.approvals.tick()) {
       await this.deps.notifier.resolve(this.delivered.get(approval.id) ?? [], renderResolved(approval));
       this.delivered.delete(approval.id);
+      if (this.onWorkflowDecision && await this.onWorkflowDecision(approval)) {
+        await this.report('⌛ A workflow step expired without a decision, so it was not carried out.');
+        continue;
+      }
       await this.report(`⌛ "${approval.tool}" expired without a decision, so I did not do it.`);
     }
   }
