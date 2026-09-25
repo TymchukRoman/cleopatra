@@ -17,3 +17,6 @@ coverage/
 .playwright-mcp/
 *.png
 .shots/
+
+# Superpowers plan workspaces (scratch, never committed)
+.superpowers/
