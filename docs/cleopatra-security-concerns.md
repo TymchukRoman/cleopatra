@@ -488,6 +488,12 @@ version of this section was one.
   copies of the gateway (after a bad deploy, a double service registration, or a
   developer running it by hand while the service is up) from double-processing the
   same queue. A PID file survives a hard kill and lies to you; a named mutex does not.
+  *As built:* a lock file holding the pid and start time, honoured only while that
+  process is alive, because Node has no named mutex without a native module. The
+  lie a pid file tells is exactly the one this plan warned about: after a crash and
+  a reboot Windows can hand the recorded pid to another program. Since round 2
+  (2026-09-26) a lock written before the machine last started is stale whatever its
+  pid says (`http/lock.ts`).
 - **Time discipline.** Store UTC, render local, be explicit about timezone in every cron
   definition; DST bugs in a proactive agent mean 5 a.m. wake-up messages.
 

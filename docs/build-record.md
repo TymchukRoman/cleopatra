@@ -129,6 +129,39 @@ rebuilt its results from the row handed every later template the 8 KB,
 silently. Anything that trims for storage needs the untrimmed path on the
 way back in (D-149).
 
+**A global regex remembers where it stopped.** `.test()` on a `/g` regex
+leaves `lastIndex` past the match, and `matchAll` starts from a copy of it.
+The workflow template scan shared one global regex, so after any workflow
+with a template was validated, later taint scans could start mid-string and
+miss a reference, including an untrusted one reaching a script. Found only
+because a calls test validated two workflows in a row. Build the regex per
+scan (D-149, round 2).
+
+**Node quotes an argument only when it has a space.** `cmd /c start "" <path>`
+opened Library files, and cmd reads `&` as "and then run", so a file named
+`a&calc` in a folder without spaces ran calc when the owner pressed Open.
+Proven with `cmd /c echo a&ver`. A path now travels in an environment
+variable to `Invoke-Item -LiteralPath`; `Start-Process` has no `-LiteralPath`
+in Windows PowerShell 5.1, which `-WhatIf` showed before anything shipped.
+
+**A pid proves nothing across a reboot.** The instance lock trusted any live
+process with the recorded pid; Windows reuses them, so a crash, a reboot and
+an unlucky pid meant no gateway at logon and nothing on screen. A lock older
+than the boot is stale now (Concerns §12).
+
+**A cap applied before a sort keeps the wrong things.** The Library walk
+stopped at five hundred files per root in directory order and sorted
+afterwards, so a big vault showed its alphabetically first notes and could
+hide today's. Found by a test that asked for the newest two of six.
+
+**A socket can open before it is refused.** The gateway accepts the chat
+upgrade and then closes with 1008, so the client's "never opened" branch,
+which held the sign-in sentence, never ran for a real expired session. And a
+browser test of the reconnect passed against the old code: landing on
+`#/chat` mounts the view twice, which opens a second socket with no
+reconnect at all. The test now drops the connection that is live once the
+page has settled.
+
 **The fail-closed toolset assertion caught a real leak.** Four CLI tools that no
 capture contained and no deny list had named. The check that seemed paranoid was
 the one that paid.

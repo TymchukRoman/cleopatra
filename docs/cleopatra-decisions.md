@@ -5268,6 +5268,15 @@ first:
   any workflow with a template was validated, later scans could miss a
   reference, including an untrusted one reaching a script. Every scan now
   builds its own regex; a regression test pins it.
+- **The card shows what will run.** A step's approval payload no longer
+  carries the grant hash, which the card printed verbatim and nobody could
+  check. The grant row keeps the hash; a run-time approval is matched on its
+  whole payload, which holds every input to the hash and the language too.
+  An approval raised before this keeps its hash and is honoured for the same
+  text only (ledger #319).
+- **A schedule that will not fire says so.** The trigger reads "switched off
+  on the Jobs screen" or "paused with everything else" instead of the bare
+  schedule (ledger #318).
 
 Migration 61 adds `workflow_versions` (seeded from the current rows) and a
 `plan` on runs.
