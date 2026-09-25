@@ -1,0 +1,176 @@
+import type Database from 'better-sqlite3';
+import type { WorkflowRun } from '@cleo/shared';
+
+/**
+ * The workflow tables (D-149, spec §4).
+ *
+ * A class of its own rather than sixty more lines in `store.ts`, but
+ * constructed by `Store` with the same handle — the single-writer rule is
+ * about who holds the connection, not which file the SQL is in.
+ */
+
+export interface WorkflowRow {
+  name: string; spec: string; version: number; source: string; createdAt: string; updatedAt: string;
+}
+
+export interface GrantRow {
+  workflow: string; nodeId: string; hash: string; approvalId: string;
+  status: 'pending' | 'granted' | 'refused'; createdAt: string;
+}
+
+const now = (): string => new Date().toISOString();
+
+function rowToWorkflow(r: Record<string, unknown>): WorkflowRow {
+  return {
+    name: String(r['name']), spec: String(r['spec']), version: Number(r['version']),
+    source: String(r['source']), createdAt: String(r['created_at']), updatedAt: String(r['updated_at']),
+  };
+}
+
+function rowToRun(r: Record<string, unknown>): WorkflowRun {
+  return {
+    id: String(r['id']), name: String(r['name']), version: Number(r['version']),
+    trigger: String(r['trigger']) as WorkflowRun['trigger'],
+    args: JSON.parse(String(r['args'] ?? '{}')) as Record<string, string>,
+    status: String(r['status']) as WorkflowRun['status'],
+    nodes: JSON.parse(String(r['nodes'] ?? '{}')) as WorkflowRun['nodes'],
+    error: (r['error'] as string | null) ?? null,
+    awaitingNode: (r['awaiting_node'] as string | null) ?? null,
+    awaitingApprovalId: (r['awaiting_approval_id'] as string | null) ?? null,
+    pausedMs: Number(r['paused_ms'] ?? 0),
+    startedAt: String(r['started_at']),
+    endedAt: (r['ended_at'] as string | null) ?? null,
+  };
+}
+
+function rowToGrant(r: Record<string, unknown>): GrantRow {
+  return {
+    workflow: String(r['workflow']), nodeId: String(r['node_id']), hash: String(r['hash']),
+    approvalId: String(r['approval_id']), status: String(r['status']) as GrantRow['status'],
+    createdAt: String(r['created_at']),
+  };
+}
+
+export class WorkflowStore {
+  constructor(private readonly db: Database.Database) {}
+
+  put(input: { name: string; spec: string; source: string }): WorkflowRow {
+    const existing = this.get(input.name);
+    const at = now();
+    this.db.prepare(`
+      INSERT INTO workflows (name, spec, version, source, created_at, updated_at)
+      VALUES (@name, @spec, @version, @source, @createdAt, @updatedAt)
+      ON CONFLICT(name) DO UPDATE SET
+        spec = excluded.spec, version = excluded.version,
+        source = excluded.source, updated_at = excluded.updated_at
+    `).run({
+      name: input.name, spec: input.spec, version: (existing?.version ?? 0) + 1,
+      source: input.source, createdAt: existing?.createdAt ?? at, updatedAt: at,
+    });
+    return this.get(input.name)!;
+  }
+
+  get(name: string): WorkflowRow | null {
+    const r = this.db.prepare('SELECT * FROM workflows WHERE name = ?').get(name) as Record<string, unknown> | undefined;
+    return r ? rowToWorkflow(r) : null;
+  }
+
+  list(): WorkflowRow[] {
+    return (this.db.prepare('SELECT * FROM workflows ORDER BY name').all() as Record<string, unknown>[]).map(rowToWorkflow);
+  }
+
+  /** The workflow, its runs and its grants. The schedule automation is the book's job. */
+  remove(name: string): boolean {
+    return this.db.transaction(() => {
+      this.db.prepare('DELETE FROM workflow_runs WHERE name = ?').run(name);
+      this.db.prepare('DELETE FROM workflow_grants WHERE workflow = ?').run(name);
+      return this.db.prepare('DELETE FROM workflows WHERE name = ?').run(name).changes > 0;
+    })();
+  }
+
+  putRun(run: WorkflowRun): void {
+    this.db.prepare(`
+      INSERT INTO workflow_runs (
+        id, name, version, trigger, args, status, nodes, error,
+        awaiting_node, awaiting_approval_id, paused_ms, started_at, ended_at
+      ) VALUES (
+        @id, @name, @version, @trigger, @args, @status, @nodes, @error,
+        @awaitingNode, @awaitingApprovalId, @pausedMs, @startedAt, @endedAt
+      )
+      ON CONFLICT(id) DO UPDATE SET
+        status = excluded.status, nodes = excluded.nodes, error = excluded.error,
+        awaiting_node = excluded.awaiting_node, awaiting_approval_id = excluded.awaiting_approval_id,
+        paused_ms = excluded.paused_ms, ended_at = excluded.ended_at
+    `).run({
+      id: run.id, name: run.name, version: run.version, trigger: run.trigger,
+      args: JSON.stringify(run.args), status: run.status, nodes: JSON.stringify(run.nodes),
+      error: run.error, awaitingNode: run.awaitingNode, awaitingApprovalId: run.awaitingApprovalId,
+      pausedMs: run.pausedMs, startedAt: run.startedAt, endedAt: run.endedAt,
+    });
+  }
+
+  getRun(id: string): WorkflowRun | null {
+    const r = this.db.prepare('SELECT * FROM workflow_runs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? rowToRun(r) : null;
+  }
+
+  listRuns(name: string, limit = 50): WorkflowRun[] {
+    return (this.db.prepare('SELECT * FROM workflow_runs WHERE name = ? ORDER BY started_at DESC LIMIT ?')
+      .all(name, Math.min(limit, 200)) as Record<string, unknown>[]).map(rowToRun);
+  }
+
+  runningRuns(): WorkflowRun[] {
+    return (this.db.prepare("SELECT * FROM workflow_runs WHERE status = 'running'").all() as Record<string, unknown>[]).map(rowToRun);
+  }
+
+  runAwaiting(approvalId: string): WorkflowRun | null {
+    const r = this.db.prepare("SELECT * FROM workflow_runs WHERE awaiting_approval_id = ? AND status = 'awaiting-approval'")
+      .get(approvalId) as Record<string, unknown> | undefined;
+    return r ? rowToRun(r) : null;
+  }
+
+  /** Older than `cutoff`, except the newest `keep` of each workflow. Returns the ids removed. */
+  pruneRuns(cutoff: string, keep = 20): string[] {
+    const rows = this.db.prepare(`
+      SELECT id FROM workflow_runs r
+      WHERE started_at < ? AND status NOT IN ('running', 'awaiting-approval')
+        AND id NOT IN (
+          SELECT id FROM workflow_runs r2 WHERE r2.name = r.name ORDER BY started_at DESC LIMIT ?
+        )
+    `).all(cutoff, keep) as { id: string }[];
+    const ids = rows.map((r) => r.id);
+    if (ids.length > 0) {
+      const del = this.db.prepare('DELETE FROM workflow_runs WHERE id = ?');
+      this.db.transaction(() => { for (const id of ids) del.run(id); })();
+    }
+    return ids;
+  }
+
+  putGrant(g: Omit<GrantRow, 'createdAt'>): void {
+    this.db.prepare(`
+      INSERT INTO workflow_grants (workflow, node_id, hash, approval_id, status, created_at)
+      VALUES (@workflow, @nodeId, @hash, @approvalId, @status, @createdAt)
+      ON CONFLICT(workflow, node_id) DO UPDATE SET
+        hash = excluded.hash, approval_id = excluded.approval_id, status = excluded.status
+    `).run({ ...g, createdAt: now() });
+  }
+
+  grant(workflow: string, nodeId: string): GrantRow | null {
+    const r = this.db.prepare('SELECT * FROM workflow_grants WHERE workflow = ? AND node_id = ?')
+      .get(workflow, nodeId) as Record<string, unknown> | undefined;
+    return r ? rowToGrant(r) : null;
+  }
+
+  grantsFor(workflow: string): GrantRow[] {
+    return (this.db.prepare('SELECT * FROM workflow_grants WHERE workflow = ? ORDER BY node_id').all(workflow) as Record<string, unknown>[]).map(rowToGrant);
+  }
+
+  grantByApproval(approvalId: string): GrantRow | null {
+    const r = this.db.prepare('SELECT * FROM workflow_grants WHERE approval_id = ?').get(approvalId) as Record<string, unknown> | undefined;
+    return r ? rowToGrant(r) : null;
+  }
+
+  deleteGrant(workflow: string, nodeId: string): void {
+    this.db.prepare('DELETE FROM workflow_grants WHERE workflow = ? AND node_id = ?').run(workflow, nodeId);
+  }
+}

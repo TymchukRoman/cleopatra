@@ -1,0 +1,88 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import type { WorkflowRun } from '@cleo/shared';
+import { Store } from '../src/store/store.js';
+
+let store: Store;
+beforeEach(() => { store = Store.open(':memory:'); });
+
+const run = (id: string, name: string, status: WorkflowRun['status'] = 'done', startedAt = '2026-09-25T10:00:00.000Z'): WorkflowRun => ({
+  id, name, version: 1, trigger: 'ui', args: { a: '1' }, status, nodes: {}, error: null,
+  awaitingNode: null, awaitingApprovalId: null, pausedMs: 0, startedAt, endedAt: null,
+});
+
+describe('workflows', () => {
+  it('stores a spec and bumps the version on every put', () => {
+    const first = store.workflows.put({ name: 'demo', spec: '{"v":1}', source: 'ui' });
+    expect(first.version).toBe(1);
+    const second = store.workflows.put({ name: 'demo', spec: '{"v":2}', source: 'chat' });
+    expect(second.version).toBe(2);
+    expect(second.createdAt).toBe(first.createdAt);
+    expect(store.workflows.get('demo')?.spec).toBe('{"v":2}');
+    expect(store.workflows.list().map((w) => w.name)).toEqual(['demo']);
+  });
+
+  it('removing one takes its runs and grants with it', () => {
+    store.workflows.put({ name: 'demo', spec: '{}', source: 'ui' });
+    store.workflows.putRun(run('r1', 'demo'));
+    store.workflows.putGrant({ workflow: 'demo', nodeId: 'n', hash: 'h', approvalId: 'a', status: 'granted' });
+    expect(store.workflows.remove('demo')).toBe(true);
+    expect(store.workflows.getRun('r1')).toBeNull();
+    expect(store.workflows.grantsFor('demo')).toEqual([]);
+    expect(store.workflows.remove('demo')).toBe(false);
+  });
+});
+
+describe('runs', () => {
+  it('round-trips a run with its node results, newest first', () => {
+    store.workflows.putRun(run('r1', 'demo', 'done', '2026-09-25T10:00:00.000Z'));
+    const r2 = run('r2', 'demo', 'running', '2026-09-25T11:00:00.000Z');
+    r2.nodes['a'] = { ok: true, skipped: false, output: 'hi', number: null, exitCode: 0, file: null, untrusted: false, port: 'out', error: null, startedAt: 't', endedAt: 't' };
+    store.workflows.putRun(r2);
+    expect(store.workflows.listRuns('demo').map((r) => r.id)).toEqual(['r2', 'r1']);
+    expect(store.workflows.getRun('r2')?.nodes['a']?.output).toBe('hi');
+    expect(store.workflows.runningRuns().map((r) => r.id)).toEqual(['r2']);
+  });
+
+  it('finds the run parked on an approval', () => {
+    const r = run('r1', 'demo', 'awaiting-approval');
+    r.awaitingNode = 'n'; r.awaitingApprovalId = 'ap1';
+    store.workflows.putRun(r);
+    expect(store.workflows.runAwaiting('ap1')?.id).toBe('r1');
+    expect(store.workflows.runAwaiting('nope')).toBeNull();
+  });
+
+  it('prunes old runs but always keeps the newest few per workflow', () => {
+    for (let i = 0; i < 25; i += 1) {
+      store.workflows.putRun(run(`r${i}`, 'demo', 'done', `2026-01-${String(1 + (i % 28)).padStart(2, '0')}T00:00:00.000Z`));
+    }
+    const removed = store.workflows.pruneRuns('2026-12-31T00:00:00.000Z', 20);
+    expect(removed.length).toBe(5);
+    expect(store.workflows.listRuns('demo', 100).length).toBe(20);
+  });
+});
+
+describe('grants', () => {
+  it('upserts by workflow and node, and finds by approval', () => {
+    store.workflows.putGrant({ workflow: 'demo', nodeId: 'n', hash: 'h1', approvalId: 'a1', status: 'pending' });
+    store.workflows.putGrant({ workflow: 'demo', nodeId: 'n', hash: 'h2', approvalId: 'a2', status: 'granted' });
+    expect(store.workflows.grant('demo', 'n')).toMatchObject({ hash: 'h2', approvalId: 'a2', status: 'granted' });
+    expect(store.workflows.grantByApproval('a2')?.nodeId).toBe('n');
+    expect(store.workflows.grantByApproval('a1')).toBeNull();
+    store.workflows.deleteGrant('demo', 'n');
+    expect(store.workflows.grant('demo', 'n')).toBeNull();
+  });
+});
+
+describe('custom jobs carry a workflow', () => {
+  it('stores and reads the workflow name and its args', () => {
+    store.putCustomJob({
+      name: 'wf-demo', expression: '0 9 * * *', prompt: 'Runs the workflow demo.', enabled: true,
+      createdAt: 't', lastRunAt: null, lastResult: null, workflow: 'demo', workflowArgs: '{"a":"1"}',
+    });
+    const job = store.listCustomJobs().find((j) => j.name === 'wf-demo')!;
+    expect(job.workflow).toBe('demo');
+    expect(job.workflowArgs).toBe('{"a":"1"}');
+    store.putCustomJob({ name: 'plain', expression: '0 9 * * *', prompt: 'x', enabled: true, createdAt: 't', lastRunAt: null, lastResult: null });
+    expect(store.listCustomJobs().find((j) => j.name === 'plain')!.workflow).toBeNull();
+  });
+});
