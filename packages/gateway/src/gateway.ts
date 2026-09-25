@@ -125,6 +125,7 @@ import { runScheduledWorkflow } from './workflows/scheduled.js';
 import { errorReply } from './http/error-reply.js';
 import { registerLinkHubRoutes } from './links/hub-routes.js';
 import { registerLinkTools } from './links/link-tools.js';
+import { openPath } from './util/open.js';
 import { WorkflowBook } from './workflows/book.js';
 import { GrantBook } from './workflows/grants.js';
 import { buildRunners } from './workflows/runners.js';
@@ -4496,9 +4497,9 @@ ${text}
      * Opens one in whatever the owner normally uses.
      *
      * `child_process` and nothing else (D-26) — no GUI automation, no synthesised
-     * clicks. On Windows that is `cmd /c start`, whose first quoted argument is
-     * the *window title*, which is why the empty string is there: without it the
-     * path becomes the title and nothing opens.
+     * clicks. Not `cmd /c start` any more: cmd read `&` in a file name as "and
+     * then run" (round 2); the path now travels in the environment to
+     * Invoke-Item -LiteralPath (util/open.ts).
      *
      * The path is resolved through `resolveArtifact`, which checks it against the
      * real filesystem. That check is the whole security boundary here: without
@@ -4542,13 +4543,8 @@ ${text}
       }
 
       try {
-        if (process.platform === 'win32') {
-          execFileSync('cmd', ['/c', 'start', '', full], { windowsHide: true, timeout: 10_000 });
-        } else if (process.platform === 'darwin') {
-          execFileSync('open', [full], { timeout: 10_000 });
-        } else {
-          execFileSync('xdg-open', [full], { timeout: 10_000 });
-        }
+        // Never `cmd /c start`: a file named `a&calc` ran calc (util/open.ts).
+        await openPath(full);
       } catch (err) {
         return reply.code(500).send({
           error: `I could not open that: ${err instanceof Error ? err.message : String(err)}`,
