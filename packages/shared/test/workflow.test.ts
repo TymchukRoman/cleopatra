@@ -405,3 +405,15 @@ describe('http path and query (round 2)', () => {
     }
   });
 });
+
+describe('a template check leaves nothing behind (round 2, found while testing calls)', () => {
+  it('validating one workflow with a template cannot blind the next validation to an untrusted reference', () => {
+    // hasTemplates used .test() on the shared /g regex, leaving lastIndex past
+    // the match; matchAll then started every later templateReferences there.
+    const withTemplate = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, shell('a', 'echo {{ nodes.start.output }} and some padding text here')], edges: [edge('start', 'a')] });
+    expect(withTemplate.ok).toBe(true);
+    const leak = validateWorkflow({ name: 'demo', description: 'x', nodes: [start, http('h'), shell('run', 'echo {{ nodes.h.output }}')], edges: [edge('start', 'h'), edge('h', 'run')] });
+    expect(leak.ok).toBe(false);
+    expect(templateReferences('{{ inputs.a }}')).toEqual(['inputs.a']);
+  });
+});

@@ -502,9 +502,18 @@ const NODE_FIELDS = ['output', 'number', 'exitCode', 'file'] as const;
 const REPEAT_FIELDS = ['outputs', 'numbers', 'count'] as const;
 const RUN_FACTS = ['run.id', 'run.startedAt', 'workflow.name', 'now'] as const;
 
+/**
+ * A fresh regex per call. REFERENCE is global, and a global regex carries
+ * `lastIndex` between calls: `hasTemplates` used `.test()` on it, and
+ * `matchAll` starts from the source's lastIndex, so after any workflow with a
+ * template was validated, the next validation could start mid-string and miss
+ * a reference, including an untrusted one reaching a script (round 2).
+ */
+const references = (): RegExp => new RegExp(REFERENCE.source, 'g');
+
 export function templateReferences(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(REFERENCE)) {
+  for (const m of text.matchAll(references())) {
     const ref = m[1]!;
     if (!out.includes(ref)) out.push(ref);
   }
@@ -512,8 +521,7 @@ export function templateReferences(text: string): string[] {
 }
 
 export function hasTemplates(text: string): boolean {
-  REFERENCE.lastIndex = 0;
-  return REFERENCE.test(text);
+  return references().test(text);
 }
 
 /** Substitutes what the resolver knows; leaves the rest in place and names it. */
@@ -521,7 +529,7 @@ export function renderTemplate(
   text: string, resolve: (ref: string) => string | null,
 ): { text: string; missing: string[] } {
   const missing: string[] = [];
-  const rendered = text.replace(REFERENCE, (whole, ref: string) => {
+  const rendered = text.replace(references(), (whole, ref: string) => {
     const value = resolve(ref);
     if (value === null) { if (!missing.includes(ref)) missing.push(ref); return whole; }
     return value;
