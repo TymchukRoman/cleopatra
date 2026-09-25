@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useVisibleInterval } from './visible-interval.js';
 import { engine as api, type EngineState } from './api.js';
 
 /**
@@ -45,13 +46,11 @@ export function EngineSwitch(): ReactElement | null {
     void api.get().then((s) => { setState(s); setProblem(null); }).catch(() => setState(null));
   }, []);
 
-  useEffect(() => {
-    refresh();
-    // Window state only moves when runs happen, so this is slow on purpose —
-    // a top-bar control that polls hard is a background process nobody asked for.
-    const timer = setInterval(refresh, 60_000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh]);
+  // Window state only moves when runs happen, so this is slow on purpose —
+  // a top-bar control that polls hard is a background process nobody asked for.
+  // And it rests while the tab is hidden (UI audit A4).
+  useVisibleInterval(refresh, 60_000);
 
   // A gateway that does not know this endpoint is an older one. Showing nothing
   // beats showing a switch that cannot switch.
