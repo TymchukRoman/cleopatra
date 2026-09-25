@@ -1,6 +1,6 @@
 import { openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { uptime } from 'node:os';
+import { execFileSync } from 'node:child_process';
 
 /**
  * Single-instance lock (Concerns §12).
@@ -17,22 +17,47 @@ import { uptime } from 'node:os';
  * reused pid would otherwise have it terminate a stranger. Bare-pid files from
  * older versions are still read, because upgrades happen with a gateway running.
  *
- * A lock written before the machine last started is stale whatever its pid
- * says (gateway audit A9). Windows reuses process ids, so after a crash and a
- * reboot the recorded one can belong to some other program, and she refused
- * to start at logon with nothing on screen to say why. Boot time is a minute
- * coarse on purpose: a clock adjusted at startup must not make a live lock
- * look older than the boot.
+ * A live pid is not enough (gateway audit A9). Windows reuses process ids, so
+ * after a crash and a reboot the recorded one could belong to some other
+ * program, and she refused to start at logon with nothing on screen to say
+ * why. The question is whether the live process is the one that wrote the
+ * lock, and one created after the lock was written cannot be. Both times come
+ * from the same clock a moment apart, so a clock corrected later cannot fool
+ * it. (The first version of this fix compared the lock with the boot time on
+ * today's clock, and a forward correction, as on a dual-boot machine, made a
+ * live lock look older than the boot: two gateways. Replaced the same day.)
+ * When the creation time cannot be read, the lock is honoured, as before.
  */
 
-const BOOT_SLACK_MS = 60_000;
+/** Rounding between the two clocks' readings; a real holder is created seconds before it writes. */
+const CREATION_SLACK_MS = 1_000;
 
 export interface InstanceLockOptions {
-  /** When the machine last started, in epoch ms. Injectable for tests. */
-  bootTime?: () => number;
+  /** When a process was created, in epoch ms, or null when that cannot be read. Injectable for tests. */
+  processStartedAt?: (pid: number) => number | null;
 }
 
-const machineBootTime = (): number => Date.now() - uptime() * 1000;
+/**
+ * The creation time Windows keeps for a process.
+ *
+ * CIM rather than Get-Process: Get-Process cannot read the start time of a
+ * process owned by the system, and a reused pid is as likely to be one of
+ * those as anything. About half a second, and only asked when a lock names
+ * a live pid, which is rare. `child_process` only (D-26).
+ */
+function windowsProcessStartedAt(pid: number): number | null {
+  if (process.platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const out = execFileSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p) { $p.CreationDate.ToUniversalTime().ToString('o') }`,
+    ], { encoding: 'utf8', windowsHide: true, timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const at = Date.parse(out);
+    return Number.isFinite(at) ? at : null;
+  } catch {
+    return null;
+  }
+}
 
 export class AlreadyRunning extends Error {
   readonly pid: number;
@@ -77,16 +102,24 @@ function isAlive(pid: number): boolean {
 export class InstanceLock {
   private held = false;
 
-  private readonly bootTime: () => number;
+  private readonly processStartedAt: (pid: number) => number | null;
+  /** Asked once per pid: a restart polls its predecessor several times a second. */
+  private readonly created = new Map<number, number | null>();
 
   constructor(private readonly path: string, options: InstanceLockOptions = {}) {
-    this.bootTime = options.bootTime ?? machineBootTime;
+    this.processStartedAt = options.processStartedAt ?? windowsProcessStartedAt;
   }
 
-  /** Written before the last boot, so nothing that wrote it can still be running. */
-  private predatesBoot(startedAt: number | null): boolean {
+  /** The live process holding this pid was created after the lock was written. */
+  private someoneElse(pid: number, startedAt: number | null): boolean {
     if (startedAt === null) return false;
-    try { return startedAt < this.bootTime() - BOOT_SLACK_MS; } catch { return false; }
+    if (!this.created.has(pid)) {
+      let at: number | null;
+      try { at = this.processStartedAt(pid); } catch { at = null; }
+      this.created.set(pid, at);
+    }
+    const at = this.created.get(pid);
+    return typeof at === 'number' && at > startedAt + CREATION_SLACK_MS;
   }
 
   acquire(): void {
@@ -102,7 +135,7 @@ export class InstanceLock {
     }
 
     const recorded = readRecorded(this.path);
-    if (recorded.pid !== null && !this.predatesBoot(recorded.startedAt) && isAlive(recorded.pid)) {
+    if (recorded.pid !== null && isAlive(recorded.pid) && !this.someoneElse(recorded.pid, recorded.startedAt)) {
       throw new AlreadyRunning(recorded.pid);
     }
 

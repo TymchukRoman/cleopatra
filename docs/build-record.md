@@ -144,10 +144,15 @@ Proven with `cmd /c echo a&ver`. A path now travels in an environment
 variable to `Invoke-Item -LiteralPath`; `Start-Process` has no `-LiteralPath`
 in Windows PowerShell 5.1, which `-WhatIf` showed before anything shipped.
 
-**A pid proves nothing across a reboot.** The instance lock trusted any live
-process with the recorded pid; Windows reuses them, so a crash, a reboot and
-an unlucky pid meant no gateway at logon and nothing on screen. A lock older
-than the boot is stale now (Concerns §12).
+**A pid proves nothing across a reboot, and neither does the wall clock.**
+The instance lock trusted any live process with the recorded pid; Windows
+reuses them, so a crash, a reboot and an unlucky pid meant no gateway at
+logon and nothing on screen. The first fix called a lock older than the boot
+stale, with the boot time taken as now minus uptime, and a clock corrected
+forward (a dual-boot machine is enough) made a live lock look older than the
+boot: two gateways, worse than none. Found by rereading the fix, shown by a
+test, replaced the same day. Compare two times from one clock taken a moment
+apart: the holder's creation time against the lock's own (Concerns §12).
 
 **A cap applied before a sort keeps the wrong things.** The Library walk
 stopped at five hundred files per root in directory order and sorted
