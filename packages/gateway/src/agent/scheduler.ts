@@ -848,7 +848,10 @@ ${text}` },
          * ones go — an unanswered shortlist is a question, and `MAX_OUTSTANDING`
          * is what stops those accumulating.
          */
-        + deps.store.pruneOptionSets(cutoff);
+        + deps.store.pruneOptionSets(cutoff)
+        // And sessions nothing will resume (audit B2): a run's own key, a dry
+        // run's; the newest of each key stays, so a chat keeps its thread.
+        + deps.store.pruneSessions(cutoff);
 
       /**
        * And one-offs that have been over for a month (D-65).

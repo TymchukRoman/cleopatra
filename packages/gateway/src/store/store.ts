@@ -1590,6 +1590,17 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE links ADD COLUMN last_opened_at TEXT;
     `,
   },
+  {
+    /**
+     * The ledger by time and by action (gateway audit B6). Settings counts a
+     * thirty-day window on every visit, and the append-only ledger only grows.
+     */
+    version: 63,
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_ledger(at);
+      CREATE INDEX IF NOT EXISTS idx_audit_action_at ON audit_ledger(action, at);
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -1972,6 +1983,16 @@ export class Store {
     return Number(row?.n ?? 0);
   }
 
+  /** Every action ending in `suffix` (".nowhere" is every kind that reached nobody), within `days`. */
+  countAuditEnding(suffix: string, days: number): number {
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const pattern = `%${suffix.replace(/[!%_]/g, (c) => `!${c}`)}`;
+    const row = this.db.prepare(
+      "SELECT COUNT(*) AS n FROM audit_ledger WHERE at >= ? AND action LIKE ? ESCAPE '!'",
+    ).get(since, pattern) as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
   readAudit(limit = 500): (AuditEntry & { at: string })[] {
     const rows = this.db
       .prepare('SELECT * FROM audit_ledger ORDER BY id DESC LIMIT ?')
@@ -2056,6 +2077,24 @@ export class Store {
     this.db
       .prepare('INSERT INTO sessions (id, key, claude_session_id, tokens_used, created_at, last_used_at) VALUES (?, ?, NULL, 0, ?, ?)')
       .run(id, key, at, at);
+  }
+
+  /**
+   * Sessions not used since `cutoff`, except the newest of each key (gateway
+   * audit B2). An automation run opens one under a key of its own and never
+   * comes back to it; a chat channel keeps its latest however long it is idle,
+   * so the conversation continues where it left off.
+   */
+  pruneSessions(cutoff: string): number {
+    // Keys made for one run are never used again: automation:<name>:<time>,
+    // dry-run:..., task:<id>, workflow:<run>:<node>. Those go once stale;
+    // any other key keeps its newest session.
+    return this.db.prepare(`
+      DELETE FROM sessions
+       WHERE last_used_at < ?
+         AND (key LIKE 'automation:%' OR key LIKE 'dry-run:%' OR key LIKE 'task:%' OR key LIKE 'workflow:%'
+              OR id <> (SELECT s2.id FROM sessions s2 WHERE s2.key = sessions.key ORDER BY s2.last_used_at DESC LIMIT 1))
+    `).run(cutoff).changes;
   }
 
   touchSession(id: string, claudeSessionId: string | null, addTokens: number, at: string = now()): void {

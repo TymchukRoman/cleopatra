@@ -1716,7 +1716,7 @@ ${text}
         said: sayReach(notifier.where()),
         // How often something was sent and arrived nowhere. A count, from the
         // ledger, so it survives a restart.
-        missed: store.countAudit('notify.nowhere', 30),
+        missed: store.countAuditEnding('.nowhere', 30),
       },
     }));
 
