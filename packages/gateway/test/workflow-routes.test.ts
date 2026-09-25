@@ -137,3 +137,21 @@ describe('creating rather than replacing (final review, Important 6)', () => {
     expect(got).toMatchObject({ workflow: { description: 'A demo.' }, version: 1 });
   });
 });
+
+describe('bodies are validated, not cast (review minors)', () => {
+  it('a number or a boolean arrives as text; an object is refused by field', async () => {
+    await session('PUT', '/api/workflows/demo', { spec: spec() });
+    const started = await session('POST', '/api/workflows/demo/run', { args: { word: 5 } });
+    expect(started.status).toBe(202);
+    expect(((await started.json()) as { run: { args: Record<string, unknown> } }).run.args).toEqual({ word: '5' });
+    const refused = await session('POST', '/api/workflows/demo/run', { args: { word: { nested: true } } });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: 'Some inputs are missing.', fields: { word: 'An input is text, a number or true/false.' } });
+  });
+
+  it('a put without a spec is a sentence, not a crash', async () => {
+    const res = await session('PUT', '/api/workflows/demo', { nothing: true });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe('The name in the address and the name in the spec must agree.');
+  });
+});

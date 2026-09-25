@@ -42,6 +42,13 @@ export interface WorkflowSummary {
   grants: { pending: string[]; refused: string[] };
   lastRun: { id: string; status: string; startedAt: string; endedAt: string | null } | null;
   updatedAt: string;
+  /** Empty for a workflow that validates; otherwise why it will not run. */
+  problems: string[];
+}
+
+function rawDescription(spec: string): string {
+  try { const d = (JSON.parse(spec) as { description?: unknown }).description; return typeof d === 'string' ? d : ''; }
+  catch { return ''; }
 }
 
 export interface WorkflowBookDeps {
@@ -158,9 +165,11 @@ export class WorkflowBook {
   get(name: string): StoredWorkflow | null {
     const row = this.deps.store.get(name);
     if (!row) return null;
-    const parsed = validateWorkflow(JSON.parse(row.spec));
-    // A stored spec always validated when it was saved; a schema tightened
-    // since then is reported, not hidden.
+    let raw: unknown;
+    try { raw = JSON.parse(row.spec); } catch { return null; }
+    const parsed = validateWorkflow(raw);
+    // A stored spec always validated when it was saved; one that no longer
+    // does is not runnable, and `list` and `problemsWith` say why.
     if (!parsed.ok || !parsed.workflow) return null;
     return {
       workflow: parsed.workflow, version: row.version, source: row.source,
@@ -169,23 +178,45 @@ export class WorkflowBook {
     };
   }
 
+  /**
+   * Every workflow kept, including one whose stored spec no longer validates
+   * (a schema tightened since it was saved). That one is listed with its
+   * problems rather than vanishing: the owner can open the problems, re-save
+   * it, or delete it, and nothing runs it meanwhile.
+   */
   list(): WorkflowSummary[] {
-    return this.deps.store.list().flatMap((row) => {
-      const stored = this.get(row.name);
-      if (!stored) return [];
+    return this.deps.store.list().map((row) => {
       const last = this.deps.store.listRuns(row.name, 1)[0] ?? null;
-      return [{
+      const lastRun = last ? { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt } : null;
+      const stored = this.get(row.name);
+      if (!stored) {
+        const problems = this.problemsWith(row.name) ?? [];
+        return {
+          name: row.name, description: rawDescription(row.spec), version: row.version, source: row.source,
+          trigger: 'does not run until it is fixed', inputs: 0, grants: this.deps.grants.stateFor(row.name),
+          lastRun, updatedAt: row.updatedAt, problems: problems.map((p) => (p.node ? `${p.node}: ${p.message}` : p.message)),
+        };
+      }
+      return {
         name: row.name, description: stored.workflow.description, version: row.version, source: row.source,
         trigger: stored.trigger, inputs: stored.workflow.inputs.length, grants: stored.grants,
-        lastRun: last ? { id: last.id, status: last.status, startedAt: last.startedAt, endedAt: last.endedAt } : null,
-        updatedAt: row.updatedAt,
-      }];
+        lastRun, updatedAt: row.updatedAt, problems: [],
+      };
     });
+  }
+
+  /** Why a stored workflow does not validate: null when there is none by that name, [] when it is fine. */
+  problemsWith(name: string): Problem[] | null {
+    const row = this.deps.store.get(name);
+    if (!row) return null;
+    try { return validateWorkflow(JSON.parse(row.spec)).problems; }
+    catch { return [{ node: null, field: null, message: 'The stored spec is not JSON.' }]; }
   }
 
   remove(name: string): boolean {
     const jobName = scheduleJobName(name);
     if (this.deps.jobBook.get(jobName)) { this.deps.jobBook.remove(jobName); this.deps.onScheduleChanged(); }
+    this.deps.grants.withdrawAll(name);
     return this.deps.store.remove(name);
   }
 }

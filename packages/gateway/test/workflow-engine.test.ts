@@ -285,3 +285,39 @@ describe('the wall clock ends a node that ignores it (final review, Important 1)
     expect((await settled).status).toBe('stopped');
   });
 });
+
+describe('review minors', () => {
+  it('knows which node is running, and forgets it when the run settles', async () => {
+    let release: () => void = () => {};
+    const hang = fakeRunner(() => new Promise((resolve) => { release = () => resolve({ kind: 'ran', ok: true, output: '' }); }));
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const e = engine({ shell: hang });
+    const { run, settled } = e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(e.currentNode(run.id)).toBe('a');
+    release();
+    await settled;
+    expect(e.currentNode(run.id)).toBeNull();
+  });
+
+  it('re-checks taint when it starts, so a spec that never went through the book cannot run', async () => {
+    const { Workflow } = await import('@cleo/shared');
+    const tainted = Workflow.parse({
+      name: 'demo', description: 'x',
+      nodes: [start, { id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'api' } }, shell('run', 'echo {{ nodes.h.output }}')],
+      edges: [edge('start', 'h'), edge('h', 'run')],
+    });
+    const done = await engine().start({ workflow: tainted, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('blocked');
+    expect(done.error).toContain('untrusted');
+    expect(calls).toEqual([]);
+  });
+
+  it('measures the output ceiling in bytes, not characters', async () => {
+    const wide = fakeRunner(() => ({ kind: 'ran', ok: true, output: 'é'.repeat(120_000) }));
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const done = await engine({ shell: wide }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toContain('more than 200 KB');
+  });
+});

@@ -120,3 +120,21 @@ describe('listing and removing', () => {
     expect(book.list()).toEqual([]);
   });
 });
+
+describe('review minors', () => {
+  it('the job book keeps the wf- prefix for workflow schedules', () => {
+    expect(() => jobBook.create({ name: 'wf-demo', prompt: 'hello', expression: '0 9 * * *' }))
+      .toThrow('Names starting with "wf-" belong to workflow schedules.');
+    expect(() => jobBook.create({ name: 'wf-demo', prompt: 'Runs the workflow demo.', expression: '0 9 * * *', workflow: 'demo' })).not.toThrow();
+  });
+
+  it('a stored spec that no longer validates is listed with its problems, not hidden', () => {
+    expect(book.save(spec(), 'ui').ok).toBe(true);
+    store.workflows.put({ name: 'demo', spec: JSON.stringify({ ...spec(), nodes: [] }), source: 'ui' });
+    const listed = book.list();
+    expect(listed.map((w) => w.name)).toEqual(['demo']);
+    expect(listed[0]!.problems.length).toBeGreaterThan(0);
+    expect(book.get('demo')).toBeNull();
+    expect(book.problemsWith('demo')?.length).toBeGreaterThan(0);
+  });
+});

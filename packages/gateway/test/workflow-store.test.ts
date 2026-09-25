@@ -86,3 +86,25 @@ describe('custom jobs carry a workflow', () => {
     expect(store.listCustomJobs().find((j) => j.name === 'plain')!.workflow).toBeNull();
   });
 });
+
+describe('what a pruned run leaves behind (review minors)', () => {
+  it('pruning a run forgets the sessions its prompt nodes opened, and only those', () => {
+    store.workflows.putRun(run('old', 'demo', 'done', '2026-01-01T00:00:00.000Z'));
+    store.workflows.putRun(run('kept', 'demo', 'done', '2026-09-25T00:00:00.000Z'));
+    store.createSession('s1', 'workflow:old:ask');
+    store.createSession('s2', 'workflow:kept:ask');
+    store.createSession('s3', 'chat:owner');
+    expect(store.workflows.pruneRuns('2026-06-01T00:00:00.000Z', 0)).toEqual(['old']);
+    expect(store.latestSession('workflow:old:ask')).toBeNull();
+    expect(store.latestSession('workflow:kept:ask')).not.toBeNull();
+    expect(store.latestSession('chat:owner')).not.toBeNull();
+  });
+
+  it('removing a workflow forgets its runs\' sessions too', () => {
+    store.workflows.put({ name: 'demo', spec: '{}', source: 'ui' });
+    store.workflows.putRun(run('r1', 'demo'));
+    store.createSession('s1', 'workflow:r1:ask');
+    store.workflows.remove('demo');
+    expect(store.latestSession('workflow:r1:ask')).toBeNull();
+  });
+});

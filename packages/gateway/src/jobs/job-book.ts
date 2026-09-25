@@ -118,8 +118,8 @@ export interface CustomJob {
    * An automation to run when this one succeeds (ledger #153).
    *
    * Every automation was a leaf, so shared steps were copied between them and
-   * drifted. One level only: a chain that can branch is a workflow engine, and
-   * D-49 is clear that this product is not one.
+   * drifted. One level only: anything that branches is a workflow (D-149),
+   * which has its own graph, conditions and ceilings.
    */
   thenRun: string | null;
   /** Consecutive failures. Reset by any success. */
@@ -412,6 +412,11 @@ export class JobBook {
     if (!prompt) throw new Error('Say what to do when it runs.');
     if (BUILT_IN.includes(name) || this.get(name)) {
       throw new Error(`There is already an automation called "${name}".`);
+    }
+    // A workflow's schedule is `wf-<name>` (D-149). A hand-made job by that
+    // name would be adopted by the workflow's next save and run as a prompt.
+    if (name.startsWith('wf-') && !input.workflow) {
+      throw new Error('Names starting with "wf-" belong to workflow schedules. Pick another name.');
     }
 
     // Enabled jobs only: pausing one to make room for another is the whole

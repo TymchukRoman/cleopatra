@@ -82,6 +82,8 @@ export class WorkflowStore {
   /** The workflow, its runs and its grants. The schedule automation is the book's job. */
   remove(name: string): boolean {
     return this.db.transaction(() => {
+      const ids = (this.db.prepare('SELECT id FROM workflow_runs WHERE name = ?').all(name) as { id: string }[]).map((r) => r.id);
+      for (const id of ids) this.forgetSessions(id);
       this.db.prepare('DELETE FROM workflow_runs WHERE name = ?').run(name);
       this.db.prepare('DELETE FROM workflow_grants WHERE workflow = ?').run(name);
       return this.db.prepare('DELETE FROM workflows WHERE name = ?').run(name).changes > 0;
@@ -141,9 +143,23 @@ export class WorkflowStore {
     const ids = rows.map((r) => r.id);
     if (ids.length > 0) {
       const del = this.db.prepare('DELETE FROM workflow_runs WHERE id = ?');
-      this.db.transaction(() => { for (const id of ids) del.run(id); })();
+      this.db.transaction(() => { for (const id of ids) { del.run(id); this.forgetSessions(id); } })();
     }
     return ids;
+  }
+
+  /** Run ids of one workflow, so a caller can remove their directories with the rows. */
+  runIds(name: string): string[] {
+    return (this.db.prepare('SELECT id FROM workflow_runs WHERE name = ?').all(name) as { id: string }[]).map((r) => r.id);
+  }
+
+  /**
+   * The sessions a run's prompt nodes opened (`workflow:<run>:<node>`,
+   * runners.ts). Nothing resumes them once the run is gone, and nothing else
+   * ever pruned them. A range on the key uses its index; ';' follows ':'.
+   */
+  private forgetSessions(runId: string): void {
+    this.db.prepare('DELETE FROM sessions WHERE key >= ? AND key < ?').run(`workflow:${runId}:`, `workflow:${runId};`);
   }
 
   putGrant(g: Omit<GrantRow, 'createdAt'>): void {

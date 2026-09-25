@@ -8,7 +8,7 @@ import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from '../src/tiers/approvals.js
 import { EndpointBook } from '../src/mcp/endpoints.js';
 import { GrantBook, payloadHash } from '../src/workflows/grants.js';
 import {
-  shellRunner, scriptRunner, promptRunner, httpRunner, notifyRunner, artifactRunner,
+  shellRunner, scriptRunner, promptRunner, httpRunner, notifyRunner, artifactRunner, scriptFile,
 } from '../src/workflows/runners.js';
 import type { StepContext } from '../src/workflows/engine.js';
 import type { HostExecRequest, HostExecOutcome } from '../src/tiers/host-exec.js';
@@ -50,7 +50,7 @@ describe('shell', () => {
     const out = await shellRunner(deps()).run(ctx(w, node, { word: 'hi' }));
     expect(out).toMatchObject({ kind: 'ran', ok: true, output: 'out', exitCode: 0 });
     const file = join(runDir, 's.ps1');
-    expect(readFileSync(file, 'utf8')).toBe('Write-Output hi');
+    expect(readFileSync(file, 'utf8')).toBe(scriptFile('powershell', 'Write-Output hi'));
     expect(execs[0]!.command).toBe(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${file}"`);
     expect(execs[0]!.cwd).toBe(workspace);
     expect(execs[0]!.timeoutMs).toBe(60_000);
@@ -227,4 +227,55 @@ describe('stop reaches the child (final review, Important 2)', () => {
     await runner.run(ctx(w, node, {}, { signal }));
     expect((seen[0] as { signal?: AbortSignal }).signal).toBe(signal);
   });
+});
+
+describe('script files Windows reads correctly (review minors)', () => {
+  const plain = () => ({ hostExec: hostExec(), workspace, grants, approvals, store, onApprovalRaised: () => {} });
+
+  it('a PowerShell file carries a BOM and asks for UTF-8 output, so non-ASCII survives both ways', async () => {
+    const { w, node } = workflow({ id: 's', kind: 'shell', label: 's', position: { x: 0, y: 0 }, params: { language: 'powershell', script: 'Write-Output "41 C"' } });
+    await shellRunner(plain()).run(ctx(w, node));
+    const text = readFileSync(join(runDir, 's.ps1'), 'utf8');
+    expect(text.startsWith('﻿')).toBe(true);
+    expect(text).toContain('[Console]::OutputEncoding');
+    expect(text.endsWith('Write-Output "41 C"')).toBe(true);
+  });
+
+  it('a cmd file has CRLF line ends and switches to UTF-8 before the script', async () => {
+    const { w, node } = workflow({ id: 's', kind: 'shell', label: 's', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo one\n:label\necho two' } });
+    await shellRunner(plain()).run(ctx(w, node));
+    const text = readFileSync(join(runDir, 's.cmd'), 'utf8');
+    expect(text).toBe('@echo off\r\nchcp 65001 >nul\r\necho one\r\n:label\r\necho two');
+  });
+});
+
+describe('http reads a bounded body (review minors)', () => {
+  const deps = (body: string, opts: { maxFileBytes?: number } = {}) => ({
+    endpoints, grants, approvals, store, onApprovalRaised: () => {}, ...opts,
+    fetchImpl: (async () => new Response(body, { status: 200 })) as typeof fetch,
+  });
+
+  it('a text answer past the output ceiling is read only that far and fails the node', async () => {
+    const { w, node } = workflow({ id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'status' } });
+    const out = await httpRunner(deps('x'.repeat(300_000))).run(ctx(w, node));
+    expect(out).toMatchObject({ kind: 'ran', ok: false, error: 'It answered with more than 200 KB, which is more than a result should be.' });
+  });
+
+  it('a file answer past its cap is refused rather than buffered', async () => {
+    const { w, node } = workflow({ id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'status', saveAs: 'file' } });
+    const out = await httpRunner(deps('y'.repeat(5_000), { maxFileBytes: 1_000 })).run(ctx(w, node));
+    expect(out).toMatchObject({ kind: 'ran', ok: false, error: 'The file it answered with is larger than 1 KB.' });
+    expect(existsSync(join(runDir, 'h.bin'))).toBe(false);
+  });
+});
+
+describe.runIf(process.platform === 'win32')('non-ASCII through a real shell (review minors)', () => {
+  it('a degree sign written by PowerShell and by cmd comes back as a degree sign', async () => {
+    const { HostExec } = await import('../src/tiers/host-exec.js');
+    const real = { hostExec: new HostExec(store), workspace, grants, approvals, store, onApprovalRaised: () => {} };
+    const ps = workflow({ id: 'p', kind: 'shell', label: 'p', position: { x: 0, y: 0 }, params: { language: 'powershell', script: "Write-Output 'It is 41°C'" } });
+    expect(await shellRunner(real).run(ctx(ps.w, ps.node))).toMatchObject({ kind: 'ran', ok: true, output: expect.stringContaining('41°C') });
+    const cmd = workflow({ id: 'c', kind: 'shell', label: 'c', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo It is 41°C' } });
+    expect(await shellRunner(real).run(ctx(cmd.w, cmd.node))).toMatchObject({ kind: 'ran', ok: true, output: expect.stringContaining('41°C') });
+  }, 30_000);
 });

@@ -376,8 +376,8 @@ export class Scheduler {
         /**
          * And whatever runs after it (ledger #153).
          *
-         * One level, deliberately: a chain that can branch is a workflow
-         * engine, and D-49 orders effort away from becoming one. Not awaited —
+         * One level, deliberately: anything that branches is a workflow
+         * (D-149), not a longer chain of automations. Not awaited —
          * the follow-on is its own job with its own card, and blocking this
          * one on it would make a two-step chain look like one long run.
          */

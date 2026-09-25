@@ -321,3 +321,11 @@ describe('references that are not templates (final review, Important 5)', () => 
     expect(messages(referenceProblems(w))).toEqual([]);
   });
 });
+
+describe('taint through an artifact (review minors)', () => {
+  it('an artifact that keeps a file from an untrusted node is untrusted', () => {
+    const keep = { id: 'k', kind: 'artifact', label: 'k', position: { x: 0, y: 0 }, params: { path: 'x.bin', from: 'h' } };
+    const w = wf([start, http('h'), keep], [edge('start', 'h'), edge('h', 'k')]);
+    expect(untrustedNodes(w).has('k')).toBe(true);
+  });
+});

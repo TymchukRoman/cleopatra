@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Workflow, WORKFLOW_TEMPLATES, WORKFLOW_NAME, validateWorkflow } from '@cleo/shared';
 import type { WorkflowStore } from '../store/workflows.js';
@@ -20,6 +20,26 @@ export interface WorkflowRouteDeps {
   store: WorkflowStore;
   approvalFlow: { deliver(approvalId: string): Promise<void> };
   runsDir: string;
+}
+
+const RunBody = z.object({
+  args: z.record(z.string(), z.unknown()).optional(),
+  trigger: z.unknown().optional(),
+}).passthrough();
+
+/**
+ * Inputs are text. A JSON caller that sends `5` or `true` means "5" and
+ * "true"; an object or a list is a mistake, named by field rather than
+ * carried into a template as "[object Object]".
+ */
+export function textArgs(raw: Record<string, unknown>): { args: Record<string, string>; wrong: Record<string, string> } {
+  const args: Record<string, string> = {}; const wrong: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') args[k] = String(v);
+    else wrong[k] = 'An input is text, a number or true/false.';
+  }
+  return { args, wrong };
 }
 
 export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRouteDeps): void {
@@ -43,7 +63,11 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
   app.get('/api/workflows/:name', async (req, reply) => {
     const { name } = req.params as { name: string };
     const stored = book.get(name);
-    if (!stored) return reply.code(404).send({ error: 'No workflow by that name.' });
+    if (!stored) {
+      const problems = book.problemsWith(name);
+      if (problems && problems.length > 0) return reply.code(422).send({ error: 'This workflow no longer validates. Fix it and save it again, or delete it.', problems });
+      return reply.code(404).send({ error: 'No workflow by that name.' });
+    }
     return { ...stored, lastRun: store.listRuns(name, 1)[0] ?? null };
   });
 
@@ -64,7 +88,10 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
 
   app.delete('/api/workflows/:name', async (req, reply) => {
     const { name } = req.params as { name: string };
+    const runIds = store.runIds(name);
     if (!book.remove(name)) return reply.code(404).send({ error: 'No workflow by that name.' });
+    // The rows went with the workflow; their directories go too.
+    for (const id of runIds) rmSync(join(deps.runsDir, id), { recursive: true, force: true });
     return { ok: true };
   });
 
@@ -72,10 +99,13 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     const { name } = req.params as { name: string };
     const stored = book.get(name);
     if (!stored) return reply.code(404).send({ error: 'No workflow by that name.' });
-    const body = req.body as { args?: Record<string, string>; trigger?: unknown } | undefined;
-    const bound = checkArgs(stored.workflow, body?.args ?? {});
+    const body = RunBody.safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'That is not a run request.', fields: {} });
+    const { args, wrong } = textArgs(body.data.args ?? {});
+    if (Object.keys(wrong).length > 0) return reply.code(400).send({ error: 'Some inputs are missing.', fields: wrong });
+    const bound = checkArgs(stored.workflow, args);
     if (!bound.ok) return reply.code(400).send({ error: 'Some inputs are missing.', fields: bound.fields });
-    const trigger = body?.trigger === 'cli' ? 'cli' : body?.trigger === 'chat' ? 'chat' : 'ui';
+    const trigger = body.data.trigger === 'cli' ? 'cli' : body.data.trigger === 'chat' ? 'chat' : 'ui';
     const started = engine.start({ workflow: stored.workflow, version: stored.version, args: bound.args, trigger });
     void started.settled;
     return reply.code(202).send({ run: started.run, activityId: `workflow-run:${started.run.id}` });
@@ -90,7 +120,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     const { id } = req.params as { id: string };
     const run = store.getRun(id);
     if (!run) return reply.code(404).send({ error: 'No run by that id.' });
-    return { run };
+    return { run: { ...run, currentNode: engine.currentNode(id) } };
   });
 
   /** The whole output, when the row kept only the first 8 KB. */

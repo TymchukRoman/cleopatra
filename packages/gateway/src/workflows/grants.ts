@@ -82,7 +82,12 @@ export class GrantBook {
 
     for (const row of this.deps.store.grantsFor(workflow.name)) {
       const need = wanted.get(row.nodeId);
-      if (!need || need.hash !== row.hash) this.deps.store.deleteGrant(workflow.name, row.nodeId);
+      if (need && need.hash === row.hash) continue;
+      this.deps.store.deleteGrant(workflow.name, row.nodeId);
+      // A question still waiting is about text that no longer exists. Deciding
+      // it would do nothing, and approving it by mistake is worse than nothing,
+      // so it is withdrawn rather than left on Approvals until it expires.
+      if (row.status === 'pending') this.withdraw(row.approvalId);
     }
 
     for (const need of needs) {
@@ -106,6 +111,16 @@ export class GrantBook {
       raised.push(approval);
     }
     return raised;
+  }
+
+  /** Every pending question for this workflow, withdrawn; used when the workflow is deleted. */
+  withdrawAll(workflow: string): void {
+    for (const row of this.deps.store.grantsFor(workflow)) if (row.status === 'pending') this.withdraw(row.approvalId);
+  }
+
+  private withdraw(approvalId: string): void {
+    if (this.deps.approvals.get(approvalId)?.status !== 'pending') return;
+    this.deps.approvals.deny(approvalId, 'Replaced: the workflow was saved with different text for this step.');
   }
 
   granted(workflow: string, node: string, hash: string): string | null {

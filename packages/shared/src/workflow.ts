@@ -562,6 +562,9 @@ export function untrustedNodes(w: Workflow): Set<string> {
     if ((node.kind === 'script' || node.kind === 'tool' || node.kind === 'notify' || node.kind === 'artifact') && readsUntrusted(node)) {
       untrusted.add(id);
     }
+    // A kept file is the file it copies: an artifact `from` an untrusted node
+    // carries the mark, or the drawer would show a downloaded file as trusted.
+    if (node.kind === 'artifact' && node.params.from !== undefined && untrusted.has(node.params.from)) untrusted.add(id);
   }
   return untrusted;
 }

@@ -11,6 +11,7 @@ import type { Agent } from '../agent/agent.js';
 import type { OwnerNotifier } from '../channels/notifier.js';
 import type { Store } from '../store/store.js';
 import { confineToRoot } from '../fs/confine.js';
+import { MAX_OUTPUT_BYTES } from '@cleo/shared';
 import { GrantBook, payloadHash, WORKFLOW_STEP_TOOL } from './grants.js';
 import type { StepRunner, StepContext, StepOutcome, RunnerKind } from './engine.js';
 
@@ -52,6 +53,23 @@ function licence(
   return { kind: 'awaiting-approval', approvalId: approval.id };
 }
 
+/**
+ * The file Windows is handed, around the owner's script (which is what was
+ * classified, hashed and approved; these lines are fixed and the gateway's).
+ *
+ * Windows PowerShell 5.1 reads a BOM-less file in the ANSI code page and
+ * writes stdout in the OEM one, so a degree sign went in and came out
+ * mangled: the file carries a BOM and the script asks for UTF-8 output.
+ * cmd.exe needs CRLF for labels and `goto`, and `chcp 65001` for the same
+ * reason PowerShell needs the encoding line.
+ */
+export function scriptFile(language: 'powershell' | 'cmd', script: string): string {
+  if (language === 'powershell') {
+    return `\uFEFFtry { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}\r\n${script}`;
+  }
+  return `@echo off\r\nchcp 65001 >nul\r\n${script.replace(/\r?\n/g, '\r\n')}`;
+}
+
 export interface ShellDeps {
   hostExec: Exec; workspace: string; grants: GrantBook; approvals: ApprovalBook; store: Store;
   onApprovalRaised: (id: string) => void;
@@ -83,7 +101,7 @@ export function shellRunner(deps: ShellDeps): StepRunner {
 
     mkdirSync(ctx.runDir, { recursive: true });
     const file = join(ctx.runDir, `${node.id}.${node.params.language === 'powershell' ? 'ps1' : 'cmd'}`);
-    writeFileSync(file, node.params.language === 'powershell' ? script : `@echo off\r\n${script}`, 'utf8');
+    writeFileSync(file, scriptFile(node.params.language, script), 'utf8');
     // `call`, not a nested `cmd /c`: with cmd.exe's /s a line that starts with
     // a quote loses its quotes, and a path with a space then falls apart.
     const command = node.params.language === 'powershell'
@@ -181,6 +199,33 @@ export function promptRunner(deps: { agent: Pick<Agent, 'turn' | 'stop'> }): Ste
 export interface HttpDeps {
   endpoints: EndpointBook; grants: GrantBook; approvals: ApprovalBook; store: Store;
   onApprovalRaised: (id: string) => void; fetchImpl?: typeof fetch;
+  /** The largest file an http node keeps; default 100 MB. */
+  maxFileBytes?: number;
+}
+
+const DEFAULT_MAX_FILE_BYTES = 100 * 1024 * 1024;
+
+/** Reads at most `limit` bytes; `over` says the body had more. The rest is never buffered. */
+async function readCapped(res: Response, limit: number): Promise<{ bytes: Buffer; over: boolean }> {
+  if (!res.body) return { bytes: Buffer.alloc(0), over: false };
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return { bytes: Buffer.concat(chunks), over: false };
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel().catch(() => {}); return { bytes: Buffer.concat(chunks), over: true }; }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function sizeInWords(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : `${Math.round(bytes / 1024)} KB`;
 }
 
 export function httpRunner(deps: HttpDeps): StepRunner {
@@ -215,12 +260,19 @@ export function httpRunner(deps: HttpDeps): StepRunner {
         detail: { name: target.name, method: target.method, status: res.status, ...(approvedBy ? { approval: approvedBy } : {}) },
       });
       if (node.params.saveAs === 'file') {
+        const cap = deps.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+        const answer = await readCapped(res, cap);
+        if (answer.over) return { kind: 'ran', ok: false, output: '', error: `The file it answered with is larger than ${sizeInWords(cap)}.` };
         mkdirSync(ctx.runDir, { recursive: true });
         const file = join(ctx.runDir, `${node.id}.bin`);
-        writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+        writeFileSync(file, answer.bytes);
         return { kind: 'ran', ok: res.ok, output: String(res.status), file, error: res.ok ? null : `It answered ${res.status}.` };
       }
-      const text = await res.text();
+      // Read no further than the engine would keep: a 2 GB answer must not be
+      // buffered only to be refused.
+      const answer = await readCapped(res, MAX_OUTPUT_BYTES);
+      if (answer.over) return { kind: 'ran', ok: false, output: '', error: `It answered with more than ${MAX_OUTPUT_BYTES / 1000} KB, which is more than a result should be.` };
+      const text = answer.bytes.toString('utf8');
       return { kind: 'ran', ok: res.ok, output: text, error: res.ok ? null : `It answered ${res.status}.` };
     } catch (err) {
       return { kind: 'ran', ok: false, output: '', error: err instanceof Error ? err.message : String(err) };

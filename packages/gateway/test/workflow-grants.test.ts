@@ -97,3 +97,23 @@ describe('decisions', () => {
     expect(grants.decided(approvals.approve(other.id))).toBe(false);
   });
 });
+
+describe('a replaced question is withdrawn (review minors)', () => {
+  it('saving different text denies the old pending approval, so it cannot be decided by mistake', () => {
+    const first = parse([start, shell('install', 'npm install left-pad')], [{ from: 'start', port: 'out', to: 'install' }]);
+    const [old] = grants.reconcile(first.w, grants.needs(first.w, first.statics));
+    const second = parse([start, shell('install', 'npm install right-pad')], [{ from: 'start', port: 'out', to: 'install' }]);
+    const [fresh] = grants.reconcile(second.w, grants.needs(second.w, second.statics));
+    expect(approvals.get(old!.id)).toMatchObject({ status: 'denied', denialReason: 'Replaced: the workflow was saved with different text for this step.' });
+    expect(approvals.get(fresh!.id)?.status).toBe('pending');
+  });
+
+  it('a step whose approval was already decided is left alone', () => {
+    const first = parse([start, shell('install', 'npm install left-pad')], [{ from: 'start', port: 'out', to: 'install' }]);
+    const [old] = grants.reconcile(first.w, grants.needs(first.w, first.statics));
+    grants.decided(approvals.approve(old!.id));
+    const second = parse([start, shell('install', 'echo fine')], [{ from: 'start', port: 'out', to: 'install' }]);
+    grants.reconcile(second.w, grants.needs(second.w, second.statics));
+    expect(approvals.get(old!.id)?.status).toBe('approved');
+  });
+});

@@ -3747,6 +3747,10 @@ be able to reach — the same rule that keeps Home and Settings on the rail.
 `failed`, `quiet`, `said` — evaluated in the order the owner wrote them.
 `jobs/branches.ts`, migration 50, `PUT /api/automations/:name/branches`.
 
+**Narrowed by D-149.** These rules decide which automation runs next and
+stay one level deep. Anything that needs more — a loop, a condition on a
+number, several steps passing values — is a workflow.
+
 **Because.** An automation has been able to chain since ledger #153 and to fall
 back on failure since #152. Between those two there was no *choice*: "if the
 sweep found something, write it up; otherwise do nothing" is the shape of most
@@ -5160,7 +5164,10 @@ The shape, in one place (`packages/shared/src/workflow.ts`, the only validator):
 answer of a `web` or `sandbox` prompt are untrusted; a `script` or `tool` that
 reads one is too; a `repeat` is as trusted as what it collects. **A `shell`
 node or a `host` prompt may never reference an untrusted value** — the save is
-refused with the node named, and the engine re-checks at run time. A condition
+refused with the node named, the book re-validates the stored spec on every
+load, and the engine re-checks the whole spec before it walks, so a caller
+that skipped the book still cannot run it. An `artifact` that keeps a file
+`from` an untrusted node is untrusted too. A condition
 may test an untrusted output because the result is a boolean, the argument
 D-92 already accepts for `said`. Taint is stamped on results by the engine
 from the static analysis; a runner has no say in it.

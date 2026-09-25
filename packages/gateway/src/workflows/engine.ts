@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Logger } from 'pino';
 import {
   type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition,
-  topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes,
+  topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes, taintProblems,
   firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES,
 } from '@cleo/shared';
 import { validateValues, type ToolInput } from '../tools-creator/spec.js';
@@ -133,6 +133,8 @@ function stopsOnError(node: Node): boolean {
 
 export class WorkflowEngine {
   private readonly aborts = new Map<string, AbortController>();
+  /** The node each live run is on, so the canvas can light it (not persisted; a restart ends every run). */
+  private readonly current = new Map<string, string>();
   private readonly now: () => number;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly timer: (ms: number, fn: () => void) => () => void;
@@ -156,6 +158,8 @@ export class WorkflowEngine {
   }
 
   active(): string[] { return [...this.aborts.keys()]; }
+
+  currentNode(runId: string): string | null { return this.current.get(runId) ?? null; }
 
   /**
    * A `file` input is base64 on the wire and a file under `<runDir>/inputs/`
@@ -245,6 +249,12 @@ export class WorkflowEngine {
     };
 
     try {
+      // The book validated this spec when it was saved and again when it was
+      // loaded; this is the third look, for any caller that did neither.
+      // Nothing reaches the host from a spec that carries untrusted content there.
+      const taint = taintProblems(workflow);
+      if (taint.length > 0) { settle('blocked', `A step would carry untrusted content onto this PC: ${taint[0]!.message}`); return run; }
+
       for (const id of state.order) {
         if (state.enclosing.has(id) || results.has(id)) continue;
         this.checkClock(state);
@@ -253,6 +263,7 @@ export class WorkflowEngine {
         if (node.kind !== 'start' && !this.fired(workflow, id, view)) { results.set(id, skipped(this.iso())); continue; }
 
         report(node.label);
+        this.current.set(run.id, id);
         const approvedBy = resume && resume.node === id ? resume.approvedBy : null;
         const out = await this.execute(node, view, state, false, approvedBy);
 
@@ -279,6 +290,7 @@ export class WorkflowEngine {
     } finally {
       disarm();
       this.aborts.delete(run.id);
+      this.current.delete(run.id);
     }
     return run;
   }
@@ -380,7 +392,7 @@ export class WorkflowEngine {
         this.checkClock(state);
         if (outcome.kind === 'awaiting-approval') return { kind: 'awaiting', approvalId: outcome.approvalId };
         if (outcome.kind === 'blocked') return { kind: 'blocked', reason: outcome.reason };
-        if (outcome.output.length > MAX_OUTPUT_BYTES) {
+        if (Buffer.byteLength(outcome.output, 'utf8') > MAX_OUTPUT_BYTES) {
           return { kind: 'result', result: base({ ok: false, error: `It produced more than ${MAX_OUTPUT_BYTES / 1000} KB, which is more than a result should be.` }) };
         }
         if (outcome.output.length > KEPT_OUTPUT_BYTES) writeFileSync(join(state.runDir, `${node.id}.output.txt`), outcome.output, 'utf8');
@@ -419,6 +431,7 @@ export class WorkflowEngine {
         });
         if (!fired) { local.set(id, skipped(this.iso())); continue; }
         state.report(`${node.label} ${count + 1}: ${bn.label}`);
+        this.current.set(state.run.id, id);
         const out = await this.execute(bn, scoped, state, true, null);
         if (out.kind === 'awaiting') {
           return { kind: 'blocked', reason: `"${bn.label}" needs your approval and runs inside "${node.label}", which cannot wait. Make its script static so it is approved when the workflow is saved.` };
