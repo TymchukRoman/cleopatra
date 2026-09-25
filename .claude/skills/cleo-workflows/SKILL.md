@@ -40,6 +40,6 @@ directory — loopback only, workflow routes only.
 
 ## Run
 
-`cleo run <name> --input value …` streams nodes as they settle. Exit 0 done,
+`cleo run <name> --input value …` streams nodes as they settle; a `file` input takes a path. Exit 0 done,
 3 failed or blocked, 4 waiting for approval with `--no-wait`.
 `cleo workflow runs <name>` lists what it did before.

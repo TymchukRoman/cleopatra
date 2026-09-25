@@ -120,3 +120,31 @@ describe('cleo workflow', () => {
     expect(o.out.join('\n')).toContain('1 step needs your approval: a');
   });
 });
+
+describe('file inputs from the CLI (final review, Important 3)', () => {
+  it('reads the file at the path given and sends it base64, the way the browser does', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cleo-cli-file-'));
+    const file = join(dir, 'photo.png');
+    writeFileSync(file, Buffer.from([1, 2, 3, 250]));
+    const posted: unknown[] = [];
+    const client = fakeClient({
+      'GET /api/workflows/demo': () => ({ workflow: { name: 'demo', inputs: [{ kind: 'file', name: 'pic', label: 'Picture' }, { kind: 'text', name: 'w', label: 'W' }] } }),
+      'POST /api/workflows/demo/run': (body) => { posted.push(body); return { run: { id: 'r1', name: 'demo', status: 'done', nodes: {}, error: null, startedAt: 't', endedAt: 't' } }; },
+      'GET /api/workflow-runs/r1': () => ({ run: { id: 'r1', name: 'demo', status: 'done', nodes: {}, error: null, startedAt: 't', endedAt: 't' } }),
+    });
+    const code = await runWorkflow(client, { name: 'demo', args: { pic: file, w: 'hi' }, json: false, noWait: false }, io());
+    expect(code).toBe(0);
+    expect(posted[0]).toEqual({ args: { pic: Buffer.from([1, 2, 3, 250]).toString('base64'), w: 'hi' }, trigger: 'cli' });
+  });
+
+  it('a file that cannot be read is a usage error naming the input', async () => {
+    const client = fakeClient({
+      'GET /api/workflows/demo': () => ({ workflow: { name: 'demo', inputs: [{ kind: 'file', name: 'pic', label: 'Picture' }] } }),
+    });
+    const o = io();
+    const code = await runWorkflow(client, { name: 'demo', args: { pic: join(tmpdir(), 'no-such-file-here.png') }, json: false, noWait: false }, o);
+    expect(code).toBe(2);
+    expect(o.err.join('\n')).toContain('--pic');
+    expect(client.calls.some((c) => c.startsWith('POST'))).toBe(false);
+  });
+});

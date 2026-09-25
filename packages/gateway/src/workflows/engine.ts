@@ -135,9 +135,10 @@ export class WorkflowEngine {
   }
 
   start(input: StartInput): Started {
+    const id = randomUUID();
     const run: WorkflowRun = {
-      id: randomUUID(), name: input.workflow.name, version: input.version, trigger: input.trigger,
-      args: input.args, status: 'running', nodes: {}, error: null,
+      id, name: input.workflow.name, version: input.version, trigger: input.trigger,
+      args: this.materialise(input.workflow, input.args, join(this.deps.runsDir, id)), status: 'running', nodes: {}, error: null,
       awaitingNode: null, awaitingApprovalId: null, pausedMs: 0,
       startedAt: new Date(this.now()).toISOString(), endedAt: null,
     };
@@ -146,6 +147,26 @@ export class WorkflowEngine {
   }
 
   active(): string[] { return [...this.aborts.keys()]; }
+
+  /**
+   * A `file` input is base64 on the wire and a file under `<runDir>/inputs/`
+   * on disk; the argument becomes its path, which is what a template renders
+   * (§1.2). Only content travels — a path from the wire would let a chat turn
+   * name any file on this machine and have a run copy it.
+   */
+  private materialise(workflow: Workflow, args: Record<string, string>, runDir: string): Record<string, string> {
+    const out = { ...args };
+    for (const input of workflow.inputs) {
+      const value = out[input.name];
+      if (input.kind !== 'file' || value === undefined) continue;
+      const dir = join(runDir, 'inputs');
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, input.name);   // the name is FIELD_NAME-validated, so it is a file name
+      writeFileSync(file, Buffer.from(value, 'base64'));
+      out[input.name] = file;
+    }
+    return out;
+  }
 
   stop(runId: string): boolean {
     const abort = this.aborts.get(runId);

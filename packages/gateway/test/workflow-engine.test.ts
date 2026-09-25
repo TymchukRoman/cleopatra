@@ -206,3 +206,28 @@ describe('checkArgs', () => {
     expect(good).toEqual({ ok: true, fields: {}, args: { a: '1', b: 'x', d: 'p' } });
   });
 });
+
+describe('file inputs (final review, Important 3)', () => {
+  it('a file input is base64 on the wire, a file in the run directory on disk, and renders as its path', async () => {
+    const { readFileSync, existsSync } = await import('node:fs');
+    const w = wf([start, shell('a', 'type {{ inputs.pic }}')], [edge('start', 'a')], { inputs: [{ kind: 'file', name: 'pic', label: 'Picture' }] });
+    const { run, settled } = engine().start({ workflow: w, version: 1, args: { pic: Buffer.from('hello').toString('base64') }, trigger: 'ui' });
+    const done = await settled;
+    expect(done.status).toBe('done');
+    const rendered = calls[0]!.rendered;
+    expect(rendered.startsWith('type ')).toBe(true);
+    const path = rendered.slice('type '.length);
+    expect(path.endsWith(join(run.id, 'inputs', 'pic'))).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe('hello');
+    // The row keeps the path, never the blob.
+    expect(store.workflows.getRun(run.id)?.args['pic']).toBe(path);
+  });
+
+  it('an optional file input nobody supplied is simply absent', async () => {
+    const w = wf([start, shell('a', 'echo x')], [edge('start', 'a')], { inputs: [{ kind: 'file', name: 'pic', label: 'Picture', optional: true }] });
+    const done = await engine().start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(done.args).toEqual({});
+  });
+});

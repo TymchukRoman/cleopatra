@@ -62,17 +62,28 @@ function say(io: Io, run: WorkflowRun, seen: Set<string>): void {
 }
 
 export async function runWorkflow(client: ClientLike, parsed: RunArgs, io: Io): Promise<number> {
+  let stored: { workflow?: { inputs?: { kind: string; name: string }[] } };
   try {
-    await client.request('GET', `/api/workflows/${parsed.name}`);
+    stored = await client.request('GET', `/api/workflows/${parsed.name}`);
   } catch (err) {
     const r = refusal(err);
     if (r.status === 404) { io.warn(`No workflow called "${parsed.name}". \`cleo workflow list\` shows what there is.`); return EXIT.usage; }
     io.warn(r.message); return 1;
   }
 
+  // A file input is given as a path here and travels as base64, the way the
+  // browser sends it; the gateway never takes a path off the wire (§1.2).
+  const args = { ...parsed.args };
+  for (const input of stored.workflow?.inputs ?? []) {
+    const path = args[input.name];
+    if (input.kind !== 'file' || path === undefined || path === '') continue;
+    try { args[input.name] = readFileSync(path).toString('base64'); }
+    catch (err) { io.warn(`Could not read the file for --${input.name}: ${err instanceof Error ? err.message : String(err)}`); return EXIT.usage; }
+  }
+
   let started: { run: WorkflowRun };
   try {
-    started = await client.request('POST', `/api/workflows/${parsed.name}/run`, { args: parsed.args, trigger: 'cli' });
+    started = await client.request('POST', `/api/workflows/${parsed.name}/run`, { args, trigger: 'cli' });
   } catch (err) {
     const r = refusal(err);
     if (r.fields) {

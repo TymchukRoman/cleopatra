@@ -46,7 +46,7 @@ function usage(): never {
   cleo secret set <name>    set a credential, read from stdin or prompted
   cleo secret rm <name>     remove a credential
   cleo run <prompt>         drive the runner directly (debugging)
-  cleo run <workflow> [--input value]…   run one of your workflows
+  cleo run <workflow> [--input value]…   run one of your workflows (a file input takes a path)
   cleo workflow <list|show|put|validate|rm|runs|schema>
   cleo connect <service>    guided setup: telegram | discord | claude | ollama
   cleo restore <target>    decrypt the backup to a new file (never over a live one)
