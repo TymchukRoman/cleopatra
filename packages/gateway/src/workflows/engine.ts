@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
 import {
@@ -218,7 +218,9 @@ export class WorkflowEngine {
       deadline: Date.parse(run.startedAt) + workflow.limits.wallClockMinutes * 60_000 + run.pausedMs,
       runDir, signal: abort.signal, report, iterations: 0, resume,
     };
-    const results = new Map<string, NodeResult>(Object.entries(run.nodes));
+    // On a resume the row holds the first 8 KB of each output; the rest is in
+    // the run directory, and a template after the park must see all of it.
+    const results = new Map<string, NodeResult>(Object.entries(run.nodes).map(([id, r]) => [id, rehydrated(r, runDir, id)]));
     const view: View = { get: (id) => results.get(id) };
     const persist = (): void => { run.nodes = Object.fromEntries([...results].map(([id, r]) => [id, kept(r)])); this.deps.store.putRun(run); };
     const settle = (status: WorkflowRun['status'], error: string | null): void => {
@@ -419,6 +421,13 @@ export class WorkflowEngine {
       count, outputs, numbers, lastIteration: last,
     }) };
   }
+}
+
+/** The whole output again, when the row kept only the first 8 KB and the run directory has the rest. */
+function rehydrated(r: NodeResult, runDir: string, id: string): NodeResult {
+  if (r.output.length < KEPT_OUTPUT_BYTES) return r;
+  const full = join(runDir, `${id}.output.txt`);
+  return existsSync(full) ? { ...r, output: readFileSync(full, 'utf8') } : r;
 }
 
 /** What the row keeps: the first 8 KB of each output; the rest is in the run directory. */

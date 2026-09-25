@@ -231,3 +231,24 @@ describe('file inputs (final review, Important 3)', () => {
     expect(done.args).toEqual({});
   });
 });
+
+describe('resume (final review, Important 4)', () => {
+  it('a resumed run renders the whole output of an earlier node, not the 8 KB the row kept', async () => {
+    const big = 'x'.repeat(10_000);
+    let asked = false;
+    const runner = fakeRunner((ctx, rendered) => {
+      if (ctx.node.id === 'big') return { kind: 'ran', ok: true, output: big };
+      if (ctx.node.id === 'ask' && !asked) { asked = true; return { kind: 'awaiting-approval', approvalId: 'ap1' }; }
+      return { kind: 'ran', ok: true, output: rendered };
+    });
+    const w = wf([start, shell('big'), shell('ask', 'npm install x'), notify('n', '{{ nodes.big.output }}')],
+      [edge('start', 'big'), edge('big', 'ask'), edge('ask', 'n')]);
+    const e = engine({ shell: runner, notify: runner });
+    const parked = await e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(parked.status).toBe('awaiting-approval');
+    expect(store.workflows.getRun(parked.id)?.nodes['big']?.output.length).toBe(8_192);
+    const done = await e.resume(parked.id, w, { approved: true, approvalId: 'ap1', reason: 'ok', pausedMs: 0 });
+    expect(done.status).toBe('done');
+    expect(calls.at(-1)?.rendered.length).toBe(10_000);
+  });
+});
