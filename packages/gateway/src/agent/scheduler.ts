@@ -1,3 +1,4 @@
+import { InFlight } from './in-flight.js';
 import { sweepInbox, sayInbox } from '../library/inbox.js';
 import { chooseBranch } from '../jobs/branches.js';
 import { Cron } from 'croner';
@@ -165,6 +166,7 @@ const NEWLINE = String.fromCharCode(10);
 
 export class Scheduler {
   private jobs: ScheduledJob[] = [];
+  private readonly inFlight = new InFlight();
 
   constructor(private readonly deps: SchedulerDeps) {}
 
@@ -193,8 +195,11 @@ export class Scheduler {
      */
     const effective = custom ? expression : jobExpression(this.deps.store, name, expression);
 
-    const cron = new Cron(effective, { timezone: this.deps.timezone, protect: true }, () => {
-      void (async () => {
+    // The promise is returned so croner's `protect` can see it, and the
+    // in-flight guard covers a firing that overlaps a "Run now" too. A firing
+    // that finds the job still running is skipped, not queued (audit A3).
+    const cron = new Cron(effective, { timezone: this.deps.timezone, protect: true }, () => this.inFlight.run(name, async () => {
+      await (async () => {
         /**
          * Narrated while it happens (D-49).
          *
@@ -237,16 +242,25 @@ export class Scheduler {
           this.deps.store.setSetting(`job.lastError.${name}`, '');
         } catch (err) {
           // One job throwing must never take the scheduler down — the digest
-          // failing is not a reason for reminders to stop arriving.
+          // failing is not a reason for reminders to stop arriving. The
+          // bookkeeping below writes to the database, which can itself be
+          // busy; it is guarded so a failure to record a failure is only logged.
           this.deps.log.error({ job: name, error: String(err) }, 'scheduled job failed');
-          this.deps.store.appendAudit({ taskId: null, action: 'job.failed', detail: { job: name } });
-          this.deps.store.setSetting(`job.lastError.${name}`, String(err).slice(0, 300));
-          if (activity) {
-            this.deps.activities!.fail(activity.id, String(err).slice(0, 300));
+          try {
+            this.deps.store.appendAudit({ taskId: null, action: 'job.failed', detail: { job: name } });
+            this.deps.store.setSetting(`job.lastError.${name}`, String(err).slice(0, 300));
+            if (activity) this.deps.activities!.fail(activity.id, String(err).slice(0, 300));
+          } catch (recordErr) {
+            this.deps.log.error({ job: name, err: recordErr }, 'could not record a job failure');
           }
         }
       })();
-    });
+    }).then((ran) => {
+      if (!ran) this.deps.log.warn({ job: name }, 'still running from its last firing; this one skipped');
+    }).catch((err: unknown) => {
+      // Only the pause check and the activity start can land here.
+      this.deps.log.error({ job: name, err }, 'scheduled job could not start');
+    }));
     this.jobs.push({ name, expression: effective, description, cron, run, custom });
   }
 
@@ -266,6 +280,7 @@ export class Scheduler {
     const job = this.jobs.find((j) => j.name === name);
     if (!job) return false;
 
+    if (this.inFlight.busy(name)) throw new Error(`"${name}" is already running. It can run again once it finishes.`);
     this.deps.store.appendAudit({ taskId: null, action: 'job.ran', detail: { job: name, by: 'owner' } });
 
     /**
@@ -276,7 +291,8 @@ export class Scheduler {
      * watches" and "Checks watched pages for changes (watches)", both done, one
      * run. The steps go to the caller's card through `report` instead.
      */
-    await job.run((text) => report?.(text));
+    const ran = await this.inFlight.run(name, () => job.run((text) => report?.(text)));
+    if (!ran) throw new Error(`"${name}" is already running. It can run again once it finishes.`);
     return true;
   }
 
@@ -353,6 +369,14 @@ export class Scheduler {
             // Not awaited into the failure path: a fallback that also throws
             // must not replace the original error with its own.
             await this.runNow(fallback).catch(() => {});
+          }
+          // A one-off is a moment (D-60), and it is registered on a minute
+          // cron once due: left enabled after failing, it failed again every
+          // minute until a restart. It is over either way; the policy above
+          // has already said so.
+          if (job.runAt) {
+            deps.jobBook!.setEnabled(job.name, false);
+            this.syncCustomJobs();
           }
           throw err;
         }
