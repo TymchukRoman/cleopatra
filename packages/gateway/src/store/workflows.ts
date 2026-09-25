@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { WorkflowRun } from '@cleo/shared';
+import type { WorkflowRun, RunPlan } from '@cleo/shared';
 
 /**
  * The workflow tables (D-149, spec §4).
@@ -40,8 +40,12 @@ function rowToRun(r: Record<string, unknown>): WorkflowRun {
     pausedMs: Number(r['paused_ms'] ?? 0),
     startedAt: String(r['started_at']),
     endedAt: (r['ended_at'] as string | null) ?? null,
+    plan: typeof r['plan'] === 'string' && r['plan'] ? JSON.parse(r['plan']) as RunPlan : null,
   };
 }
+
+/** How many saves of one workflow are kept. */
+const VERSIONS_KEPT = 30;
 
 function rowToGrant(r: Record<string, unknown>): GrantRow {
   return {
@@ -67,7 +71,22 @@ export class WorkflowStore {
       name: input.name, spec: input.spec, version: (existing?.version ?? 0) + 1,
       source: input.source, createdAt: existing?.createdAt ?? at, updatedAt: at,
     });
-    return this.get(input.name)!;
+    const saved = this.get(input.name)!;
+    // History (round 2): every save, the last thirty per workflow.
+    this.db.prepare('INSERT OR REPLACE INTO workflow_versions (name, version, spec, source, saved_at) VALUES (?, ?, ?, ?, ?)')
+      .run(saved.name, saved.version, saved.spec, saved.source, at);
+    this.db.prepare('DELETE FROM workflow_versions WHERE name = ? AND version <= ?').run(saved.name, saved.version - VERSIONS_KEPT);
+    return saved;
+  }
+
+  listVersions(name: string): { version: number; source: string; savedAt: string }[] {
+    return (this.db.prepare('SELECT version, source, saved_at FROM workflow_versions WHERE name = ? ORDER BY version DESC').all(name) as Record<string, unknown>[])
+      .map((r) => ({ version: Number(r['version']), source: String(r['source']), savedAt: String(r['saved_at']) }));
+  }
+
+  getVersion(name: string, version: number): { version: number; spec: string; source: string; savedAt: string } | null {
+    const r = this.db.prepare('SELECT * FROM workflow_versions WHERE name = ? AND version = ?').get(name, version) as Record<string, unknown> | undefined;
+    return r ? { version: Number(r['version']), spec: String(r['spec']), source: String(r['source']), savedAt: String(r['saved_at']) } : null;
   }
 
   get(name: string): WorkflowRow | null {
@@ -86,6 +105,7 @@ export class WorkflowStore {
       for (const id of ids) this.forgetSessions(id);
       this.db.prepare('DELETE FROM workflow_runs WHERE name = ?').run(name);
       this.db.prepare('DELETE FROM workflow_grants WHERE workflow = ?').run(name);
+      this.db.prepare('DELETE FROM workflow_versions WHERE name = ?').run(name);
       return this.db.prepare('DELETE FROM workflows WHERE name = ?').run(name).changes > 0;
     })();
   }
@@ -94,10 +114,10 @@ export class WorkflowStore {
     this.db.prepare(`
       INSERT INTO workflow_runs (
         id, name, version, trigger, args, status, nodes, error,
-        awaiting_node, awaiting_approval_id, paused_ms, started_at, ended_at
+        awaiting_node, awaiting_approval_id, paused_ms, started_at, ended_at, plan
       ) VALUES (
         @id, @name, @version, @trigger, @args, @status, @nodes, @error,
-        @awaitingNode, @awaitingApprovalId, @pausedMs, @startedAt, @endedAt
+        @awaitingNode, @awaitingApprovalId, @pausedMs, @startedAt, @endedAt, @plan
       )
       ON CONFLICT(id) DO UPDATE SET
         status = excluded.status, nodes = excluded.nodes, error = excluded.error,
@@ -108,6 +128,7 @@ export class WorkflowStore {
       args: JSON.stringify(run.args), status: run.status, nodes: JSON.stringify(run.nodes),
       error: run.error, awaitingNode: run.awaitingNode, awaitingApprovalId: run.awaitingApprovalId,
       pausedMs: run.pausedMs, startedAt: run.startedAt, endedAt: run.endedAt,
+      plan: run.plan ? JSON.stringify(run.plan) : null,
     });
   }
 

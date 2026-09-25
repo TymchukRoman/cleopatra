@@ -132,6 +132,8 @@ cleo workflow put <file.json>      save (create or replace); reports problems by
 cleo workflow validate <file.json> check without saving
 cleo workflow rm <name>            delete it, its runs and its schedule
 cleo workflow runs <name> [--last N]
+cleo workflow versions <name>      the saves kept, newest first
+cleo workflow restore <name> <n>   save version n again as the newest
 cleo workflow schema               the JSON schema, for authoring`);
   return EXIT.usage;
 }
@@ -189,10 +191,32 @@ export async function workflowCommand(argv: string[], client: ClientLike, io: Io
       }
       case 'runs': {
         if (!target) return workflowUsage(io);
-        const last = Number(argv[argv.indexOf('--last') + 1]) || 10;
+        const at = argv.indexOf('--last');
+        const last = at >= 0 ? Number(argv[at + 1]) || 10 : 10;
         const { runs } = await client.request<{ runs: WorkflowRun[] }>('GET', `/api/workflows/${target}/runs`);
         for (const r of runs.slice(0, last)) io.print(`${r.startedAt}  ${r.status.padEnd(18)} ${r.id}${r.error ? `  ${r.error}` : ''}`);
         return 0;
+      }
+      case 'versions': {
+        if (!target) return workflowUsage(io);
+        const { versions } = await client.request<{ versions: { version: number; source: string; savedAt: string }[] }>('GET', `/api/workflows/${target}/versions`);
+        for (const v of versions) io.print(`v${String(v.version).padEnd(4)} ${v.savedAt}  from ${v.source}`);
+        return 0;
+      }
+      case 'restore': {
+        const version = Number(argv[2]);
+        if (!target || !Number.isInteger(version) || version < 1) return workflowUsage(io);
+        try {
+          const out = await client.request<{ version: number; approvals: { payload: { node?: string } }[] }>('POST', `/api/workflows/${target}/versions/${version}/restore`);
+          io.print(`✓ restored ${target} version ${version} as version ${out.version}`);
+          const nodes = out.approvals.map((a) => a.payload.node ?? '?');
+          if (nodes.length > 0) io.print(`${nodes.length} step${nodes.length === 1 ? '' : 's'} need${nodes.length === 1 ? 's' : ''} your approval again: ${nodes.join(', ')}.`);
+          return 0;
+        } catch (err) {
+          const r = refusal(err);
+          if (r.problems) { io.warn(r.message); printProblems(io, r.problems); return 1; }
+          throw err;
+        }
       }
       default: return workflowUsage(io);
     }

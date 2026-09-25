@@ -108,3 +108,32 @@ describe('what a pruned run leaves behind (review minors)', () => {
     expect(store.latestSession('workflow:r1:ask')).toBeNull();
   });
 });
+
+describe('versions (round 2)', () => {
+  it('every save is kept as a version, newest first, and a version can be read back', () => {
+    store.workflows.put({ name: 'demo', spec: '{"v":1}', source: 'ui' });
+    store.workflows.put({ name: 'demo', spec: '{"v":2}', source: 'chat' });
+    const versions = store.workflows.listVersions('demo');
+    expect(versions.map((v) => [v.version, v.source])).toEqual([[2, 'chat'], [1, 'ui']]);
+    expect(store.workflows.getVersion('demo', 1)?.spec).toBe('{"v":1}');
+    expect(store.workflows.getVersion('demo', 9)).toBeNull();
+  });
+
+  it('keeps the last thirty, and removing the workflow removes its history', () => {
+    for (let i = 1; i <= 35; i += 1) store.workflows.put({ name: 'demo', spec: `{"v":${i}}`, source: 'ui' });
+    const versions = store.workflows.listVersions('demo');
+    expect(versions).toHaveLength(30);
+    expect(versions.at(-1)?.version).toBe(6);
+    store.workflows.remove('demo');
+    expect(store.workflows.listVersions('demo')).toEqual([]);
+  });
+
+  it('a run keeps its plan: up to a node, or again from one', () => {
+    store.workflows.putRun({ ...run('r1', 'demo'), plan: { stopAfter: 'b' } });
+    store.workflows.putRun({ ...run('r2', 'demo'), plan: { from: 'c', rerunOf: 'r1' } });
+    expect(store.workflows.getRun('r1')?.plan).toEqual({ stopAfter: 'b' });
+    expect(store.workflows.getRun('r2')?.plan).toEqual({ from: 'c', rerunOf: 'r1' });
+    store.workflows.putRun(run('r3', 'demo'));
+    expect(store.workflows.getRun('r3')?.plan ?? null).toBeNull();
+  });
+});

@@ -159,5 +159,5 @@ npm run build         # tsc --build
 npm run capture       # re-capture stream-json fixtures (costs quota)
 npm run cleo -- run "prompt"   # drive the runner directly
 cleo run <workflow> --input value   # run one of your workflows through the running gateway (D-149)
-cleo workflow list|show|put|validate|rm|runs|schema
+cleo workflow list|show|put|validate|rm|runs|versions|restore|schema
 ```

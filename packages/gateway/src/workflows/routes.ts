@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Workflow, WORKFLOW_TEMPLATES, WORKFLOW_NAME, validateWorkflow } from '@cleo/shared';
 import type { WorkflowStore } from '../store/workflows.js';
 import type { WorkflowBook } from './book.js';
-import { WorkflowEngine, checkArgs } from './engine.js';
+import { WorkflowEngine, checkArgs, RunProblem } from './engine.js';
 
 /**
  * The workflow routes (spec §5), registered from `gateway.ts` in one line.
@@ -25,6 +25,7 @@ export interface WorkflowRouteDeps {
 const RunBody = z.object({
   args: z.record(z.string(), z.unknown()).optional(),
   trigger: z.unknown().optional(),
+  stopAfter: z.string().max(40).optional(),
 }).passthrough();
 
 /**
@@ -95,6 +96,29 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     return { ok: true };
   });
 
+  /* ── history (round 2) ── */
+  app.get('/api/workflows/:name/versions', async (req, reply) => {
+    const { name } = req.params as { name: string };
+    if (!store.get(name)) return reply.code(404).send({ error: 'No workflow by that name.' });
+    return { versions: book.versions(name) };
+  });
+
+  app.get('/api/workflows/:name/versions/:version', async (req, reply) => {
+    const { name, version } = req.params as { name: string; version: string };
+    const found = book.version(name, Number(version));
+    if (!found) return reply.code(404).send({ error: 'No save by that number.' });
+    return found;
+  });
+
+  app.post('/api/workflows/:name/versions/:version/restore', async (req, reply) => {
+    const { name, version } = req.params as { name: string; version: string };
+    const out = book.restore(name, Number(version));
+    if (!out) return reply.code(404).send({ error: 'No save by that number.' });
+    if (!out.ok) return reply.code(400).send({ error: 'That save no longer validates.', problems: out.problems });
+    for (const approval of out.approvals) void deps.approvalFlow.deliver(approval.id);
+    return { workflow: out.workflow, version: out.version, approvals: out.approvals, grants: out.grants };
+  });
+
   app.post('/api/workflows/:name/run', async (req, reply) => {
     const { name } = req.params as { name: string };
     const stored = book.get(name);
@@ -106,7 +130,12 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     const bound = checkArgs(stored.workflow, args);
     if (!bound.ok) return reply.code(400).send({ error: 'Some inputs are missing.', fields: bound.fields });
     const trigger = body.data.trigger === 'cli' ? 'cli' : body.data.trigger === 'chat' ? 'chat' : 'ui';
-    const started = engine.start({ workflow: stored.workflow, version: stored.version, args: bound.args, trigger });
+    // Up to a node (round 2): the node must be one of this workflow.
+    const stopAfter = typeof body.data.stopAfter === 'string' ? body.data.stopAfter : undefined;
+    if (stopAfter !== undefined && !stored.workflow.nodes.some((n) => n.id === stopAfter && n.kind !== 'start')) {
+      return reply.code(400).send({ error: `There is no node "${stopAfter}" to run up to.`, fields: {} });
+    }
+    const started = engine.start({ workflow: stored.workflow, version: stored.version, args: bound.args, trigger, ...(stopAfter ? { plan: { stopAfter } } : {}) });
     void started.settled;
     return reply.code(202).send({ run: started.run, activityId: `workflow-run:${started.run.id}` });
   });
@@ -131,6 +160,25 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     if (!run || !result) return reply.code(404).send({ error: 'No such node result.' });
     const full = join(deps.runsDir, id, `${node}.output.txt`);
     return { output: existsSync(full) ? readFileSync(full, 'utf8') : result.output, file: result.file };
+  });
+
+  /** Again from a node of a finished run (round 2). */
+  app.post('/api/workflow-runs/:id/rerun', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const from = (req.body as { from?: unknown } | undefined)?.from;
+    const old = store.getRun(id);
+    if (!old) return reply.code(404).send({ error: 'No run by that id.' });
+    const stored = book.get(old.name);
+    if (!stored) return reply.code(404).send({ error: 'That workflow no longer exists.' });
+    if (typeof from !== 'string') return reply.code(400).send({ error: 'Say which node to run again from.' });
+    try {
+      const started = engine.rerun(id, from, stored.workflow, stored.version);
+      void started.settled;
+      return reply.code(202).send({ run: started.run, activityId: `workflow-run:${started.run.id}` });
+    } catch (err) {
+      if (err instanceof RunProblem) return reply.code(409).send({ error: err.message });
+      throw err;
+    }
   });
 
   app.post('/api/workflow-runs/:id/stop', async (req, reply) => {

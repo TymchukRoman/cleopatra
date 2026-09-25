@@ -1160,6 +1160,8 @@ export interface NodeResultView {
   ok: boolean; skipped: boolean; output: string; number: number | null; exitCode: number | null; file: string | null;
   untrusted: boolean; port: string | null; error: string | null; startedAt: string; endedAt: string;
   count?: number; outputs?: string[]; numbers?: number[]; lastIteration?: Record<string, NodeResultView>;
+  /** Tries taken, when a node with retries took more than one. */
+  attempts?: number;
 }
 export interface RunView {
   id: string; name: string; version: number; trigger: string; args: Record<string, string>;
@@ -1168,6 +1170,8 @@ export interface RunView {
   awaitingNode: string | null; awaitingApprovalId: string | null; pausedMs: number; startedAt: string; endedAt: string | null;
   /** The node a live run is on; only the single-run route carries it. */
   currentNode?: string | null;
+  /** Up to a node, or again from one. */
+  plan?: { stopAfter?: string; from?: string; rerunOf?: string } | null;
 }
 export interface StoredWorkflowView {
   workflow: import('@cleo/shared').Workflow; version: number; source: string; createdAt: string; updatedAt: string;
@@ -1183,7 +1187,14 @@ export const workflows = {
       `/api/workflows/${name}`, { method: 'PUT', body: JSON.stringify({ spec, source: 'ui', ...(create ? { create: true } : {}) }) }),
   remove: (name: string) => json<{ ok: true }>(`/api/workflows/${name}`, { method: 'DELETE' }),
   validate: (spec: unknown) => json<{ problems: WorkflowProblem[]; approvalsNeeded: string[] }>('/api/workflows/validate', { method: 'POST', body: JSON.stringify({ spec }) }),
-  run: (name: string, args: Record<string, string>) => json<{ run: RunView; activityId: string }>(`/api/workflows/${name}/run`, { method: 'POST', body: JSON.stringify({ args }) }),
+  run: (name: string, args: Record<string, string>, opts: { stopAfter?: string } = {}) =>
+    json<{ run: RunView; activityId: string }>(`/api/workflows/${name}/run`, { method: 'POST', body: JSON.stringify({ args, ...opts }) }),
+  /** Again from a node of a finished run. */
+  rerun: (runId: string, from: string) => json<{ run: RunView; activityId: string }>(`/api/workflow-runs/${runId}/rerun`, { method: 'POST', body: JSON.stringify({ from }) }),
+  versions: (name: string) => json<{ versions: { version: number; source: string; savedAt: string }[] }>(`/api/workflows/${name}/versions`),
+  version: (name: string, version: number) => json<{ version: number; workflow: import('@cleo/shared').Workflow | null; problems: WorkflowProblem[] }>(`/api/workflows/${name}/versions/${version}`),
+  restore: (name: string, version: number) =>
+    json<{ workflow: import('@cleo/shared').Workflow; version: number; approvals: { id: string; payload: { node?: string } }[] }>(`/api/workflows/${name}/versions/${version}/restore`, { method: 'POST' }),
   runs: (name: string) => json<{ runs: RunView[] }>(`/api/workflows/${name}/runs`),
   getRun: (id: string) => json<{ run: RunView }>(`/api/workflow-runs/${id}`),
   stop: (id: string) => json<{ ok: true }>(`/api/workflow-runs/${id}/stop`, { method: 'POST' }),

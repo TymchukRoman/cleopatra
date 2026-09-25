@@ -14,6 +14,7 @@ import { NodePanel, type FieldProblem } from '../workflows/NodePanel.js';
 import { Outline } from '../workflows/Outline.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 import { RunsDrawer } from '../workflows/RunsDrawer.js';
+import { HistoryDrawer, type VersionView } from '../workflows/HistoryDrawer.js';
 import { KIND_INFO, defaultParams, idFromLabel } from '../workflows/model.js';
 
 /**
@@ -97,6 +98,9 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   const [runs, setRuns] = useState<RunView[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [stopAfter, setStopAfter] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [versions, setVersions] = useState<VersionView[]>([]);
   const feed = useActivities();
 
   useEffect(() => {
@@ -212,18 +216,81 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   async function run(): Promise<void> {
     // One click, one run: a double-click must not start the host twice.
     if (!draft || starting) return;
+    // A run uses the saved workflow; running it while the canvas shows
+    // something else would report results for nodes that are not on screen.
+    if (dirty) { setNote('Save your changes first: a run uses the saved workflow.'); return; }
     setStarting(true);
     setFieldProblems({});
     try {
       const args: Record<string, string> = { ...values };
       for (const [k, f] of Object.entries(files)) args[k] = await readFile(f);
-      const { run: started } = await api.run(draft.name, args);
-      setRuns((rs) => [started, ...rs]); setRunId(started.id); setShowRun(false); setShowRuns(true);
+      const { run: started } = await api.run(draft.name, args, stopAfter ? { stopAfter } : {});
+      setRuns((rs) => [started, ...rs]); setRunId(started.id); setShowRun(false); setShowRuns(true); setStopAfter(null);
     } catch (err) {
       if (err instanceof FieldErrors) setFieldProblems(err.fields);
       else setNote(err instanceof Error ? err.message : String(err));
     } finally {
       setStarting(false);
+    }
+  }
+
+  /** n8n's "execute step": this node and what it needs, asking for inputs first when there are any. */
+  function runUpTo(nodeId: string): void {
+    if (!draft) return;
+    if (dirty) { setNote('Save your changes first: a run uses the saved workflow.'); return; }
+    setStopAfter(nodeId);
+    if (draft.inputs.length > 0) setShowRun(true);
+    else void runUpToNow(nodeId);
+  }
+  async function runUpToNow(nodeId: string): Promise<void> {
+    if (!draft || starting) return;
+    setStarting(true);
+    try {
+      const { run: started } = await api.run(draft.name, {}, { stopAfter: nodeId });
+      setRuns((rs) => [started, ...rs]); setRunId(started.id); setShowRuns(true);
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStarting(false); setStopAfter(null);
+    }
+  }
+
+  async function retryFrom(runId: string, nodeId: string): Promise<void> {
+    try {
+      const { run: started } = await api.rerun(runId, nodeId);
+      setRuns((rs) => [started, ...rs]); setRunId(started.id);
+    } catch (err) {
+      setNote(`Could not run it again: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function openHistory(): Promise<void> {
+    if (!draft || isNew) return;
+    setShowHistory((s) => !s);
+    try { setVersions((await api.versions(draft.name)).versions); }
+    catch (err) { setNote(`Could not load the history: ${err instanceof Error ? err.message : String(err)}`); }
+  }
+  async function lookAt(version: number): Promise<void> {
+    if (!draft) return;
+    try {
+      const found = await api.version(draft.name, version);
+      if (!found.workflow) { setNote(`Version ${version} no longer validates, so it cannot be opened here.`); return; }
+      change(found.workflow);
+      setNote(`Showing version ${version}. Save to keep it; reload to go back to the current one.`);
+    } catch (err) { setNote(err instanceof Error ? err.message : String(err)); }
+  }
+  async function restoreVersion(version: number): Promise<void> {
+    if (!draft) return;
+    if (!window.confirm(`Save version ${version} again as the newest? The current one stays in the history.`)) return;
+    try {
+      const out = await api.restore(draft.name, version);
+      const asks = out.approvals.map((a) => a.payload.node ?? '?');
+      setNote(`Restored version ${version} as version ${out.version}.${asks.length > 0 ? ` ${asks.join(', ')} need${asks.length === 1 ? 's' : ''} your approval again.` : ''}`);
+      stored.reload();
+      setVersions((await api.versions(draft.name)).versions);
+    } catch (err) {
+      if (err instanceof WorkflowProblems) setServerProblems(err.problems);
+      setNote(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -238,6 +305,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           {grants.refused.length > 0 && <Meta tone="danger">refused: {grants.refused.join(', ')}</Meta>}
           <IconAction label="Run" icon={Icon.refresh({ size: 16 })} disabled={!canRun || starting} onSelect={() => (draft.inputs.length > 0 ? setShowRun(true) : void run())} />
           <IconAction label="Runs" icon={Icon.clock({ size: 16 })} onSelect={() => setShowRuns((s) => !s)} on={showRuns} />
+          {!isNew && <IconAction label="History" icon={Icon.logs({ size: 16 })} onSelect={() => void openHistory()} on={showHistory} />}
           <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" disabled={saving || !live?.ok} onClick={() => void save()}>{saving ? 'Saving…' : 'Save'}</button>
         </PageHead>
         <div className="wf-palette" role="toolbar" aria-label="Add a node">
@@ -267,7 +335,8 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
       {node ? (
         <NodePanel workflow={draft} node={node} problems={problems.byField[node.id] ?? []} endpoints={catalog.data.endpoints} tools={catalog.data.tools}
                    onChange={(next) => change({ ...draft, nodes: draft.nodes.map((n) => (n.id === next.id ? next : n)) })}
-                   onConnect={(port, to) => connect(node.id, port, to)} onDisconnect={(port, to) => disconnect(node.id, port, to)} onDelete={() => removeNode(node.id)} />
+                   onConnect={(port, to) => connect(node.id, port, to)} onDisconnect={(port, to) => disconnect(node.id, port, to)} onDelete={() => removeNode(node.id)}
+                   {...(canRun ? { onRunUntil: () => runUpTo(node.id) } : {})} />
       ) : (
         <aside className="wf-panel" aria-label="Nothing selected">
           <p className="wf-panel__sentence">Select a node to set it up. Inputs and the schedule live on Start.</p>
@@ -289,15 +358,19 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           <InputsForm inputs={draft.inputs} values={values} files={files} problems={fieldProblems}
                       onChange={(n, v) => setValues((s) => ({ ...s, [n]: v }))} onFile={(n, f) => setFiles((s) => ({ ...s, [n]: f }))} />
           <div className="wf-drawer__head">
-            <button type="button" className="clp-btn clp-btn--primary clp-btn--md" disabled={starting} onClick={() => void run()}>{starting ? 'Starting…' : 'Run'}</button>
-            <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" onClick={() => setShowRun(false)}>Cancel</button>
+            <button type="button" className="clp-btn clp-btn--primary clp-btn--md" disabled={starting} onClick={() => void run()}>{starting ? 'Starting…' : stopAfter ? `Run up to ${stopAfter}` : 'Run'}</button>
+            <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" onClick={() => { setShowRun(false); setStopAfter(null); }}>Cancel</button>
           </div>
         </div>
       )}
       {showRuns && (
         <RunsDrawer runs={runs} selected={currentRun} onSelect={setRunId}
                     onStop={(id) => void api.stop(id).then(() => loadRuns(), (err: unknown) => setNote(`Could not stop it: ${err instanceof Error ? err.message : String(err)}`))}
-                    onOutput={async (id, n) => (await api.output(id, n)).output} />
+                    onOutput={async (id, n) => (await api.output(id, n)).output}
+                    onRetryFrom={(id, n) => void retryFrom(id, n)} />
+      )}
+      {showHistory && (
+        <HistoryDrawer versions={versions} current={stored.data?.version ?? null} onLook={(v) => void lookAt(v)} onRestore={(v) => void restoreVersion(v)} />
       )}
     </section>
   );

@@ -155,3 +155,44 @@ describe('bodies are validated, not cast (review minors)', () => {
     expect(((await res.json()) as { error: string }).error).toBe('The name in the address and the name in the spec must agree.');
   });
 });
+
+describe('history and run plans (round 2)', () => {
+  it('lists the saves, reads one back, and restores it as a new save', async () => {
+    await session('PUT', '/api/workflows/demo', { spec: spec() });
+    await session('PUT', '/api/workflows/demo', { spec: spec({ description: 'Changed.' }) });
+    const list = await (await session('GET', '/api/workflows/demo/versions')).json() as { versions: { version: number }[] };
+    expect(list.versions.map((v) => v.version)).toEqual([2, 1]);
+    const first = await (await session('GET', '/api/workflows/demo/versions/1')).json() as { workflow: { description: string } };
+    expect(first.workflow.description).toBe('A demo.');
+    const restored = await session('POST', '/api/workflows/demo/versions/1/restore');
+    expect(restored.status).toBe(200);
+    expect(await restored.json()).toMatchObject({ version: 3, workflow: { description: 'A demo.' } });
+    expect((await session('GET', '/api/workflows/demo/versions/9')).status).toBe(404);
+  });
+
+  it('runs up to a node, and refuses a node that is not in the workflow', async () => {
+    await session('PUT', '/api/workflows/demo', { spec: spec() });
+    const started = await session('POST', '/api/workflows/demo/run', { args: {}, stopAfter: 'say' });
+    expect(started.status).toBe(202);
+    expect(((await started.json()) as { run: { plan: unknown } }).run.plan).toEqual({ stopAfter: 'say' });
+    const bad = await session('POST', '/api/workflows/demo/run', { args: {}, stopAfter: 'ghost' });
+    expect(bad.status).toBe(400);
+  });
+
+  it('runs again from a node of a finished run, and says why when it cannot', async () => {
+    await session('PUT', '/api/workflows/demo', { spec: spec() });
+    const { run } = await (await session('POST', '/api/workflows/demo/run', { args: {} })).json() as { run: { id: string } };
+    let status = 'running';
+    for (let i = 0; i < 50 && (status === 'running'); i += 1) {
+      await new Promise((r) => setTimeout(r, 100));
+      status = ((await (await session('GET', `/api/workflow-runs/${run.id}`)).json()) as { run: { status: string } }).run.status;
+    }
+    const again = await session('POST', `/api/workflow-runs/${run.id}/rerun`, { from: 'say' });
+    expect(again.status).toBe(202);
+    expect(((await again.json()) as { run: { plan: unknown } }).run.plan).toEqual({ from: 'say', rerunOf: run.id });
+    await session('PUT', '/api/workflows/demo', { spec: spec({ description: 'Newer.' }) });
+    const stale = await session('POST', `/api/workflow-runs/${run.id}/rerun`, { from: 'say' });
+    expect(stale.status).toBe(409);
+    expect(((await stale.json()) as { error: string }).error).toBe('The workflow was saved since this run. Run it again from the start.');
+  });
+});

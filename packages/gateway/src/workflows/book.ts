@@ -205,6 +205,34 @@ export class WorkflowBook {
     });
   }
 
+  /** Every kept save of one workflow, newest first (round 2). */
+  versions(name: string): { version: number; source: string; savedAt: string }[] {
+    return this.deps.store.listVersions(name);
+  }
+
+  /** One kept save, parsed when it still validates; null when there is no such save. */
+  version(name: string, version: number): { version: number; source: string; savedAt: string; workflow: Workflow | null; problems: Problem[] } | null {
+    const row = this.deps.store.getVersion(name, version);
+    if (!row) return null;
+    let raw: unknown = null;
+    try { raw = JSON.parse(row.spec); } catch { /* reported below */ }
+    const v = validateWorkflow(raw);
+    return { version: row.version, source: row.source, savedAt: row.savedAt, workflow: v.ok ? v.workflow : null, problems: v.problems };
+  }
+
+  /**
+   * An earlier save, saved again as the newest (round 2). Through `save`, so
+   * it is validated, bound and approved exactly like any other save: a script
+   * restored from last week asks again if its grant has since changed.
+   */
+  restore(name: string, version: number): SaveResult | null {
+    const row = this.deps.store.getVersion(name, version);
+    if (!row) return null;
+    let raw: unknown;
+    try { raw = JSON.parse(row.spec); } catch { return { ok: false, problems: [{ node: null, field: null, message: 'That save is not JSON.' }] }; }
+    return this.save(raw, 'ui');
+  }
+
   /** Why a stored workflow does not validate: null when there is none by that name, [] when it is fine. */
   problemsWith(name: string): Problem[] | null {
     const row = this.deps.store.get(name);

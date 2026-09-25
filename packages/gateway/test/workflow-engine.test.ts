@@ -414,3 +414,48 @@ describe('repeat bounds from an input (round 2)', () => {
     expect(done.error).toBe('"Loop" needs a whole number from 1 to 1000 for "times"; the input "n" was 2.5.');
   });
 });
+
+describe('run up to a node (round 2)', () => {
+  it('runs the node and what it needs, and nothing after or beside it', async () => {
+    const w = wf([start, shell('a'), shell('b'), shell('c'), shell('d')], [edge('start', 'a'), edge('a', 'b'), edge('b', 'c'), edge('start', 'd')]);
+    const done = await engine().start({ workflow: w, version: 1, args: {}, trigger: 'ui', plan: { stopAfter: 'b' } }).settled;
+    expect(done.status).toBe('done');
+    expect(calls.map((c) => c.node)).toEqual(['a', 'b']);
+    expect(done.plan).toEqual({ stopAfter: 'b' });
+  });
+
+  it('a node inside a repeat runs the whole repeat', async () => {
+    const rep = { id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params: { times: 2 } };
+    const w = wf([start, rep, shell('body'), shell('after')], [edge('start', 'loop'), edge('loop', 'body', 'each'), edge('loop', 'after', 'done')]);
+    const done = await engine().start({ workflow: w, version: 1, args: {}, trigger: 'ui', plan: { stopAfter: 'body' } }).settled;
+    expect(done.nodes['loop']?.count).toBe(2);
+    expect(done.nodes['after']).toBeUndefined();
+  });
+});
+
+describe('retry from a node (round 2)', () => {
+  it('keeps every result before the node and runs the node and what follows', async () => {
+    let broken = true;
+    const runner = fakeRunner((ctx, r) => (ctx.node.id === 'b' && broken ? { kind: 'ran', ok: false, output: '', error: 'down' } : { kind: 'ran', ok: true, output: r }));
+    const w = wf([start, shell('a', 'first'), shell('b', 'got {{ nodes.a.output }}'), shell('c')], [edge('start', 'a'), edge('a', 'b'), edge('b', 'c')]);
+    const e = engine({ shell: runner });
+    const failed = await e.start({ workflow: w, version: 3, args: {}, trigger: 'ui' }).settled;
+    expect(failed.status).toBe('failed');
+    broken = false; calls = [];
+    const again = await e.rerun(failed.id, 'b', w, 3).settled;
+    expect(again.status).toBe('done');
+    expect(calls.map((c) => c.node)).toEqual(['b', 'c']);
+    expect(calls[0]!.rendered).toBe('got first');
+    expect(again.nodes['a']?.output).toBe('first');
+    expect(again.plan).toEqual({ from: 'b', rerunOf: failed.id });
+  });
+
+  it('refuses when the workflow was saved since, or the run has not finished', async () => {
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const e = engine();
+    const done = await e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(() => e.rerun(done.id, 'a', w, 2)).toThrow('The workflow was saved since this run. Run it again from the start.');
+    store.workflows.putRun({ ...done, id: 'live', status: 'running' });
+    expect(() => e.rerun('live', 'a', w, 1)).toThrow('That run has not finished.');
+  });
+});

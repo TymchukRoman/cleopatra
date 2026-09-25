@@ -99,3 +99,18 @@ describe('round 2 fields', () => {
     expect(html).toContain('page = 2');
   });
 });
+
+describe('run up to here (round 2)', () => {
+  it('a node other than Start can be run up to', () => {
+    const html = renderToStaticMarkup(
+      <NodePanel workflow={base} node={base.nodes[1]!} problems={[]} endpoints={[]} tools={[]}
+        onChange={noop} onConnect={noop} onDisconnect={noop} onDelete={noop} onRunUntil={noop} />,
+    );
+    expect(html).toContain('Run up to here');
+    const start = renderToStaticMarkup(
+      <NodePanel workflow={base} node={base.nodes[0]!} problems={[]} endpoints={[]} tools={[]}
+        onChange={noop} onConnect={noop} onDisconnect={noop} onDelete={noop} onRunUntil={noop} />,
+    );
+    expect(start).not.toContain('Run up to here');
+  });
+});

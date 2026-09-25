@@ -55,3 +55,30 @@ describe('the creation entry', () => {
     expect(form.fields.map((f) => f.name)).toEqual(['name', 'description']);
   });
 });
+
+describe('round 2: retry, run up to, history', () => {
+  const failed: RunView = {
+    id: 'r2', name: 'demo', version: 1, trigger: 'ui', args: {}, status: 'failed',
+    nodes: {
+      a: { ok: true, skipped: false, output: 'x', number: null, exitCode: 0, file: null, untrusted: false, port: 'out', error: null, startedAt: '2026-09-25T10:00:00.000Z', endedAt: '2026-09-25T10:00:01.000Z' },
+      b: { ok: false, skipped: false, output: '', number: null, exitCode: 1, file: null, untrusted: false, port: 'out', error: 'down', startedAt: '2026-09-25T10:00:01.000Z', endedAt: '2026-09-25T10:00:02.000Z', attempts: 3 },
+    },
+    error: '"b" failed: down', awaitingNode: null, awaitingApprovalId: null, pausedMs: 0, startedAt: '2026-09-25T10:00:00.000Z', endedAt: '2026-09-25T10:00:02.000Z',
+    plan: { from: 'a', rerunOf: 'r1' },
+  };
+
+  it('a finished run offers "Retry from here" on its nodes, and says what it was asked to do', () => {
+    const html = renderToStaticMarkup(<RunsDrawer runs={[failed]} selected={failed} onSelect={noop} onStop={noop} onOutput={async () => ''} onRetryFrom={noop} />);
+    expect(html).toContain('Retry from here');
+    expect(html).toContain('again from a');
+    expect(html).toContain('3 tries');
+  });
+
+  it('the history lists every save with a way to look at it and to restore it', async () => {
+    const { HistoryDrawer } = await import('../src/workflows/HistoryDrawer.js');
+    const html = renderToStaticMarkup(<HistoryDrawer current={2} versions={[{ version: 2, source: 'chat', savedAt: '2026-09-26T10:00:00.000Z' }, { version: 1, source: 'ui', savedAt: '2026-09-25T10:00:00.000Z' }]} onLook={noop} onRestore={noop} />);
+    expect(html).toContain('v2');
+    expect(html).toContain('the current one');
+    expect(html).toContain('Restore');
+  });
+});

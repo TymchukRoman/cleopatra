@@ -1559,6 +1559,29 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE custom_jobs ADD COLUMN workflow_args TEXT;
     `,
   },
+  {
+    /**
+     * Workflow history and run plans (D-149, round 2).
+     *
+     * Every save is kept (the last thirty per workflow), so an edit that broke
+     * something can be undone from the screen; the current rows seed it. A run
+     * records its plan: up to a node, or again from one after a failure.
+     */
+    version: 61,
+    sql: `
+      CREATE TABLE workflow_versions (
+        name      TEXT NOT NULL,
+        version   INTEGER NOT NULL,
+        spec      TEXT NOT NULL,
+        source    TEXT NOT NULL,
+        saved_at  TEXT NOT NULL,
+        PRIMARY KEY (name, version)
+      );
+      INSERT INTO workflow_versions (name, version, spec, source, saved_at)
+        SELECT name, version, spec, source, updated_at FROM workflows;
+      ALTER TABLE workflow_runs ADD COLUMN plan TEXT;
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();

@@ -148,3 +148,28 @@ describe('file inputs from the CLI (final review, Important 3)', () => {
     expect(client.calls.some((c) => c.startsWith('POST'))).toBe(false);
   });
 });
+
+describe('history from the terminal (round 2)', () => {
+  it('versions lists the saves, restore brings one back as the newest', async () => {
+    const client = fakeClient({
+      'GET /api/workflows/demo/versions': () => ({ versions: [{ version: 2, source: 'chat', savedAt: '2026-09-26T10:00:00.000Z' }, { version: 1, source: 'ui', savedAt: '2026-09-25T10:00:00.000Z' }] }),
+      'POST /api/workflows/demo/versions/1/restore': () => ({ version: 3, approvals: [] }),
+    });
+    const o = io();
+    expect(await workflowCommand(['versions', 'demo'], client, o)).toBe(0);
+    expect(o.out.join('\n')).toContain('v2');
+    expect(o.out.join('\n')).toContain('chat');
+    expect(await workflowCommand(['restore', 'demo', '1'], client, o)).toBe(0);
+    expect(o.out.at(-1)).toBe('✓ restored demo version 1 as version 3');
+    expect(await workflowCommand(['restore', 'demo'], client, io())).toBe(2);
+  });
+
+  it('runs --last N shows N; without it, ten', async () => {
+    const runs = Array.from({ length: 15 }, (_, i) => ({ id: `r${i}`, status: 'done', startedAt: 't', error: null }));
+    const client = fakeClient({ 'GET /api/workflows/demo/runs': () => ({ runs }) });
+    const a = io(); await workflowCommand(['runs', 'demo', '--last', '3'], client, a);
+    expect(a.out).toHaveLength(3);
+    const b = io(); await workflowCommand(['runs', 'demo'], client, b);
+    expect(b.out).toHaveLength(10);
+  });
+});

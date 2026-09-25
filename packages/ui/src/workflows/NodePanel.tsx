@@ -113,7 +113,7 @@ function ConditionFields({ value, field, nodesAvailable, inputs, problems, onCha
   );
 }
 
-export function NodePanel({ workflow, node, problems, endpoints, tools, onChange, onConnect, onDisconnect, onDelete }: {
+export function NodePanel({ workflow, node, problems, endpoints, tools, onChange, onConnect, onDisconnect, onDelete, onRunUntil }: {
   workflow: Workflow;
   node: Node;
   problems: FieldProblem[];
@@ -123,6 +123,8 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
   onConnect: (port: string, to: string) => void;
   onDisconnect: (port: string, to: string) => void;
   onDelete: () => void;
+  /** Run this node and what it needs, nothing after (round 2). */
+  onRunUntil?: () => void;
 }): ReactElement {
   const refs = referencesFor(workflow, node.id);
   const params = node.params as Record<string, unknown>;
@@ -429,7 +431,13 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
       </fieldset>
 
       {node.kind !== 'start' && (
-        <button type="button" className="clp-btn clp-btn--danger clp-btn--sm wf-panel__delete" onClick={onDelete}>Delete this node</button>
+        <div className="wf-panel__actions">
+          {onRunUntil && (
+            <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" title="Runs this node and what it needs, nothing after it. The result appears under Runs."
+                    onClick={onRunUntil}>Run up to here</button>
+          )}
+          <button type="button" className="clp-btn clp-btn--danger clp-btn--sm wf-panel__delete" onClick={onDelete}>Delete this node</button>
+        </div>
       )}
     </aside>
   );

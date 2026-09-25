@@ -68,3 +68,4 @@
 
 @media (max-width: 1100px) { .wf-page { grid-template-columns: 1fr; } .wf-outline, .wf-panel { border: 0; padding: 0; } }
 .wf-bound { display: flex; gap: var(--sp-2); align-items: center; }
+.wf-panel__actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-2); }

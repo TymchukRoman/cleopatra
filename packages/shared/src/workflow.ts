@@ -820,6 +820,17 @@ export interface WorkflowRun {
   pausedMs: number;
   startedAt: string;
   endedAt: string | null;
+  /** Up to a node, or again from one (round 2); absent for an ordinary run. */
+  plan?: RunPlan | null;
+}
+
+/** What a run was asked to do beyond "everything, from the start". */
+export interface RunPlan {
+  /** Run this node and what it needs, nothing after (n8n's "execute step"). */
+  stopAfter?: string;
+  /** Run again from this node, keeping every earlier result of `rerunOf`. */
+  from?: string;
+  rerunOf?: string;
 }
 
 export function firstNumber(text: string): number | null {

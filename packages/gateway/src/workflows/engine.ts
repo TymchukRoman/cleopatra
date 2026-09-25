@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
 import {
-  type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition,
-  topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes, taintProblems,
+  type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition, type RunPlan,
+  topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes, taintProblems, ancestorsOf,
   firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES, REPEAT_BOUNDS, boundInput,
 } from '@cleo/shared';
 import { extractValue } from './extract.js';
@@ -63,7 +63,13 @@ export interface EngineDeps {
   timer?: (ms: number, fn: () => void) => () => void;
 }
 
-export interface StartInput { workflow: Workflow; version: number; args: Record<string, string>; trigger: RunTrigger }
+export interface StartInput {
+  workflow: Workflow; version: number; args: Record<string, string>; trigger: RunTrigger;
+  /** Up to a node, or again from one (round 2). */
+  plan?: RunPlan;
+  /** Results carried over from an earlier run; those nodes are not run again. */
+  seed?: Record<string, NodeResult>;
+}
 export interface Started { run: WorkflowRun; settled: Promise<WorkflowRun> }
 
 export class MissingReference extends Error {
@@ -150,9 +156,20 @@ export class WorkflowEngine {
 
   start(input: StartInput): Started {
     const id = randomUUID();
+    const runDir = join(this.deps.runsDir, id);
+    // A carried-over output longer than the row keeps goes into this run's
+    // own directory, where a later resume reads it back (rehydrated()).
+    if (input.seed) {
+      mkdirSync(runDir, { recursive: true });
+      for (const [node, r] of Object.entries(input.seed)) {
+        if (r.output.length > KEPT_OUTPUT_BYTES) writeFileSync(join(runDir, `${node}.output.txt`), r.output, 'utf8');
+      }
+    }
     const run: WorkflowRun = {
       id, name: input.workflow.name, version: input.version, trigger: input.trigger,
-      args: this.materialise(input.workflow, input.args, join(this.deps.runsDir, id)), status: 'running', nodes: {}, error: null,
+      args: this.materialise(input.workflow, input.args, runDir), status: 'running',
+      nodes: input.seed ? Object.fromEntries(Object.entries(input.seed).map(([k, r]) => [k, kept(r)])) : {}, error: null,
+      plan: input.plan ?? null,
       awaitingNode: null, awaitingApprovalId: null, pausedMs: 0,
       startedAt: new Date(this.now()).toISOString(), endedAt: null,
     };
@@ -163,6 +180,30 @@ export class WorkflowEngine {
   active(): string[] { return [...this.aborts.keys()]; }
 
   currentNode(runId: string): string | null { return this.current.get(runId) ?? null; }
+
+  /**
+   * Again from `from`, after a failure (round 2; n8n's "retry from here").
+   *
+   * Every result that does not depend on `from` is carried over, outputs in
+   * full; `from` and everything after it run again with the same arguments.
+   * Only for a finished run of the version saved now: a result from another
+   * version could feed a node that no longer expects it.
+   */
+  rerun(runId: string, from: string, workflow: Workflow, version: number, trigger: RunTrigger = 'ui'): Started {
+    const old = this.deps.store.getRun(runId);
+    if (!old) throw new RunProblem('There is no run by that id.');
+    if (old.status === 'running' || old.status === 'awaiting-approval') throw new RunProblem('That run has not finished.');
+    if (old.version !== version) throw new RunProblem('The workflow was saved since this run. Run it again from the start.');
+    if (!workflow.nodes.some((n) => n.id === from && n.kind !== 'start')) throw new RunProblem(`There is no node "${from}" to run again from.`);
+    const target = bodyOf(workflow).get(from) ?? from;
+    const redo = descendantsOf(workflow, target);
+    redo.add(target);
+    const oldDir = join(this.deps.runsDir, old.id);
+    const seed = Object.fromEntries(Object.entries(old.nodes)
+      .filter(([id]) => !redo.has(id))
+      .map(([id, r]) => [id, rehydrated(r, oldDir, id)]));
+    return this.start({ workflow, version, args: old.args, trigger, plan: { from: target, rerunOf: old.id }, seed });
+  }
 
   /**
    * A `file` input is base64 on the wire and a file under `<runDir>/inputs/`
@@ -281,8 +322,14 @@ export class WorkflowEngine {
       const taint = taintProblems(workflow);
       if (taint.length > 0) { settle('blocked', `A step would carry untrusted content onto this PC: ${taint[0]!.message}`); return run; }
 
+      // Up to a node: that node and what it needs, nothing after or beside it.
+      // A node inside a repeat means the whole repeat.
+      const stopAfter = run.plan?.stopAfter ? (state.enclosing.get(run.plan.stopAfter) ?? run.plan.stopAfter) : null;
+      const needed = stopAfter ? new Set([...(ancestorsOf(workflow).get(stopAfter) ?? []), stopAfter]) : null;
+
       for (const id of state.order) {
         if (state.enclosing.has(id) || results.has(id)) continue;
+        if (needed && !needed.has(id)) continue;
         this.checkClock(state);
         const node = state.nodes.get(id)!;
 
@@ -304,6 +351,7 @@ export class WorkflowEngine {
         if (!out.result.ok && !out.result.skipped && stopsOnError(node)) {
           settle('failed', `"${node.label}" failed: ${out.result.error ?? 'no detail'}`); return run;
         }
+        if (id === stopAfter) break;
       }
       settle('done', null);
     } catch (err) {
@@ -531,6 +579,16 @@ function rehydrated(r: NodeResult, runDir: string, id: string): NodeResult {
   if (r.output.length < KEPT_OUTPUT_BYTES) return r;
   const full = join(runDir, `${id}.output.txt`);
   return existsSync(full) ? { ...r, output: readFileSync(full, 'utf8') } : r;
+}
+
+/** Every node downstream of `id`, not including it. */
+function descendantsOf(w: Workflow, id: string): Set<string> {
+  const seen = new Set<string>();
+  const stack = [id];
+  while (stack.length > 0) {
+    for (const e of outgoing(w, stack.pop()!)) if (!seen.has(e.to)) { seen.add(e.to); stack.push(e.to); }
+  }
+  return seen;
 }
 
 /** What the row keeps: the first 8 KB of each output; the rest is in the run directory. */
