@@ -1,0 +1,208 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import pino from 'pino';
+import { validateWorkflow, type Workflow } from '@cleo/shared';
+import { Store } from '../src/store/store.js';
+import { ActivityBook } from '../src/activity/activity.js';
+import {
+  WorkflowEngine, checkArgs, type StepRunner, type StepOutcome, type StepContext, type RunnerKind,
+} from '../src/workflows/engine.js';
+
+let store: Store; let calls: { node: string; rendered: string }[]; let clock: number;
+const log = pino({ level: 'silent' });
+
+const start = { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } };
+const shell = (id: string, script = `echo ${id}`, extra: Record<string, unknown> = {}) =>
+  ({ id, kind: 'shell', label: id, position: { x: 0, y: 0 }, params: { language: 'cmd', script, ...extra } });
+const notify = (id: string, text: string) => ({ id, kind: 'notify', label: id, position: { x: 0, y: 0 }, params: { text } });
+const edge = (from: string, to: string, port = 'out') => ({ from, port, to });
+function wf(nodes: unknown[], edges: unknown[], extra: Record<string, unknown> = {}): Workflow {
+  const v = validateWorkflow({ name: 'demo', description: 'x', nodes, edges, ...extra });
+  if (!v.ok) throw new Error(v.problems.map((p) => `${p.node}: ${p.message}`).join(' | '));
+  return v.workflow!;
+}
+
+/** A runner that echoes the rendered script, or does what the test says. */
+function fakeRunner(behaviour: (ctx: StepContext, rendered: string) => StepOutcome | Promise<StepOutcome>): StepRunner {
+  return { async run(ctx) {
+    const node = ctx.node;
+    const template = node.kind === 'shell' ? node.params.script : node.kind === 'notify' ? node.params.text : '';
+    const rendered = ctx.render(template);
+    calls.push({ node: node.id, rendered });
+    return behaviour(ctx, rendered);
+  } };
+}
+const echo = (_ctx: StepContext, r: string): StepOutcome => ({ kind: 'ran', ok: true, output: r });
+
+function engine(behaviours: Partial<Record<RunnerKind, StepRunner>> = {}, opts: { activities?: ActivityBook } = {}): WorkflowEngine {
+  const fallback = fakeRunner(echo);
+  const runners = Object.fromEntries((['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact'] as RunnerKind[])
+    .map((k) => [k, behaviours[k] ?? fallback])) as Record<RunnerKind, StepRunner>;
+  return new WorkflowEngine({
+    store: store.workflows, runners, runsDir: mkdtempSync(join(tmpdir(), 'wf-runs-')), log,
+    ...(opts.activities ? { activities: opts.activities } : {}),
+    now: () => clock,
+    sleep: async (ms) => { clock += ms; },
+  });
+}
+
+beforeEach(() => { store = Store.open(':memory:'); calls = []; clock = 1_700_000_000_000; });
+
+describe('the walk', () => {
+  it('runs in order, renders inputs and earlier outputs, and finishes done', async () => {
+    const w = wf([start, shell('a', 'say {{ inputs.word }}'), notify('n', 'got {{ nodes.a.output }} at {{ workflow.name }}')],
+      [edge('start', 'a'), edge('a', 'n')], { inputs: [{ kind: 'text', name: 'word', label: 'Word' }] });
+    const { run, settled } = engine().start({ workflow: w, version: 1, args: { word: 'hi' }, trigger: 'ui' });
+    expect(run.status).toBe('running');
+    const done = await settled;
+    expect(done.status).toBe('done');
+    expect(calls.map((c) => c.rendered)).toEqual(['say hi', 'got say hi at demo']);
+    expect(store.workflows.getRun(run.id)?.nodes['n']?.output).toBe('got say hi at demo');
+  });
+
+  it('a diamond after an if runs the join once and skips the other branch', async () => {
+    const iff = { id: 'iff', kind: 'if', label: 'If', position: { x: 0, y: 0 }, params: { when: { check: 'contains', node: 'a', phrase: 'yes' } } };
+    const w = wf([start, shell('a', 'yes'), iff, shell('t'), shell('f'), shell('join')],
+      [edge('start', 'a'), edge('a', 'iff'), edge('iff', 't', 'true'), edge('iff', 'f', 'false'), edge('t', 'join'), edge('f', 'join')]);
+    const done = await engine().start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(calls.map((c) => c.node)).toEqual(['a', 't', 'join']);
+    expect(done.nodes['f']?.skipped).toBe(true);
+    expect(done.nodes['iff']?.port).toBe('true');
+  });
+
+  it('a failed node stops the run unless it says continue', async () => {
+    const fail = fakeRunner(() => ({ kind: 'ran', ok: false, output: '', error: 'boom' }));
+    const w = wf([start, shell('a'), shell('b')], [edge('start', 'a'), edge('a', 'b')]);
+    const stopped = await engine({ shell: fail }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(stopped.status).toBe('failed');
+    expect(stopped.error).toBe('"a" failed: boom');
+    expect(stopped.nodes['b']).toBeUndefined();
+
+    calls = [];
+    const w2 = wf([start, shell('a', 'x', { onError: 'continue' }), shell('b')], [edge('start', 'a'), edge('a', 'b')]);
+    const went = await engine({ shell: fakeRunner((ctx) => ctx.node.id === 'a' ? { kind: 'ran', ok: false, output: '', error: 'boom' } : { kind: 'ran', ok: true, output: 'fine' }) })
+      .start({ workflow: w2, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(went.status).toBe('done');
+    expect(calls.map((c) => c.node)).toEqual(['a', 'b']);
+  });
+
+  it('marks results untrusted from the static analysis, not from the runner', async () => {
+    const http = { id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'api' } };
+    const w = wf([start, http, notify('n', '{{ nodes.h.output }}')], [edge('start', 'h'), edge('h', 'n')]);
+    const done = await engine({ http: fakeRunner(() => ({ kind: 'ran', ok: true, output: 'page' })) }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.nodes['h']?.untrusted).toBe(true);
+    expect(done.nodes['n']?.untrusted).toBe(true);
+    expect(done.nodes['start']?.untrusted).toBe(false);
+  });
+});
+
+describe('repeat', () => {
+  const rep = (params: Record<string, unknown>) => ({ id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params });
+
+  it('runs the body N times and collects the outputs', async () => {
+    let n = 0;
+    const w = wf([start, rep({ times: 3 }), shell('body', 'sample'), notify('after', '{{ nodes.loop.count }}: {{ nodes.loop.outputs }}')],
+      [edge('start', 'loop'), edge('loop', 'body', 'each'), edge('loop', 'after', 'done')]);
+    const done = await engine({ shell: fakeRunner(() => ({ kind: 'ran', ok: true, output: String(++n * 10) })) })
+      .start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(done.nodes['loop']).toMatchObject({ count: 3, outputs: ['10', '20', '30'], numbers: [10, 20, 30], port: 'done' });
+    expect(calls.at(-1)?.rendered).toBe('3: 10\n20\n30');
+  });
+
+  it('stops early on until, and the interval subtracts the iteration\'s own duration (Review Focus 2)', async () => {
+    let n = 0;
+    const slow = fakeRunner(() => { clock += 7_000; return { kind: 'ran', ok: true, output: String(++n) }; });
+    const w = wf([start, rep({ times: 10, everySeconds: 10, until: { check: 'contains', node: 'body', phrase: '3' } }), shell('body')],
+      [edge('start', 'loop'), edge('loop', 'body', 'each')]);
+    const before = clock;
+    const done = await engine({ shell: slow }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.nodes['loop']?.count).toBe(3);
+    // Three iterations of 7s, two waits of 3s (10 − 7), none after the last.
+    expect(clock - before).toBe(3 * 7_000 + 2 * 3_000);
+  });
+
+  it('a body slower than the interval never waits, and forSeconds bounds it', async () => {
+    let n = 0;
+    const slower = fakeRunner(() => { clock += 15_000; return { kind: 'ran', ok: true, output: String(++n) }; });
+    const w = wf([start, rep({ forSeconds: 60, everySeconds: 10 }), shell('body')], [edge('start', 'loop'), edge('loop', 'body', 'each')]);
+    const before = clock;
+    const done = await engine({ shell: slower }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.nodes['loop']?.count).toBe(4);
+    expect(clock - before).toBe(4 * 15_000);
+  });
+
+  it('a body node that needs approval blocks the run with a sentence', async () => {
+    const asks = fakeRunner(() => ({ kind: 'awaiting-approval', approvalId: 'ap' }));
+    const w = wf([start, rep({ times: 2 }), shell('body')], [edge('start', 'loop'), edge('loop', 'body', 'each')]);
+    const done = await engine({ shell: asks }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('blocked');
+    expect(done.error).toContain('cannot wait');
+  });
+});
+
+describe('ceilings and stopping', () => {
+  it('fails on the wall clock, naming it', async () => {
+    const w = wf([start, shell('a'), shell('b')], [edge('start', 'a'), edge('a', 'b')], { limits: { wallClockMinutes: 1 } });
+    const slow = fakeRunner(() => { clock += 61_000; return { kind: 'ran', ok: true, output: '' }; });
+    const done = await engine({ shell: slow }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toBe('It ran longer than 1 minutes.');
+  });
+
+  it('stop settles the run as stopped', async () => {
+    let release: () => void = () => {};
+    const hang = fakeRunner(() => new Promise((resolve) => { release = () => resolve({ kind: 'ran', ok: true, output: '' }); }));
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const e = engine({ shell: hang });
+    const { run, settled } = e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(e.active()).toEqual([run.id]);
+    expect(e.stop(run.id)).toBe(true);
+    release();
+    expect((await settled).status).toBe('stopped');
+  });
+
+  it('parks a run awaiting approval, and a restart marks running runs failed', async () => {
+    const asks = fakeRunner(() => ({ kind: 'awaiting-approval', approvalId: 'ap1' }));
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const parked = await engine({ shell: asks }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(parked).toMatchObject({ status: 'awaiting-approval', awaitingNode: 'a', awaitingApprovalId: 'ap1' });
+
+    const stale = { ...parked, id: 'stale', status: 'running' as const };
+    store.workflows.putRun(stale);
+    expect(engine().failInterrupted()).toBe(1);
+    expect(store.workflows.getRun('stale')).toMatchObject({ status: 'failed', error: 'The gateway restarted while this was running.' });
+    expect(store.workflows.getRun(parked.id)?.status).toBe('awaiting-approval');
+  });
+
+  it('narrates each node to an activity card while it runs, and the card settles done', async () => {
+    const activities = new ActivityBook(store);
+    // Steps are the live narration and are cleared once the card has an
+    // outcome (D-50), so they are read off the announcements, not the row.
+    const narrated: string[] = [];
+    activities.subscribe((a) => { for (const s of a.steps) if (!narrated.includes(s.text)) narrated.push(s.text); });
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    await engine({}, { activities }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    const card = store.listActivities(5).find((a) => a.kind === 'workflow')!;
+    expect(card.state).toBe('done');
+    expect(narrated).toContain('a');
+  });
+});
+
+describe('checkArgs', () => {
+  it('fills defaults and names every missing required input', () => {
+    const w = wf([start], [], { inputs: [
+      { kind: 'text', name: 'a', label: 'A' }, { kind: 'text', name: 'b', label: 'B', default: 'x' },
+      { kind: 'number', name: 'c', label: 'C', optional: true }, { kind: 'select', name: 'd', label: 'D', options: ['p', 'q'] },
+    ] });
+    const bad = checkArgs(w, { d: 'z' });
+    expect(bad.ok).toBe(false);
+    expect(bad.fields).toEqual({ a: 'A is needed.', d: 'D must be one of: p, q.' });
+    const good = checkArgs(w, { a: '1', d: 'p' });
+    expect(good).toEqual({ ok: true, fields: {}, args: { a: '1', b: 'x', d: 'p' } });
+  });
+});

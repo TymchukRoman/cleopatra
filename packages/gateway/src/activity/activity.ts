@@ -26,14 +26,14 @@ export type ActivityKind =
   | 'tool.generate'
   | 'tool.run'
   | 'link.add'
-  | 'workflow'
   | 'backup'
-  | 'job';
+  | 'job'
+  /** A workflow run (D-149): one card, one step per node. */
+  | 'workflow';
 
 export interface StartInput {
   kind: ActivityKind;
   label: string;
-  projectId?: string | null;
   /**
    * The task this narrates, when there is one.
    *
@@ -92,7 +92,6 @@ export class ActivityBook {
       state: 'running',
       detail: null,
       ref: null,
-      projectId: input.projectId ?? null,
       steps: [],
       receipt: null,
       taskId: input.taskId ?? null,
@@ -161,7 +160,10 @@ export class ActivityBook {
    * can already say which model is thinking and why — and so a run that dies
    * without finishing still carries the reason it was routed where it was.
    */
-  routed(id: string, decision: { engine: string; model: string; effort: string; why: string }): void {
+  routed(
+    id: string,
+    decision: { engine: string; model: string; effort: string; why: string; profile?: string },
+  ): void {
     const row = this.store.getActivity(id);
     if (!row || row.state !== 'running') return;
 

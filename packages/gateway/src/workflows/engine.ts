@@ -1,0 +1,415 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Logger } from 'pino';
+import {
+  type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition,
+  topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes,
+  firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES,
+} from '@cleo/shared';
+import { validateValues, type ToolInput } from '../tools-creator/spec.js';
+import type { WorkflowStore } from '../store/workflows.js';
+import type { ActivityBook } from '../activity/activity.js';
+
+/**
+ * The workflow engine (D-149, spec §3).
+ *
+ * A graph walk. Nodes are visited in one deterministic order; a node runs when
+ * every incoming edge has settled and at least one fired; the rest is
+ * dispatch. Nothing here touches the host, the sandbox, a model or the
+ * network — every kind that does is a `StepRunner` handed in, and those go
+ * through the collaborators that already enforce tiers, audit and quota.
+ *
+ * Taint is decided once, statically, from the spec (`untrustedNodes`), and
+ * stamped on each result here. A runner has no say in it: a runner that
+ * could declare its own output trusted would be the boundary with a text box.
+ */
+
+export type StepOutcome =
+  | { kind: 'ran'; ok: boolean; output: string; exitCode?: number | null; file?: string | null; error?: string | null }
+  | { kind: 'awaiting-approval'; approvalId: string }
+  | { kind: 'blocked'; reason: string };
+
+export interface StepContext {
+  run: WorkflowRun;
+  workflow: Workflow;
+  node: Node;
+  /** Renders a template against inputs, earlier results and run facts. Throws `MissingReference`. */
+  render: (template: string) => string;
+  result: (nodeId: string) => NodeResult | undefined;
+  /** Per run, under `<state>/workflow-runs/<id>/`. Scripts and files land here. */
+  runDir: string;
+  signal: AbortSignal;
+  report: (text: string) => void;
+  /** Inside a repeat body a node cannot park the run; it blocks instead (§3.2). */
+  inRepeatBody: boolean;
+  /** The approval that licenses this node on a resume, or null. */
+  approvedBy: string | null;
+}
+
+export interface StepRunner { run(ctx: StepContext): Promise<StepOutcome> }
+export type RunnerKind = 'shell' | 'script' | 'tool' | 'prompt' | 'http' | 'notify' | 'artifact';
+
+export interface EngineDeps {
+  store: WorkflowStore;
+  runners: Record<RunnerKind, StepRunner>;
+  runsDir: string;
+  activities?: ActivityBook;
+  log: Logger;
+  now?: () => number;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+export interface StartInput { workflow: Workflow; version: number; args: Record<string, string>; trigger: RunTrigger }
+export interface Started { run: WorkflowRun; settled: Promise<WorkflowRun> }
+
+export class MissingReference extends Error {
+  constructor(refs: string[]) { super(`Nothing to put in ${refs.map((r) => `{{ ${r} }}`).join(', ')}.`); this.name = 'MissingReference'; }
+}
+export class RunStopped extends Error { constructor() { super('Stopped.'); this.name = 'RunStopped'; } }
+export class Ceiling extends Error { constructor(detail: string) { super(detail); this.name = 'Ceiling'; } }
+
+export function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new RunStopped()); return; }
+    const onAbort = (): void => { clearTimeout(timer); reject(new RunStopped()); };
+    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** The declared inputs in the shape the generated-tool validator reads. */
+function asToolInputs(workflow: Workflow): ToolInput[] {
+  return workflow.inputs.map((i): ToolInput => {
+    const optional = i.optional === true ? { optional: true } : {};
+    switch (i.kind) {
+      case 'select': return { kind: 'select', name: i.name, label: i.label, options: i.options ?? [], ...optional };
+      case 'file': return { kind: 'file', name: i.name, label: i.label, ...optional };
+      case 'number': return { kind: 'number', name: i.name, label: i.label, ...optional };
+      default: return { kind: 'text', name: i.name, label: i.label, ...optional };
+    }
+  });
+}
+
+/**
+ * Binds supplied values to the declared inputs: defaults filled, every problem
+ * keyed by field — the same validator generated tools use, so a form and a CLI
+ * are refused identically.
+ */
+export function checkArgs(workflow: Workflow, supplied: Record<string, string>): { ok: boolean; fields: Record<string, string>; args: Record<string, string> } {
+  const args: Record<string, string> = {};
+  for (const input of workflow.inputs) {
+    const value = supplied[input.name] ?? input.default;
+    if (value !== undefined && value !== '') args[input.name] = value;
+  }
+  const problems = validateValues({ inputs: asToolInputs(workflow) }, args);
+  return { ok: problems.ok, fields: problems.fields, args };
+}
+
+type Exec = { kind: 'result'; result: NodeResult } | { kind: 'awaiting'; approvalId: string } | { kind: 'blocked'; reason: string };
+interface View { get(id: string): NodeResult | undefined }
+
+interface WalkState {
+  run: WorkflowRun; workflow: Workflow; nodes: Map<string, Node>; order: string[];
+  bodies: Map<string, Set<string>>; enclosing: Map<string, string>; untrusted: Set<string>;
+  deadline: number; runDir: string; signal: AbortSignal; report: (text: string) => void;
+  iterations: number; resume: { node: string; approvedBy: string } | null;
+}
+
+function skipped(at: string): NodeResult {
+  return { ok: true, skipped: true, output: '', number: null, exitCode: null, file: null, untrusted: false, port: null, error: null, startedAt: at, endedAt: at };
+}
+
+function stopsOnError(node: Node): boolean {
+  return 'onError' in node.params ? node.params.onError === 'stop' : true;
+}
+
+export class WorkflowEngine {
+  private readonly aborts = new Map<string, AbortController>();
+  private readonly now: () => number;
+  private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+
+  constructor(private readonly deps: EngineDeps) {
+    this.now = deps.now ?? Date.now;
+    this.sleep = deps.sleep ?? defaultSleep;
+  }
+
+  start(input: StartInput): Started {
+    const run: WorkflowRun = {
+      id: randomUUID(), name: input.workflow.name, version: input.version, trigger: input.trigger,
+      args: input.args, status: 'running', nodes: {}, error: null,
+      awaitingNode: null, awaitingApprovalId: null, pausedMs: 0,
+      startedAt: new Date(this.now()).toISOString(), endedAt: null,
+    };
+    this.deps.store.putRun(run);
+    return { run, settled: this.walk(run, input.workflow, null) };
+  }
+
+  active(): string[] { return [...this.aborts.keys()]; }
+
+  stop(runId: string): boolean {
+    const abort = this.aborts.get(runId);
+    if (!abort) return false;
+    abort.abort();
+    return true;
+  }
+
+  /** Continues a parked run at the node that asked (§3.3). */
+  async resume(runId: string, workflow: Workflow, decision: { approved: boolean; approvalId: string; reason: string; pausedMs: number }): Promise<WorkflowRun> {
+    const run = this.deps.store.getRun(runId);
+    if (!run) throw new Error(`No run ${runId}.`);
+    if (run.status !== 'awaiting-approval' || !run.awaitingNode) return run;
+    const node = run.awaitingNode;
+    run.awaitingNode = null; run.awaitingApprovalId = null; run.pausedMs += decision.pausedMs;
+    if (!decision.approved) {
+      run.status = 'failed'; run.error = `"${workflow.nodes.find((n) => n.id === node)?.label ?? node}" was not approved: ${decision.reason}`;
+      run.endedAt = new Date(this.now()).toISOString();
+      this.deps.store.putRun(run);
+      return run;
+    }
+    run.status = 'running';
+    this.deps.store.putRun(run);
+    return this.walk(run, workflow, { node, approvedBy: decision.approvalId });
+  }
+
+  /** At boot: nothing survives a restart mid-run, and the row says so. */
+  failInterrupted(): number {
+    let n = 0;
+    for (const run of this.deps.store.runningRuns()) {
+      run.status = 'failed'; run.error = 'The gateway restarted while this was running.';
+      run.endedAt = new Date(this.now()).toISOString();
+      this.deps.store.putRun(run); n += 1;
+    }
+    return n;
+  }
+
+  private async walk(run: WorkflowRun, workflow: Workflow, resume: WalkState['resume']): Promise<WorkflowRun> {
+    const abort = new AbortController();
+    this.aborts.set(run.id, abort);
+    const activity = this.deps.activities?.start({ kind: 'workflow', label: `Workflow ${run.name}`, taskId: `workflow-run:${run.id}` });
+    const report = (text: string): void => { if (activity) this.deps.activities!.step(activity.id, text); };
+    const runDir = join(this.deps.runsDir, run.id);
+    mkdirSync(runDir, { recursive: true });
+
+    const state: WalkState = {
+      run, workflow, nodes: nodeMap(workflow), order: topologicalOrder(workflow) ?? [],
+      bodies: repeatBodies(workflow), enclosing: bodyOf(workflow), untrusted: untrustedNodes(workflow),
+      deadline: Date.parse(run.startedAt) + workflow.limits.wallClockMinutes * 60_000 + run.pausedMs,
+      runDir, signal: abort.signal, report, iterations: 0, resume,
+    };
+    const results = new Map<string, NodeResult>(Object.entries(run.nodes));
+    const view: View = { get: (id) => results.get(id) };
+    const persist = (): void => { run.nodes = Object.fromEntries([...results].map(([id, r]) => [id, kept(r)])); this.deps.store.putRun(run); };
+    const settle = (status: WorkflowRun['status'], error: string | null): void => {
+      run.status = status; run.error = error; run.endedAt = new Date(this.now()).toISOString(); persist();
+      if (!activity) return;
+      if (status === 'done') this.deps.activities!.finish(activity.id, { detail: 'Done.' });
+      else this.deps.activities!.fail(activity.id, error ?? status);
+    };
+
+    try {
+      for (const id of state.order) {
+        if (state.enclosing.has(id) || results.has(id)) continue;
+        this.checkClock(state);
+        const node = state.nodes.get(id)!;
+
+        if (node.kind !== 'start' && !this.fired(workflow, id, view)) { results.set(id, skipped(this.iso())); continue; }
+
+        report(node.label);
+        const approvedBy = resume && resume.node === id ? resume.approvedBy : null;
+        const out = await this.execute(node, view, state, false, approvedBy);
+
+        if (out.kind === 'awaiting') {
+          run.status = 'awaiting-approval'; run.awaitingNode = id; run.awaitingApprovalId = out.approvalId; persist();
+          if (activity) this.deps.activities!.finish(activity.id, { detail: 'Waiting for your approval.' });
+          return run;
+        }
+        if (out.kind === 'blocked') { settle('blocked', out.reason); return run; }
+
+        results.set(id, out.result); persist();
+        if (!out.result.ok && !out.result.skipped && stopsOnError(node)) {
+          settle('failed', `"${node.label}" failed: ${out.result.error ?? 'no detail'}`); return run;
+        }
+      }
+      settle('done', null);
+    } catch (err) {
+      if (err instanceof RunStopped || abort.signal.aborted) settle('stopped', 'Stopped by the owner.');
+      else {
+        settle('failed', err instanceof Error ? err.message : String(err));
+        if (!(err instanceof Ceiling) && !(err instanceof MissingReference)) this.deps.log.error({ err, run: run.id }, 'workflow run failed');
+      }
+    } finally {
+      this.aborts.delete(run.id);
+    }
+    return run;
+  }
+
+  private iso(): string { return new Date(this.now()).toISOString(); }
+
+  private checkClock(state: WalkState): void {
+    if (state.signal.aborted) throw new RunStopped();
+    if (this.now() > state.deadline) throw new Ceiling(`It ran longer than ${state.workflow.limits.wallClockMinutes} minutes.`);
+  }
+
+  /** At least one incoming edge fired. */
+  private fired(workflow: Workflow, id: string, view: View): boolean {
+    return incoming(workflow, id).some((e) => { const r = view.get(e.from); return r !== undefined && !r.skipped && r.port === e.port; });
+  }
+
+  private resolver(state: WalkState, view: View): (ref: string) => string | null {
+    return (ref) => {
+      if (ref === 'now') return this.iso();
+      if (ref === 'run.id') return state.run.id;
+      if (ref === 'run.startedAt') return state.run.startedAt;
+      if (ref === 'workflow.name') return state.workflow.name;
+      const p = ref.split('.');
+      if (p[0] === 'inputs' && p[1] !== undefined) return state.run.args[p[1]] ?? null;
+      if (p[0] === 'nodes' && p[1] !== undefined) {
+        const r = view.get(p[1]);
+        if (!r) return null;
+        switch (p[2]) {
+          case 'output': return r.output;
+          case 'number': return r.number === null ? '' : String(r.number);
+          case 'exitCode': return r.exitCode === null ? '' : String(r.exitCode);
+          case 'file': return r.file ?? '';
+          case 'outputs': return (r.outputs ?? []).join('\n');
+          case 'numbers': return (r.numbers ?? []).join(', ');
+          case 'count': return String(r.count ?? 0);
+          default: return null;
+        }
+      }
+      return null;
+    };
+  }
+
+  private evaluate(c: Condition, view: View, state: WalkState, render: (t: string) => string): boolean {
+    if (c.check === 'input') return (state.run.args[c.name] ?? '').trim() !== '';
+    const r = view.get(c.node);
+    if (!r || r.skipped) return false;
+    switch (c.check) {
+      case 'ok': return r.ok;
+      case 'failed': return !r.ok;
+      case 'contains': return r.output.toLowerCase().includes(render(c.phrase).toLowerCase());
+      case 'lacks': return !r.output.toLowerCase().includes(render(c.phrase).toLowerCase());
+      case 'above': return r.number !== null && r.number > c.value;
+      case 'below': return r.number !== null && r.number < c.value;
+      default: return false;
+    }
+  }
+
+  private async execute(node: Node, view: View, state: WalkState, inRepeatBody: boolean, approvedBy: string | null): Promise<Exec> {
+    const startedAt = this.iso();
+    const resolve = this.resolver(state, view);
+    const render = (template: string): string => {
+      const out = renderTemplate(template, resolve);
+      if (out.missing.length > 0) throw new MissingReference(out.missing);
+      return out.text;
+    };
+    const base = (partial: Partial<NodeResult>): NodeResult => ({
+      ok: true, skipped: false, output: '', number: null, exitCode: null, file: null,
+      untrusted: state.untrusted.has(node.id), port: 'out', error: null, startedAt, endedAt: this.iso(), ...partial,
+    });
+
+    switch (node.kind) {
+      case 'start': return { kind: 'result', result: base({}) };
+      case 'if': {
+        const yes = this.evaluate(node.params.when, view, state, render);
+        return { kind: 'result', result: base({ port: yes ? 'true' : 'false', output: yes ? 'true' : 'false' }) };
+      }
+      case 'wait': {
+        await this.sleep(Math.min(node.params.seconds * 1000, Math.max(0, state.deadline - this.now())), state.signal);
+        this.checkClock(state);
+        return { kind: 'result', result: base({}) };
+      }
+      case 'repeat': return this.repeat(node, view, state, render, base);
+      default: {
+        const runner = this.deps.runners[node.kind];
+        const outcome = await runner.run({
+          run: state.run, workflow: state.workflow, node, render, result: (id) => view.get(id),
+          runDir: state.runDir, signal: state.signal, report: state.report, inRepeatBody, approvedBy,
+        });
+        this.checkClock(state);
+        if (outcome.kind === 'awaiting-approval') return { kind: 'awaiting', approvalId: outcome.approvalId };
+        if (outcome.kind === 'blocked') return { kind: 'blocked', reason: outcome.reason };
+        if (outcome.output.length > MAX_OUTPUT_BYTES) {
+          return { kind: 'result', result: base({ ok: false, error: `It produced more than ${MAX_OUTPUT_BYTES / 1000} KB, which is more than a result should be.` }) };
+        }
+        if (outcome.output.length > KEPT_OUTPUT_BYTES) writeFileSync(join(state.runDir, `${node.id}.output.txt`), outcome.output, 'utf8');
+        return { kind: 'result', result: base({
+          ok: outcome.ok, output: outcome.output, number: firstNumber(outcome.output),
+          exitCode: outcome.exitCode ?? null, file: outcome.file ?? null, error: outcome.error ?? null,
+        }) };
+      }
+    }
+  }
+
+  private async repeat(node: Node & { kind: 'repeat' }, view: View, state: WalkState, render: (t: string) => string, base: (p: Partial<NodeResult>) => NodeResult): Promise<Exec> {
+    const p = node.params;
+    const body = state.bodies.get(node.id) ?? new Set<string>();
+    const bodyOrder = state.order.filter((id) => body.has(id));
+    const collect = p.collect ?? bodyOrder.find((id) => outgoing(state.workflow, id).length === 0) ?? null;
+    const outputs: string[] = []; const numbers: number[] = [];
+    let count = 0; let last: Record<string, NodeResult> = {};
+    const loopStart = this.now();
+    const limitTimes = p.times ?? Number.POSITIVE_INFINITY;
+    const limitMs = p.forSeconds !== undefined ? p.forSeconds * 1000 : Number.POSITIVE_INFINITY;
+
+    while (count < limitTimes && this.now() - loopStart < limitMs) {
+      if (state.iterations >= MAX_ITERATIONS) throw new Ceiling(`More than ${MAX_ITERATIONS} repeat iterations in one run.`);
+      this.checkClock(state);
+      const iterationStart = this.now();
+      const local = new Map<string, NodeResult>();
+      const partial: NodeResult = base({ count, outputs: [...outputs], numbers: [...numbers], port: 'each' });
+      const scoped: View = { get: (id) => local.get(id) ?? (id === node.id ? partial : view.get(id)) };
+
+      for (const id of bodyOrder) {
+        const bn = state.nodes.get(id)!;
+        const fired = incoming(state.workflow, id).some((e) => {
+          if (e.from === node.id) return e.port === 'each';
+          const r = scoped.get(e.from); return r !== undefined && !r.skipped && r.port === e.port;
+        });
+        if (!fired) { local.set(id, skipped(this.iso())); continue; }
+        state.report(`${node.label} ${count + 1}: ${bn.label}`);
+        const out = await this.execute(bn, scoped, state, true, null);
+        if (out.kind === 'awaiting') {
+          return { kind: 'blocked', reason: `"${bn.label}" needs your approval and runs inside "${node.label}", which cannot wait. Make its script static so it is approved when the workflow is saved.` };
+        }
+        if (out.kind === 'blocked') return out;
+        local.set(id, out.result);
+        if (!out.result.ok && stopsOnError(bn)) {
+          return { kind: 'result', result: base({ ok: false, port: null, error: `"${bn.label}" failed on pass ${count + 1}: ${out.result.error ?? 'no detail'}`, count, outputs, numbers, lastIteration: Object.fromEntries(local) }) };
+        }
+      }
+
+      count += 1; state.iterations += 1; last = Object.fromEntries(local);
+      if (collect) { const r = local.get(collect); if (r && !r.skipped) { outputs.push(r.output); if (r.number !== null) numbers.push(r.number); } }
+      if (p.until && this.evaluate(p.until, scoped, state, render)) break;
+
+      if (p.everySeconds !== undefined && count < limitTimes) {
+        const remaining = p.everySeconds * 1000 - (this.now() - iterationStart);
+        const untilLimit = limitMs - (this.now() - loopStart);
+        const wait = Math.min(remaining, untilLimit, state.deadline - this.now());
+        if (wait > 0) await this.sleep(wait, state.signal);   // Review Focus 2: never negative, never past a bound
+      }
+    }
+
+    return { kind: 'result', result: base({
+      output: outputs.join('\n'), number: firstNumber(outputs.join('\n')), port: 'done',
+      count, outputs, numbers, lastIteration: last,
+    }) };
+  }
+}
+
+/** What the row keeps: the first 8 KB of each output; the rest is in the run directory. */
+function kept(r: NodeResult): NodeResult {
+  const trim = (x: NodeResult): NodeResult => (x.output.length > KEPT_OUTPUT_BYTES ? { ...x, output: x.output.slice(0, KEPT_OUTPUT_BYTES) } : x);
+  const out = trim(r);
+  return out.lastIteration
+    ? { ...out, lastIteration: Object.fromEntries(Object.entries(out.lastIteration).map(([k, v]) => [k, trim(v)])) }
+    : out;
+}
+
+/** Re-reads a stored spec; the engine never trusts a column blindly. */
+export function parseStoredSpec(spec: string): Workflow | null {
+  try { const v = validateWorkflow(JSON.parse(spec)); return v.ok ? v.workflow : null; } catch { return null; }
+}
