@@ -321,3 +321,20 @@ describe('review minors', () => {
     expect(done.error).toContain('more than 200 KB');
   });
 });
+
+describe('a walk never rejects (gateway audit A1)', () => {
+  it('a run directory that cannot be made fails the run with a sentence instead of an unhandled rejection', async () => {
+    const { writeFileSync } = await import('node:fs');
+    const notADir = join(mkdtempSync(join(tmpdir(), 'wf-file-')), 'runs');
+    writeFileSync(notADir, 'a file where the runs directory should be');
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const runners = Object.fromEntries((['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact'] as RunnerKind[]).map((k) => [k, fakeRunner(echo)])) as Record<RunnerKind, StepRunner>;
+    const e = new WorkflowEngine({ store: store.workflows, runners, runsDir: notADir, log, now: () => clock });
+    const { run, settled } = e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' });
+    const done = await settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toContain('could not start');
+    expect(store.workflows.getRun(run.id)?.status).toBe('failed');
+    expect(e.active()).toEqual([]);
+  });
+});

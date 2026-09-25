@@ -217,14 +217,37 @@ export class WorkflowEngine {
     return n;
   }
 
+  /**
+   * Never rejects. Callers fire and forget this (the run route answers 202 and
+   * does not wait), so a rejection here was an unhandled one, and the setup
+   * below (a directory, an activity card) touches the disk and the database.
+   * Whatever escapes becomes a failed run with a sentence.
+   */
   private async walk(run: WorkflowRun, workflow: Workflow, resume: WalkState['resume']): Promise<WorkflowRun> {
+    try {
+      return await this.walkInner(run, workflow, resume);
+    } catch (err) {
+      this.deps.log.error({ err, run: run.id }, 'workflow run could not start');
+      this.aborts.delete(run.id);
+      this.current.delete(run.id);
+      run.status = 'failed';
+      run.error = `The run could not start: ${err instanceof Error ? err.message : String(err)}`;
+      run.endedAt = new Date(this.now()).toISOString();
+      try { this.deps.store.putRun(run); } catch { /* the log has it */ }
+      return run;
+    }
+  }
+
+  private async walkInner(run: WorkflowRun, workflow: Workflow, resume: WalkState['resume']): Promise<WorkflowRun> {
     const abort = new AbortController();
     let clockExpired = false;
     this.aborts.set(run.id, abort);
-    const activity = this.deps.activities?.start({ kind: 'workflow', label: `Workflow ${run.name}`, taskId: `workflow-run:${run.id}` });
-    const report = (text: string): void => { if (activity) this.deps.activities!.step(activity.id, text); };
+    // The directory first: if it cannot be made, no activity card is left
+    // spinning for a run that never started.
     const runDir = join(this.deps.runsDir, run.id);
     mkdirSync(runDir, { recursive: true });
+    const activity = this.deps.activities?.start({ kind: 'workflow', label: `Workflow ${run.name}`, taskId: `workflow-run:${run.id}` });
+    const report = (text: string): void => { if (activity) this.deps.activities!.step(activity.id, text); };
 
     const state: WalkState = {
       run, workflow, nodes: nodeMap(workflow), order: topologicalOrder(workflow) ?? [],
