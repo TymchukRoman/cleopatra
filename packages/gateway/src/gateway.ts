@@ -1229,9 +1229,12 @@ ${text}
       'cleopatra listening',
     );
 
+    // Live workflow runs first, so a shell node's child is signalled rather than
+    // left running after her, and each run says why it ended (audit A8).
+    const workflowRuns = { stop: async (): Promise<void> => { workflowEngine?.stopAll('The gateway was shut down while this ran.'); } };
     const gateway = new Gateway(
       store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort,
-      scheduler, [telegram, discord], [shimTimer],
+      scheduler, [workflowRuns, telegram, discord], [shimTimer],
     );
 
     /**
@@ -1447,7 +1450,10 @@ ${text}
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
     // thing that should be writing, and per-request noise is not worth the volume.
-    const app = Fastify({ logger: false });
+    // forceCloseConnections: closing drops the connections still open, which
+    // is the dashboard's live stream; it never ends on its own, and closing used
+    // to wait for it until the restart's five-second forced path (audit A8).
+    const app = Fastify({ logger: false, forceCloseConnections: true });
     // A route that throws: the owner gets a sentence, the log gets the detail,
     // and SQLite text or a file path never reaches the browser (http/error-reply.ts).
     app.setErrorHandler((err, req, reply) => {

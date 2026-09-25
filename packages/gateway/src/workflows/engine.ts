@@ -233,11 +233,26 @@ export class WorkflowEngine {
     return out;
   }
 
-  stop(runId: string): boolean {
+  /** Why a run was stopped, when it was not the owner pressing Stop. */
+  private readonly stopReasons = new Map<string, string>();
+
+  stop(runId: string, reason?: string): boolean {
     const abort = this.aborts.get(runId);
     if (!abort) return false;
+    if (reason) this.stopReasons.set(runId, reason);
     abort.abort();
     return true;
+  }
+
+  /**
+   * Every live run, with one reason (gateway audit A8): at shutdown, so a shell
+   * node's child is signalled rather than left running after the gateway, and
+   * the run says why it ended. Returns how many were stopped.
+   */
+  stopAll(reason: string): number {
+    let n = 0;
+    for (const id of [...this.aborts.keys()]) if (this.stop(id, reason)) n += 1;
+    return n;
   }
 
   /** Continues a parked run at the node that asked (§3.3). */
@@ -405,7 +420,7 @@ export class WorkflowEngine {
       settle('done', null);
     } catch (err) {
       if (clockExpired) settle('failed', `It ran longer than ${workflow.limits.wallClockMinutes} minutes.`);
-      else if (err instanceof RunStopped || abort.signal.aborted) settle('stopped', 'Stopped by the owner.');
+      else if (err instanceof RunStopped || abort.signal.aborted) settle('stopped', this.stopReasons.get(run.id) ?? 'Stopped by the owner.');
       else {
         settle('failed', err instanceof Error ? err.message : String(err));
         if (!(err instanceof Ceiling) && !(err instanceof MissingReference) && !(err instanceof RunProblem)) this.deps.log.error({ err, run: run.id }, 'workflow run failed');
@@ -414,6 +429,7 @@ export class WorkflowEngine {
       disarm();
       this.aborts.delete(run.id);
       this.current.delete(run.id);
+      this.stopReasons.delete(run.id);
     }
     return run;
   }

@@ -578,3 +578,18 @@ describe('side by side (round 2)', () => {
     expect(w.limits.concurrency).toBe(1);
   });
 });
+
+describe('shutting down (gateway audit A8)', () => {
+  it('stopAll ends every live run with the reason given, and their children are signalled', async () => {
+    let seen: AbortSignal | null = null;
+    const hang = fakeRunner((ctx) => { seen = ctx.signal; return new Promise(() => {}); });
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const e = engine({ shell: hang });
+    const { settled } = e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(e.stopAll('The gateway was shut down while this ran.')).toBe(1);
+    const done = await settled;
+    expect(done).toMatchObject({ status: 'stopped', error: 'The gateway was shut down while this ran.' });
+    expect(seen!.aborted).toBe(true);
+  });
+});
