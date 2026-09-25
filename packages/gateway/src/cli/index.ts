@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { writeFileSync } from 'node:fs';
 import { Gateway } from '../gateway.js';
+import { installProcessGuards } from '../logging/process-guards.js';
 import { Store } from '../store/store.js';
 import { resolveSync } from '../sync/storage-sync.js';
 import { speak, voiceCapability } from '../channels/speak.js';
@@ -109,6 +110,9 @@ async function cmdStart(argv: string[]): Promise<void> {
       ? { waitForLockMs: waitSeconds * 1000 }
       : {}),
   });
+
+  // One stray rejection must not take a 24/7 service down (logging/process-guards.ts).
+  installProcessGuards(process, gateway.log);
 
   const plan = gateway.bindPlan();
   console.log(`\ncleopatra is up  ${gateway.baseUrl()}`);
