@@ -540,3 +540,41 @@ describe('calling another workflow (round 2)', () => {
     expect(calls.map((c) => c.node)).not.toContain('run');
   });
 });
+
+describe('side by side (round 2)', () => {
+  it('with room for two, independent branches run at the same time', async () => {
+    let meetA: () => void = () => {}; let meetB: () => void = () => {};
+    const metA = new Promise<void>((r) => { meetA = r; }); const metB = new Promise<void>((r) => { meetB = r; });
+    // Each waits for the other to have started: only true concurrency finishes.
+    const meet = fakeRunner(async (ctx) => {
+      if (ctx.node.id === 'a') { meetA(); await metB; } else { meetB(); await metA; }
+      return { kind: 'ran', ok: true, output: ctx.node.id };
+    });
+    const w = wf([start, shell('a'), shell('b'), notify('n', '{{ nodes.a.output }}{{ nodes.b.output }}')],
+      [edge('start', 'a'), edge('start', 'b'), edge('a', 'n'), edge('b', 'n')], { limits: { wallClockMinutes: 5, concurrency: 2 } });
+    const done = await engine({ shell: meet }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(done.nodes['n']?.output).toBe('ab');
+  });
+
+  it('a failure that stops the run stops its sibling too, and nothing after them runs', async () => {
+    let siblingSignal: AbortSignal | null = null;
+    const runner = fakeRunner(async (ctx) => {
+      if (ctx.node.id === 'bad') return { kind: 'ran', ok: false, output: '', error: 'broke' };
+      siblingSignal = ctx.signal;
+      await new Promise((r) => setTimeout(r, 50));
+      return { kind: 'ran', ok: true, output: 'slow' };
+    });
+    const w = wf([start, shell('bad'), shell('slow'), shell('after')], [edge('start', 'bad'), edge('start', 'slow'), edge('bad', 'after'), edge('slow', 'after')], { limits: { wallClockMinutes: 5, concurrency: 2 } });
+    const done = await engine({ shell: runner }).start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toBe('"bad" failed: broke');
+    expect(siblingSignal!.aborted).toBe(true);
+    expect(done.nodes['after']).toBeUndefined();
+  });
+
+  it('one at a time stays the default', async () => {
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    expect(w.limits.concurrency).toBe(1);
+  });
+});

@@ -49,6 +49,8 @@ directory — loopback only, workflow routes only.
   address and `"query"` values; both may use templates.
 - **Bound a repeat by an input**: `"forSeconds": "{{ inputs.minutes }}"` with a
   `number` input called `minutes`.
+- **Overlap independent branches**: `"limits": {"concurrency": 3}`; one at a
+  time is the default.
 - **Reuse a workflow**: a `workflow` node, `{"workflow":"<name>","args":{…}}`.
   Its result is the node output, as trusted as what it can return; outside
   content may not be passed into an input it runs on this PC. At most three

@@ -20,6 +20,7 @@ export const MAX_INPUTS = 8;
 export const MAX_ITERATIONS = 1000;
 export const MAX_WALL_CLOCK_MINUTES = 360;
 export const DEFAULT_WALL_CLOCK_MINUTES = 30;
+export const MAX_CONCURRENCY = 4;
 /** More than this fails the node: a result is not a log. */
 export const MAX_OUTPUT_BYTES = 200_000;
 /** What the run row keeps of each output; the rest lives in the run directory. */
@@ -253,7 +254,13 @@ export const Workflow = z.object({
   edges: z.array(Edge).max(MAX_EDGES).default([]),
   limits: z.object({
     wallClockMinutes: z.number().int().min(1).max(MAX_WALL_CLOCK_MINUTES).default(DEFAULT_WALL_CLOCK_MINUTES),
-  }).default({ wallClockMinutes: DEFAULT_WALL_CLOCK_MINUTES }),
+    /**
+     * How many independent nodes may run at once (round 2). One is the walk
+     * as it always was; up to four lets branches that do not depend on each
+     * other (three endpoints to read, two sensors) overlap.
+     */
+    concurrency: z.number().int().min(1).max(MAX_CONCURRENCY).default(1),
+  }).default({ wallClockMinutes: DEFAULT_WALL_CLOCK_MINUTES, concurrency: 1 }),
 });
 export type Workflow = z.infer<typeof Workflow>;
 /** What an author writes: defaults may be absent. */

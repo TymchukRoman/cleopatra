@@ -338,31 +338,69 @@ export class WorkflowEngine {
       const stopAfter = run.plan?.stopAfter ? (state.enclosing.get(run.plan.stopAfter) ?? run.plan.stopAfter) : null;
       const needed = stopAfter ? new Set([...(ancestorsOf(workflow).get(stopAfter) ?? []), stopAfter]) : null;
 
-      for (const id of state.order) {
-        if (state.enclosing.has(id) || results.has(id)) continue;
-        if (needed && !needed.has(id)) continue;
+      /**
+       * The walk, in batches (round 2). A node is ready when every node before
+       * it has settled; up to `limits.concurrency` ready nodes run at once, in
+       * topological order. With one, that is the first node of the order each
+       * time: the walk as it always was. A node that cannot fire is skipped as
+       * soon as it is ready, without taking a place in the batch.
+       */
+      const width = Math.max(1, workflow.limits.concurrency ?? 1);
+      const todo = state.order.filter((id) => !state.enclosing.has(id) && !results.has(id) && (!needed || needed.has(id)));
+      const settledBefore = (id: string): boolean => incoming(workflow, id).every((e) => results.has(e.from));
+      let finishedAt: string | null = null;
+
+      while (todo.length > 0 && finishedAt === null) {
         this.checkClock(state);
-        const node = state.nodes.get(id)!;
+        for (let i = 0; i < todo.length;) {
+          const id = todo[i]!;
+          const node = state.nodes.get(id)!;
+          if (node.kind !== 'start' && settledBefore(id) && !this.fired(workflow, id, view)) { results.set(id, skipped(this.iso())); todo.splice(i, 1); continue; }
+          i += 1;
+        }
+        const batch = todo.filter((id) => state.nodes.get(id)!.kind === 'start' || settledBefore(id)).slice(0, width);
+        if (batch.length === 0) break;
+        for (const id of batch) todo.splice(todo.indexOf(id), 1);
 
-        if (node.kind !== 'start' && !this.fired(workflow, id, view)) { results.set(id, skipped(this.iso())); continue; }
+        // Siblings share a signal of their own: a failure that ends the run
+        // stops the others; a question does not, it waits for them.
+        const batchAbort = new AbortController();
+        const batchState: WalkState = { ...state, signal: AbortSignal.any([state.signal, batchAbort.signal]) };
+        const ends = (out: Exec, node: Node): boolean =>
+          out.kind === 'blocked' || (out.kind === 'result' && !out.result.ok && !out.result.skipped && stopsOnError(node));
+        const outcomes = await Promise.allSettled(batch.map(async (id) => {
+          const node = state.nodes.get(id)!;
+          report(node.label);
+          this.current.set(run.id, id);
+          const approvedBy = resume && resume.node === id ? resume.approvedBy : null;
+          const out = await this.execute(node, view, batch.length > 1 ? batchState : state, false, approvedBy);
+          if (ends(out, node)) batchAbort.abort();
+          return { id, node, out };
+        }));
 
-        report(node.label);
-        this.current.set(run.id, id);
-        const approvedBy = resume && resume.node === id ? resume.approvedBy : null;
-        const out = await this.execute(node, view, state, false, approvedBy);
-
-        if (out.kind === 'awaiting') {
-          run.status = 'awaiting-approval'; run.awaitingNode = id; run.awaitingApprovalId = out.approvalId; persist();
+        // Run-level trouble first (Stop, the clock, a ceiling), as before.
+        for (const o of outcomes) {
+          if (o.status === 'rejected' && !(o.reason instanceof RunStopped && batchAbort.signal.aborted && !state.signal.aborted)) throw o.reason;
+        }
+        // Then in order: record what ran; the first ending decides the run.
+        let parked: { id: string; approvalId: string } | null = null;
+        let ended: { status: 'failed' | 'blocked'; error: string } | null = null;
+        for (const o of outcomes) {
+          if (o.status !== 'fulfilled') continue;   // a sibling stopped because another ended the run
+          const { id, node, out } = o.value;
+          if (out.kind === 'awaiting') { parked ??= { id, approvalId: out.approvalId }; continue; }
+          if (out.kind === 'blocked') { ended ??= { status: 'blocked', error: out.reason }; continue; }
+          results.set(id, out.result);
+          if (!out.result.ok && !out.result.skipped && stopsOnError(node)) ended ??= { status: 'failed', error: `"${node.label}" failed: ${out.result.error ?? 'no detail'}` };
+          if (id === stopAfter) finishedAt = id;
+        }
+        persist();
+        if (ended) { settle(ended.status, ended.error); return run; }
+        if (parked) {
+          run.status = 'awaiting-approval'; run.awaitingNode = parked.id; run.awaitingApprovalId = parked.approvalId; persist();
           if (activity) this.deps.activities!.finish(activity.id, { detail: 'Waiting for your approval.' });
           return run;
         }
-        if (out.kind === 'blocked') { settle('blocked', out.reason); return run; }
-
-        results.set(id, out.result); persist();
-        if (!out.result.ok && !out.result.skipped && stopsOnError(node)) {
-          settle('failed', `"${node.label}" failed: ${out.result.error ?? 'no detail'}`); return run;
-        }
-        if (id === stopAfter) break;
       }
       settle('done', null);
     } catch (err) {

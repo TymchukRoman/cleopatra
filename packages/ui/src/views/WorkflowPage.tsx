@@ -440,7 +440,14 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           </label>
           <label className="clp-field"><span className="clp-field__label">Wall clock (minutes)</span>
             <input className="clp-input" type="number" min={1} max={360} value={draft.limits.wallClockMinutes}
-                   onChange={(e) => change({ ...draft, limits: { wallClockMinutes: Number(e.target.value) || 30 } })} /></label>
+                   onChange={(e) => change({ ...draft, limits: { ...draft.limits, wallClockMinutes: Number(e.target.value) || 30 } })} /></label>
+          <label className="clp-field"><span className="clp-field__label">Nodes at once</span>
+            <select className="clp-input" value={draft.limits.concurrency ?? 1} aria-label="Nodes at once"
+                    onChange={(e) => change({ ...draft, limits: { ...draft.limits, concurrency: Number(e.target.value) } })}>
+              <option value={1}>One at a time</option>
+              {[2, 3, 4].map((n) => <option key={n} value={n}>{`Up to ${n}, when they do not depend on each other`}</option>)}
+            </select>
+          </label>
         </aside>
       )}
 

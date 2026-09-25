@@ -32,6 +32,7 @@ export const WORKFLOW_RULES = [
   'A repeat bound (times, forSeconds, everySeconds) may be a number or "{{ inputs.name }}" naming a number input.',
   'To reuse another workflow, add a workflow node: {"workflow":"<name>","args":{"input":"{{ nodes.x.output }}"}}. Its result is the node output. A call is as trusted as what the called workflow can return, and outside content may not be passed into an input the called workflow runs on this PC. Calls go at most 3 deep and may not loop.',
   'Schedules live on the start node: trigger {"kind":"schedule","expression":"0 9 * * 1"}. Scheduled runs need every required input to have a default.',
+  'Nodes run one at a time unless limits.concurrency (1-4) says otherwise; then nodes that do not depend on each other overlap.',
   'Ask the owner (ask_user) for anything you do not know — a sensor command, a folder, an endpoint name — rather than guessing.',
 ].join('\n');
 
