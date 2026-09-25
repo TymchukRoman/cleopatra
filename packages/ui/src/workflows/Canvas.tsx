@@ -1,0 +1,135 @@
+import { useCallback, useMemo, type ReactElement } from 'react';
+import {
+  ReactFlow, Handle, Position, BaseEdge, getBezierPath, applyNodeChanges, applyEdgeChanges, addEdge,
+  type NodeProps, type EdgeProps, type NodeChange, type EdgeChange, type Connection,
+  type Node as RFNode, type Edge as RFEdge,
+} from '@xyflow/react';
+import '@xyflow/react/dist/base.css';
+import { portsOf, type Workflow, type Node, type Port } from '@cleo/shared';
+import { Icon } from '../design/icons.js';
+import { KIND_INFO, summaryOf, toFlow, fromFlow, type FlowNode, type FlowEdge } from './model.js';
+import type { NodeResultView } from '../api.js';
+
+/**
+ * The canvas (spec §9.2): React Flow with our own node and edge, restyled
+ * completely in `workflows.css`. Nothing model-authored is rendered as markup —
+ * a summary is text in a span.
+ */
+
+export type NodeState = 'idle' | 'running' | 'done' | 'failed' | 'skipped' | 'awaiting';
+
+interface CleoNodeData extends Record<string, unknown> { node: Node; problems: string[]; state: NodeState; untrusted: boolean }
+type CleoRFNode = RFNode<CleoNodeData, 'cleo'>;
+
+function glyph(name: string): ReactElement {
+  const icon = (Icon as Record<string, ((p?: { size?: number }) => ReactElement) | undefined>)[name];
+  return icon ? icon({ size: 14 }) : Icon.tools({ size: 14 });
+}
+
+function CleoNode({ data }: NodeProps<CleoRFNode>): ReactElement {
+  const { node, problems, state, untrusted } = data;
+  const ports = portsOf(node.kind);
+  return (
+    <div className={`wf-node wf-node--${node.kind} wf-node--${state}${problems.length ? ' wf-node--invalid' : ''}`}
+         role="group" aria-label={`${KIND_INFO[node.kind].label}: ${node.label}`}>
+      {node.kind !== 'start' && <Handle type="target" position={Position.Left} id="in" className="wf-port wf-port--in" />}
+      <div className="wf-node__head">
+        <span className="wf-node__glyph">{glyph(KIND_INFO[node.kind].glyph)}</span>
+        <span className="wf-node__label">{node.label}</span>
+        {state === 'done' && <span className="wf-node__state" aria-label="done">{Icon.check({ size: 12 })}</span>}
+        {state === 'failed' && <span className="wf-node__state wf-node__state--bad" aria-label="failed">{Icon.alert({ size: 12 })}</span>}
+        {untrusted && <span className="wf-node__untrusted" title="This result came from outside">untrusted</span>}
+      </div>
+      <div className="wf-node__summary">{summaryOf(node)}</div>
+      {problems.length > 0 && <div className="wf-node__problem">{problems[0]}</div>}
+      {ports.map((port, i) => (
+        <Handle key={port} type="source" position={Position.Right} id={port}
+                className={`wf-port wf-port--out wf-port--${port}`}
+                style={{ top: `${((i + 1) / (ports.length + 1)) * 100}%` }}>
+          {ports.length > 1 && <span className="wf-port__label">{port}</span>}
+        </Handle>
+      ))}
+    </div>
+  );
+}
+
+function CleoEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data }: EdgeProps): ReactElement {
+  const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const live = (data as { live?: boolean } | undefined)?.live;
+  return <BaseEdge id={id} path={path} className={`wf-edge${live ? ' wf-edge--live' : ''}`} />;
+}
+
+const NODE_TYPES = { cleo: CleoNode };
+const EDGE_TYPES = { cleo: CleoEdge };
+
+export function stateOf(result: NodeResultView | undefined, awaiting: string | null, id: string): NodeState {
+  if (awaiting === id) return 'awaiting';
+  if (!result) return 'idle';
+  if (result.skipped) return 'skipped';
+  return result.ok ? 'done' : 'failed';
+}
+
+export function Canvas({ workflow, problems, results, runningNode, awaitingNode, selected, onSelect, onChange }: {
+  workflow: Workflow;
+  problems: Record<string, string[]>;
+  results: Record<string, NodeResultView>;
+  runningNode: string | null;
+  awaitingNode: string | null;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  onChange: (next: Workflow) => void;
+}): ReactElement {
+  const flow = useMemo(() => toFlow(workflow, problems), [workflow, problems]);
+
+  const nodes: CleoRFNode[] = useMemo(() => flow.nodes.map((n): CleoRFNode => ({
+    id: n.id,
+    type: 'cleo',
+    position: n.position,
+    selected: n.id === selected,
+    deletable: n.data.node.kind !== 'start',
+    data: {
+      node: n.data.node,
+      problems: n.data.problems,
+      state: runningNode === n.id ? 'running' : stateOf(results[n.id], awaitingNode, n.id),
+      untrusted: results[n.id]?.untrusted ?? false,
+    },
+  })), [flow, selected, results, runningNode, awaitingNode]);
+
+  const edges: RFEdge[] = useMemo(() => flow.edges.map((e): RFEdge => ({ ...e, data: { live: runningNode === e.target } })), [flow, runningNode]);
+
+  const commit = useCallback((nextNodes: CleoRFNode[], nextEdges: RFEdge[]) => {
+    onChange(fromFlow(workflow,
+      nextNodes.map((n): FlowNode => ({ id: n.id, type: 'cleo', position: n.position, data: { node: n.data.node, problems: [] } })),
+      nextEdges.map((e): FlowEdge => ({ id: e.id, source: e.source, sourceHandle: (e.sourceHandle ?? 'out') as Port, target: e.target, targetHandle: 'in', type: 'cleo' })),
+    ));
+  }, [workflow, onChange]);
+
+  const onNodesChange = useCallback((changes: NodeChange<CleoRFNode>[]) => {
+    const next = applyNodeChanges(changes, nodes);
+    // Selection is ours to hold; positions and removals are the spec's.
+    const sel = changes.find((c) => c.type === 'select' && c.selected);
+    if (sel && 'id' in sel) onSelect(sel.id);
+    if (changes.some((c) => c.type === 'position' || c.type === 'remove')) commit(next, edges);
+  }, [nodes, edges, commit, onSelect]);
+
+  const onEdgesChange = useCallback((changes: EdgeChange<RFEdge>[]) => {
+    if (changes.some((c) => c.type === 'remove')) commit(nodes, applyEdgeChanges(changes, edges));
+  }, [nodes, edges, commit]);
+
+  const onConnect = useCallback((c: Connection) => {
+    if (!c.source || !c.target || c.target === c.source) return;
+    commit(nodes, addEdge({ ...c, id: `${c.source}:${c.sourceHandle ?? 'out'}->${c.target}`, type: 'cleo' }, edges));
+  }, [nodes, edges, commit]);
+
+  return (
+    <div className="wf-canvas" data-testid="workflow-canvas">
+      <ReactFlow
+        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
+        onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
+        onPaneClick={() => onSelect(null)}
+        fitView deleteKeyCode={['Backspace', 'Delete']} proOptions={{ hideAttribution: true }}
+        minZoom={0.3} maxZoom={1.6}
+      />
+    </div>
+  );
+}
