@@ -1,0 +1,128 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Gateway } from '../src/gateway.js';
+import { OperatorToken } from '../src/http/operator-token.js';
+
+let dir: string; let gateway: Gateway; let base: string; let cookie: string; let token: string;
+const PASSWORD = 'workflow-routes-password';
+
+const spec = (extra: Record<string, unknown> = {}) => ({
+  name: 'demo', description: 'A demo.', inputs: [{ kind: 'text', name: 'word', label: 'Word', default: 'hi' }],
+  nodes: [
+    { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } },
+    { id: 'say', kind: 'shell', label: 'Say', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo {{ inputs.word }}' } },
+  ],
+  edges: [{ from: 'start', port: 'out', to: 'say' }],
+  ...extra,
+});
+
+// A JSON content-type on an empty body is a Fastify 400 before any route runs,
+// so the header travels only with a body.
+async function session(method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(`${base}${path}`, {
+    method, headers: { cookie, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+async function operator(method: string, path: string, body?: unknown, bearer = token): Promise<Response> {
+  return fetch(`${base}${path}`, {
+    method, headers: { authorization: `Bearer ${bearer}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'cleo-wf-'));
+  gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true, noSchedule: true });
+  base = gateway.baseUrl();
+  await fetch(`${base}/api/setup/password`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ password: PASSWORD }) });
+  const signIn = await fetch(`${base}/api/session`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ password: PASSWORD }) });
+  cookie = signIn.headers.get('set-cookie')!.split(';')[0]!;
+  token = OperatorToken.read(dir)!;
+});
+afterEach(async () => { await gateway.stop(); rmSync(dir, { recursive: true, force: true }); });
+
+describe('the workflow routes', () => {
+  it('serves the schema and the templates without a workflow existing', async () => {
+    const schema = await (await session('GET', '/api/workflows/schema')).json() as { schema: { type: string } };
+    expect(schema.schema.type).toBe('object');
+    const templates = await (await session('GET', '/api/workflows/templates')).json() as { templates: { id: string }[] };
+    expect(templates.templates.map((t) => t.id)).toEqual(['pc-temperature', 'imagegen']);
+  });
+
+  it('validate reports problems keyed by node and saves nothing', async () => {
+    const res = await session('POST', '/api/workflows/validate', { spec: spec({ nodes: [spec().nodes[0], { ...spec().nodes[1], id: 'orphan' }] }) });
+    const body = await res.json() as { problems: { node: string | null }[] };
+    expect(res.status).toBe(200);
+    expect(body.problems.some((p) => p.node === 'orphan')).toBe(true);
+    expect((await (await session('GET', '/api/workflows')).json() as { workflows: unknown[] }).workflows).toEqual([]);
+  });
+
+  it('put saves, get returns it, list summarises, delete removes', async () => {
+    const put = await session('PUT', '/api/workflows/demo', { spec: spec() });
+    if (put.status !== 200) throw new Error(`PUT answered ${put.status}: ${await put.text()}`);
+    expect(put.status).toBe(200);
+    const saved = await put.json() as { workflow: { name: string }; version: number; approvals: unknown[] };
+    expect(saved).toMatchObject({ workflow: { name: 'demo' }, version: 1, approvals: [] });
+
+    const got = await (await session('GET', '/api/workflows/demo')).json() as { workflow: { name: string }; trigger: string };
+    expect(got).toMatchObject({ workflow: { name: 'demo' }, trigger: 'when you run it' });
+    const list = await (await session('GET', '/api/workflows')).json() as { workflows: { name: string; inputs: number }[] };
+    expect(list.workflows).toMatchObject([{ name: 'demo', inputs: 1 }]);
+
+    expect((await session('DELETE', '/api/workflows/demo')).status).toBe(200);
+    expect((await session('GET', '/api/workflows/demo')).status).toBe(404);
+  });
+
+  it('put refuses a name that disagrees with the spec, and an invalid spec with 400 and problems', async () => {
+    expect((await session('PUT', '/api/workflows/other', { spec: spec() })).status).toBe(400);
+    const bad = await session('PUT', '/api/workflows/demo', { spec: { ...spec(), nodes: [] } });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { problems: unknown[] }).problems.length).toBeGreaterThan(0);
+  });
+
+  it('run refuses missing inputs by field, otherwise answers 202 with the run and an activity', async () => {
+    await session('PUT', '/api/workflows/demo', { spec: spec({ inputs: [{ kind: 'text', name: 'word', label: 'Word' }] }) });
+    const missing = await session('POST', '/api/workflows/demo/run', { args: {} });
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ error: 'Some inputs are missing.', fields: { word: 'Word is needed.' } });
+
+    const ok = await session('POST', '/api/workflows/demo/run', { args: { word: 'hi' } });
+    expect(ok.status).toBe(202);
+    const body = await ok.json() as { run: { id: string; status: string }; activityId: string };
+    expect(body.run.status).toBe('running');
+    await new Promise((r) => setTimeout(r, 1500));
+    const run = await (await session('GET', `/api/workflow-runs/${body.run.id}`)).json() as { run: { status: string; nodes: Record<string, { output: string }> } };
+    expect(['done', 'failed']).toContain(run.run.status);   // cmd.exe exists on Windows; elsewhere the node fails honestly
+    const runs = await (await session('GET', '/api/workflows/demo/runs')).json() as { runs: { id: string }[] };
+    expect(runs.runs[0]!.id).toBe(body.run.id);
+  });
+
+  it('stop answers 404 for an unknown run', async () => {
+    expect((await session('POST', '/api/workflow-runs/nope/stop')).status).toBe(404);
+  });
+});
+
+describe('the operator token on the wire', () => {
+  it('is honoured on workflow routes from loopback without a cookie or an origin', async () => {
+    expect((await operator('GET', '/api/workflows')).status).toBe(200);
+    expect((await operator('PUT', '/api/workflows/demo', { spec: spec() })).status).toBe(200);
+    expect((await operator('GET', '/api/workflows/schema')).status).toBe(200);
+  });
+
+  it('is refused with the wrong bearer, and everywhere else', async () => {
+    expect((await operator('GET', '/api/workflows', undefined, 'nope')).status).toBe(401);
+    expect((await operator('GET', '/api/capabilities')).status).toBe(401);
+    expect((await operator('POST', '/api/service/stop', {})).status).not.toBe(200);
+    expect((await operator('GET', '/api/secrets')).status).toBe(401);
+    expect((await operator('GET', '/api/approvals')).status).toBe(401);
+  });
+
+  it('the operator token is refused on the MCP routes', async () => {
+    // 403 from the origin hook or 401 from the run-token check: refused either way,
+    // and never by the operator token, which does not look at this path.
+    expect([401, 403]).toContain((await operator('POST', '/api/mcp/tools', {})).status);
+  });
+});
