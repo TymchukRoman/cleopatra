@@ -72,7 +72,10 @@ describe('shell', () => {
     expect(out.kind).toBe('awaiting-approval');
     const approval = approvals.get((out as { approvalId: string }).approvalId)!;
     expect(approval.tool).toBe('workflow_step');
-    expect(approval.payload).toMatchObject({ node: 's', script: 'type C:\\Users\\me\\.ssh\\id_rsa', hash: payloadHash('shell', 'type C:\\Users\\me\\.ssh\\id_rsa') });
+    expect(approval.payload).toMatchObject({ node: 's', script: 'type C:\\Users\\me\\.ssh\\id_rsa' });
+    // Row 319: the card shows every payload field, and a hash is not something
+    // a person can check. The exact payload is compared instead.
+    expect(approval.payload).not.toHaveProperty('hash');
     expect(execs).toEqual([]);
   });
 
@@ -94,6 +97,17 @@ describe('shell', () => {
     expect(resumed.kind).toBe('ran');
     const different = await shellRunner(deps()).run(ctx(w, node, { p: 'b' }, { approvedBy: id }));
     expect(different.kind).toBe('awaiting-approval');
+  });
+
+  it('honours an approval raised before the hash left the payload, for the same script only', async () => {
+    const { w, node } = workflow({ id: 's', kind: 'shell', label: 's', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'npm install {{ inputs.p }}' } }, [{ kind: 'text', name: 'p', label: 'P' }]);
+    const old = approvals.request({
+      taskId: 'workflow-run:old', claudeSessionId: null, tool: 'workflow_step', rationale: 'r',
+      payload: { workflow: w.name, node: 's', kind: 'shell', language: 'cmd', script: 'npm install a', hash: payloadHash('shell', 'npm install a') },
+    });
+    approvals.approve(old.id);
+    expect((await shellRunner(deps()).run(ctx(w, node, { p: 'a' }, { approvedBy: old.id }))).kind).toBe('ran');
+    expect((await shellRunner(deps()).run(ctx(w, node, { p: 'b' }, { approvedBy: old.id }))).kind).toBe('awaiting-approval');
   });
 
   it('inside a repeat body it blocks instead of parking', async () => {

@@ -37,6 +37,8 @@ describe('what needs a grant', () => {
     const needs = grants.needs(w, statics);
     expect(needs.map((n) => n.node)).toEqual(['install', 'on']);
     expect(needs[0]!.hash).toBe(payloadHash('shell', 'npm install left-pad'));
+    // The grant keeps the hash; the card does not show it (row 319).
+    expect(needs[0]!.payload).not.toHaveProperty('hash');
     expect(needs[1]!.payload).toMatchObject({ method: 'POST', url: 'https://hub.local/on', body: '{"on":true}' });
   });
 });

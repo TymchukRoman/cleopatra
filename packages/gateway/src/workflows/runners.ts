@@ -27,6 +27,29 @@ import type { StepRunner, StepContext, StepOutcome, RunnerKind } from './engine.
 
 type Exec = Pick<HostExec, 'run'>;
 
+/** JSON with its keys sorted, so two payloads compare by content and not by key order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : v));
+}
+
+/**
+ * What was approved is exactly what would run now (row 319).
+ *
+ * A run-time approval used to be matched on a hash carried in its payload,
+ * which put the hash on the card. The payload holds every input to that hash
+ * (the script, or the method, address and body) and the language besides, so
+ * comparing it whole is the same check, a little stricter. An approval raised
+ * before this still carries `hash`, derived from the other fields; it is set
+ * aside rather than compared.
+ */
+function samePayload(approved: unknown, now: Record<string, unknown>): boolean {
+  if (!approved || typeof approved !== 'object' || Array.isArray(approved)) return false;
+  const { hash: _derived, ...fields } = approved as Record<string, unknown>;
+  return canonical(fields) === canonical(now);
+}
+
 /** Tier 3 with a matching grant → the approval id; without one → ask, or block inside a loop. */
 function licence(
   ctx: StepContext, kind: 'shell' | 'http', hash: string, payload: Record<string, unknown>, rationale: string,
@@ -37,8 +60,7 @@ function licence(
 
   if (ctx.approvedBy) {
     const approval = deps.approvals.get(ctx.approvedBy);
-    const approved = approval?.payload as { hash?: string } | undefined;
-    if (approval?.status === 'approved' && approved?.hash === hash) return { approvedBy: ctx.approvedBy };
+    if (approval?.status === 'approved' && samePayload(approval.payload, payload)) return { approvedBy: ctx.approvedBy };
   }
 
   if (ctx.inRepeatBody) {
@@ -47,7 +69,7 @@ function licence(
 
   const approval = deps.approvals.request({
     taskId: `workflow-run:${ctx.run.id}`, claudeSessionId: null, tool: WORKFLOW_STEP_TOOL,
-    payload: { ...payload, hash }, rationale,
+    payload, rationale,
   });
   deps.onApprovalRaised(approval.id);
   return { kind: 'awaiting-approval', approvalId: approval.id };

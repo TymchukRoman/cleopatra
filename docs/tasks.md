@@ -39,7 +39,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 316 | Workflows call workflows, with trust followed both ways | feature | done | D-149 round 2 |
 | 317 | A global template regex let a taint check miss a reference after any workflow with a template was validated | gap | done | D-149 round 2; each scan builds its own regex; regression test |
 | 318 | A paused workflow schedule still reads as live on the Workflows screen | polish | done | D-149 §8; round 2: the trigger says switched off on the Jobs screen, or paused with everything else |
-| 319 | The grant hash shows on the approval card as noise | polish | open | D-149 |
+| 319 | The grant hash shows on the approval card as noise | polish | done | D-149; round 2: the hash left the payload, the grant row keeps it, and a run-time approval is matched on the whole payload |
 
 ## Removed — 2026-09-25 (D-148)
 

@@ -28,7 +28,14 @@ export interface GrantNeed {
   kind: 'shell' | 'http';
   hash: string;
   reason: string;
-  /** The exact payload for the cartouche (D-11). Carries `hash` for run-time matching. */
+  /**
+   * The exact payload for the cartouche (D-11).
+   *
+   * No `hash` in it (row 319). The card shows every field verbatim, and a
+   * sixty-four character digest is not something a person can check; the
+   * grant row keeps the hash for matching, and a run-time approval is matched
+   * on the payload itself (runners.ts).
+   */
   payload: Record<string, unknown>;
 }
 
@@ -59,7 +66,7 @@ export class GrantBook {
         const hash = payloadHash('shell', s.text);
         out.push({
           node: s.node, kind: 'shell', hash, reason: c.reason,
-          payload: { workflow: workflow.name, node: s.node, kind: 'shell', language: node.params.language, script: s.text, hash },
+          payload: { workflow: workflow.name, node: s.node, kind: 'shell', language: node.params.language, script: s.text },
         });
       }
 
@@ -75,7 +82,7 @@ export class GrantBook {
         const hash = payloadHash('http', text);
         out.push({
           node: s.node, kind: 'http', hash, reason: `${target.method} to ${url} has no undo.`,
-          payload: { workflow: workflow.name, node: s.node, kind: 'http', method: target.method, url, body: s.text || null, hash },
+          payload: { workflow: workflow.name, node: s.node, kind: 'http', method: target.method, url, body: s.text || null },
         });
       }
     }
