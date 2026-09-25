@@ -97,7 +97,8 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
   const refs = referencesFor(workflow, node.id);
   const params = node.params as Record<string, unknown>;
   const setParam = (key: string, value: unknown): void => onChange({ ...node, params: { ...params, [key]: value } } as Node);
-  const others = workflow.nodes.map((n) => n.id).filter((id) => id !== node.id && id !== 'start');
+  // Start by kind: the schema lets its id be anything.
+  const others = workflow.nodes.filter((n) => n.id !== node.id && n.kind !== 'start').map((n) => n.id);
   const inputs = workflow.inputs.map((i) => i.name);
   const conditionNodes = workflow.nodes.map((n) => n.id).filter((id) => id !== node.id);
 
@@ -120,6 +121,9 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, onChange
       <header className="wf-panel__head">
         <span className="clp-caps">{KIND_INFO[node.kind].label}</span>
         <p className="wf-panel__sentence">{KIND_INFO[node.kind].sentence}</p>
+        {node.kind !== 'start' && (
+          <p className="wf-panel__id">Later nodes read it as <code className="wf-mono">{`{{ nodes.${node.id}.output }}`}</code></p>
+        )}
       </header>
 
       <Field label="Label" field="label" problems={problems}>

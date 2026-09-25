@@ -124,13 +124,17 @@ function shown(hidden: readonly string[]): Destination[] {
 }
 
 /** The hash, split into a destination and an optional id. */
-export function currentRoute(hash: string = window.location.hash): { view: ViewId; id: string | null } {
-  // The query string is stripped before matching, so a link that carries one
-  // still lands on its screen rather than silently falling back to Home.
-  const [path] = hash.replace(/^#\/?/, '').split('?');
-  const [head, tail] = (path ?? '').split('/');
+export function currentRoute(hash: string = window.location.hash): { view: ViewId; id: string | null; query: string | null } {
+  // The query string is split off before matching, so a link that carries one
+  // still lands on its screen rather than silently falling back to Home, and
+  // is handed to the view as `query` (the workflow page reads ?run=1 there).
+  const bare = hash.replace(/^#\/?/, '');
+  const at = bare.indexOf('?');
+  const path = at >= 0 ? bare.slice(0, at) : bare;
+  const query = at >= 0 ? bare.slice(at + 1) : null;
+  const [head, tail] = path.split('/');
   const view = (head ?? '') as ViewId;
-  return { view: IDS.has(view) ? view : 'home', id: tail ?? null };
+  return { view: IDS.has(view) ? view : 'home', id: tail ?? null, query };
 }
 
 export function currentView(hash: string = window.location.hash): ViewId {

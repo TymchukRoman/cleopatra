@@ -49,7 +49,7 @@ import { sunForm } from './ui/egypt.js';
  * mouse.
  */
 
-function useHashRoute(): { view: ViewId; id: string | null } {
+function useHashRoute(): { view: ViewId; id: string | null; query: string | null } {
   const [route, setRoute] = useState(() => currentRoute());
   useEffect(() => {
     const onHash = (): void => setRoute(currentRoute());
@@ -290,7 +290,7 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
 }
 
 function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
-  const { view, id: routeId } = useHashRoute();
+  const { view, id: routeId, query: routeQuery } = useHashRoute();
   const { running } = useActivities();
   const create = useCreate();
   const { hidden } = useHiddenNav();
@@ -518,7 +518,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {/* One optional segment names the tool. The list and the tool are
               different screens, not one screen with a row expanded. */}
           {!booting && view === 'tools' && (routeId ? <ToolPage name={routeId} /> : <ToolsView />)}
-          {!booting && view === 'workflows' && (routeId ? <WorkflowPage name={routeId} /> : <WorkflowsView />)}
+          {!booting && view === 'workflows' && (routeId ? <WorkflowPage name={routeId} query={routeQuery} /> : <WorkflowsView />)}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'digest' && <DigestView />}
           {!booting && view === 'library' && <LibraryView />}

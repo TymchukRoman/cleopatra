@@ -43,3 +43,22 @@ describe('the node panel', () => {
     expect(panel(node)).toContain('&lt;img src=x');
   });
 });
+
+describe('review minors', () => {
+  it('shows the node id, which is what a template names', () => {
+    expect(panel(base.nodes[1]!)).toContain('{{ nodes.a.output }}');
+  });
+
+  it('never offers the Start node as a target, whatever its id', () => {
+    const renamed = validateWorkflow({ name: 'demo', description: 'x', nodes: [
+      { id: 'begin', kind: 'start', label: 'Begin', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } },
+      { id: 'a', kind: 'shell', label: 'A', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo hi' } },
+      { id: 'b', kind: 'shell', label: 'B', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo hi' } },
+    ], edges: [{ from: 'begin', port: 'out', to: 'a' }, { from: 'a', port: 'out', to: 'b' }] }).workflow!;
+    const html = renderToStaticMarkup(
+      <NodePanel workflow={renamed} node={renamed.nodes[1]!} problems={[]} endpoints={[]} tools={[]}
+        onChange={noop} onConnect={noop} onDisconnect={noop} onDelete={noop} />,
+    );
+    expect(html).not.toContain('<option value="begin">');
+  });
+});

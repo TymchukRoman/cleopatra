@@ -1166,6 +1166,8 @@ export interface RunView {
   status: 'running' | 'done' | 'failed' | 'blocked' | 'awaiting-approval' | 'stopped';
   nodes: Record<string, NodeResultView>; error: string | null;
   awaitingNode: string | null; awaitingApprovalId: string | null; pausedMs: number; startedAt: string; endedAt: string | null;
+  /** The node a live run is on; only the single-run route carries it. */
+  currentNode?: string | null;
 }
 export interface StoredWorkflowView {
   workflow: import('@cleo/shared').Workflow; version: number; source: string; createdAt: string; updatedAt: string;

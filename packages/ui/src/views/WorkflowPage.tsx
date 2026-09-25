@@ -72,8 +72,9 @@ function readFile(f: File): Promise<string> {
   });
 }
 
-export function WorkflowPage({ name }: { name: string }): ReactElement {
-  const [bare, queryText] = name.split('?');
+export function WorkflowPage({ name, query: routeQuery = null }: { name: string; query?: string | null }): ReactElement {
+  const [bare, inline] = name.split('?');
+  const queryText = routeQuery ?? inline;
   const isNew = bare === 'new';
   const query = new URLSearchParams(queryText ?? '');
   const stored = useResource(() => (isNew ? Promise.resolve(null) : api.get(bare!)), [bare]);
@@ -95,6 +96,7 @@ export function WorkflowPage({ name }: { name: string }): ReactElement {
   const [fieldProblems, setFieldProblems] = useState<Record<string, string>>({});
   const [runs, setRuns] = useState<RunView[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
   const feed = useActivities();
 
   useEffect(() => {
@@ -109,28 +111,53 @@ export function WorkflowPage({ name }: { name: string }): ReactElement {
   const live = useMemo(() => (draft ? validateWorkflow(draft) : null), [draft]);
   const problems = useMemo(() => group([...(live?.problems ?? []), ...serverProblems]), [live, serverProblems]);
 
-  // The run in flight, read off the activity feed, so the canvas animates live.
+  // The run in flight names its node (the gateway knows; a label can repeat),
+  // and the activity feed nudges the poll so the canvas moves as it does.
   const running = feed.runningOfKind('workflow').find((a) => a.taskId === `workflow-run:${runId}`);
-  const runningLabel = running ? (running.steps.at(-1)?.text ?? null) : null;
   const currentRun = runs.find((r) => r.id === runId) ?? null;
-  const runningNodeId = runningLabel ? draft?.nodes.find((n) => n.label === runningLabel)?.id ?? null : null;
+  const runningNodeId = currentRun?.status === 'running' ? currentRun.currentNode ?? null : null;
+  const lastStep = running?.steps.at(-1)?.text ?? null;
 
   useEffect(() => {
     if (!runId) return;
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
+    const later = (ms: number): void => { timer = setTimeout(() => void tick(), ms); };
     const tick = async (): Promise<void> => {
-      const { run } = await api.getRun(runId);
-      if (!alive) return;
-      setRuns((rs) => [run, ...rs.filter((r) => r.id !== run.id)]);
-      if (run.status === 'running') setTimeout(() => void tick(), 700);
+      try {
+        const { run } = await api.getRun(runId);
+        if (!alive) return;
+        failures = 0;
+        setRuns((rs) => [run, ...rs.filter((r) => r.id !== run.id)]);
+        // A parked run is decided elsewhere (Approvals, Telegram); keep looking, slowly.
+        if (run.status === 'running') later(document.hidden ? 3_000 : 700);
+        else if (run.status === 'awaiting-approval') later(3_000);
+      } catch (err) {
+        if (!alive) return;
+        failures += 1;
+        if (failures <= 5) later(1_000 * 2 ** failures);
+        else setNote(`Lost track of the run: ${err instanceof Error ? err.message : String(err)}. Open Runs to look again.`);
+      }
     };
     void tick();
-    return () => { alive = false; };
-  }, [runId]);
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [runId, lastStep]);
+
+  // Edits that are not saved do not survive a reload or a closed tab; say so first.
+  const dirty = Boolean(draft) && (isNew ? (draft?.nodes.length ?? 0) > 1 : Boolean(stored.data) && JSON.stringify(draft) !== JSON.stringify(stored.data?.workflow));
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent): void => { e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   async function loadRuns(): Promise<void> {
-    if (!draft) return;
-    const { runs: list } = await api.runs(draft.name);
+    if (!draft || isNew) return;
+    let list: RunView[];
+    try { list = (await api.runs(draft.name)).runs; }
+    catch (err) { setNote(`Could not load the runs: ${err instanceof Error ? err.message : String(err)}`); return; }
     setRuns(list);
     if (list[0]) setRunId(list[0].id);
   }
@@ -183,7 +210,9 @@ export function WorkflowPage({ name }: { name: string }): ReactElement {
   }
 
   async function run(): Promise<void> {
-    if (!draft) return;
+    // One click, one run: a double-click must not start the host twice.
+    if (!draft || starting) return;
+    setStarting(true);
     setFieldProblems({});
     try {
       const args: Record<string, string> = { ...values };
@@ -193,6 +222,8 @@ export function WorkflowPage({ name }: { name: string }): ReactElement {
     } catch (err) {
       if (err instanceof FieldErrors) setFieldProblems(err.fields);
       else setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStarting(false);
     }
   }
 
@@ -205,7 +236,7 @@ export function WorkflowPage({ name }: { name: string }): ReactElement {
         <PageHead title={draft.name} info="Nodes joined by edges. Click a node to set it up; drag from a gold dot to connect; the list on the left is the same graph for the keyboard.">
           {grants.pending.length > 0 && <Meta tone="warn">waiting for approval: {grants.pending.join(', ')}</Meta>}
           {grants.refused.length > 0 && <Meta tone="danger">refused: {grants.refused.join(', ')}</Meta>}
-          <IconAction label="Run" icon={Icon.refresh({ size: 16 })} disabled={!canRun} onSelect={() => (draft.inputs.length > 0 ? setShowRun(true) : void run())} />
+          <IconAction label="Run" icon={Icon.refresh({ size: 16 })} disabled={!canRun || starting} onSelect={() => (draft.inputs.length > 0 ? setShowRun(true) : void run())} />
           <IconAction label="Runs" icon={Icon.clock({ size: 16 })} onSelect={() => setShowRuns((s) => !s)} on={showRuns} />
           <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" disabled={saving || !live?.ok} onClick={() => void save()}>{saving ? 'Saving…' : 'Save'}</button>
         </PageHead>
@@ -258,14 +289,14 @@ export function WorkflowPage({ name }: { name: string }): ReactElement {
           <InputsForm inputs={draft.inputs} values={values} files={files} problems={fieldProblems}
                       onChange={(n, v) => setValues((s) => ({ ...s, [n]: v }))} onFile={(n, f) => setFiles((s) => ({ ...s, [n]: f }))} />
           <div className="wf-drawer__head">
-            <button type="button" className="clp-btn clp-btn--primary clp-btn--md" onClick={() => void run()}>Run</button>
+            <button type="button" className="clp-btn clp-btn--primary clp-btn--md" disabled={starting} onClick={() => void run()}>{starting ? 'Starting…' : 'Run'}</button>
             <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" onClick={() => setShowRun(false)}>Cancel</button>
           </div>
         </div>
       )}
       {showRuns && (
         <RunsDrawer runs={runs} selected={currentRun} onSelect={setRunId}
-                    onStop={(id) => void api.stop(id).then(() => loadRuns())}
+                    onStop={(id) => void api.stop(id).then(() => loadRuns(), (err: unknown) => setNote(`Could not stop it: ${err instanceof Error ? err.message : String(err)}`))}
                     onOutput={async (id, n) => (await api.output(id, n)).output} />
       )}
     </section>
