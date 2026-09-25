@@ -5,6 +5,7 @@ import {
 } from '../api.js';
 import { Loading, Failed, useResource } from './shared.js';
 import { go } from '../nav.js';
+import { InputsForm } from '../workflows/InputsForm.js';
 
 /**
  * One tool, on its own page (issue 1).
@@ -110,70 +111,15 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
 
   return (
     <form className="tool-run" onSubmit={(e) => void run(e)} noValidate>
-      {tool.inputs.map((input) => (
-        <label key={input.name} className="tool-field" data-invalid={problems[input.name] ? 'true' : undefined}>
-          <span className="tool-field__label">
-            {input.label}
-            {/* Marked on the optional ones. Marking the required ones instead
-                puts an asterisk on almost every field, which reads as decoration
-                and stops being information. */}
-            {input.optional && <span className="tool-field__optional"> optional</span>}
-          </span>
-
-          {input.kind === 'file' && (
-            <input
-              className="clp-input" type="file"
-              aria-invalid={problems[input.name] ? true : undefined}
-              {...(input.accept ? { accept: input.accept } : {})}
-              onChange={(e) => {
-                const picked = e.target.files?.[0];
-                touched(input.name);
-                if (picked) setFiles((f) => ({ ...f, [input.name]: picked }));
-              }}
-            />
-          )}
-          {input.kind === 'text' && (
-            <input
-              className="clp-input" type="text"
-              aria-invalid={problems[input.name] ? true : undefined}
-              onChange={(e) => {
-                touched(input.name);
-                setValues((v) => ({ ...v, [input.name]: e.target.value }));
-              }}
-            />
-          )}
-          {input.kind === 'number' && (
-            <input
-              className="clp-input" type="number"
-              aria-invalid={problems[input.name] ? true : undefined}
-              onChange={(e) => {
-                touched(input.name);
-                setValues((v) => ({ ...v, [input.name]: e.target.value }));
-              }}
-            />
-          )}
-          {input.kind === 'select' && (
-            <select
-              className="clp-input"
-              aria-invalid={problems[input.name] ? true : undefined}
-              defaultValue=""
-              onChange={(e) => {
-                touched(input.name);
-                setValues((v) => ({ ...v, [input.name]: e.target.value }));
-              }}
-            >
-              <option value="">{input.optional ? 'Leave empty' : 'Choose…'}</option>
-              {(input.options ?? []).map((option) => (
-                <option key={option} value={option}>{option}</option>
-              ))}
-            </select>
-          )}
-
-          {problems[input.name] && (
-            <span className="clp-field__error">{problems[input.name]}</span>
-          )}
-        </label>
-      ))}
+      {/* The same form the workflow page uses (D-149): one renderer for the four kinds. */}
+      <InputsForm
+        inputs={tool.inputs}
+        values={Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)]))}
+        files={files}
+        problems={problems}
+        onChange={(name, value) => { touched(name); setValues((v) => ({ ...v, [name]: value })); }}
+        onFile={(name, file) => { touched(name); setFiles((f) => ({ ...f, [name]: file })); }}
+      />
 
       <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={busy}>
         {busy ? 'Running…' : 'Run'}
@@ -213,6 +159,22 @@ function InputEditor({ tool, onSaved }: { tool: GeneratedTool; onSaved: () => vo
   const [problem, setProblem] = useState<string | null>(null);
 
   const changed = JSON.stringify(inputs) !== JSON.stringify(tool.inputs);
+
+  /** What to tell her about the rewrite (D-68). */
+  const [rewrite, setRewrite] = useState('');
+
+  async function regenerate(): Promise<void> {
+    setProblem(null);
+    try {
+      await api.regenerate(tool.name, rewrite.trim());
+      setRewrite('');
+      // The rewrite runs as an activity, so the page picks up the new code
+      // when it reloads rather than when this call returns.
+      onSaved();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   async function save(): Promise<void> {
     setBusy(true);
@@ -255,6 +217,32 @@ function InputEditor({ tool, onSaved }: { tool: GeneratedTool; onSaved: () => vo
       >
         {busy ? 'Saving…' : 'Save changes'}
       </button>
+
+      {/*
+        * Write it again, under the same name (D-68).
+        *
+        * The fields above revise what the tool *says* it does. Its code could
+        * not be revised at all, so the fix for a near-miss was a second tool
+        * with a second name and the first one stayed on the list being not
+        * quite right.
+        */}
+      <div className="tool-rewrite">
+        <label className="clp-field">
+          <span className="clp-field__label">Write it again</span>
+          <textarea
+            className="clp-input" rows={2} value={rewrite}
+            placeholder="What should it do differently?"
+            onChange={(e) => setRewrite(e.target.value)}
+          />
+        </label>
+        <button
+          className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
+          disabled={!rewrite.trim() || busy}
+          onClick={() => void regenerate()}
+        >
+          Rewrite it
+        </button>
+      </div>
       {problem && <p className="clp-field__error">{problem}</p>}
     </div>
   );
