@@ -120,8 +120,8 @@ import { resolveBindAddresses, findTailscaleIp, type BindPlan } from './http/bin
 import { InstanceLock } from './http/lock.js';
 import { logonState, serviceInstall, serviceUninstall } from './cli/service.js';
 import { launchDetached, shutdownWithin } from './cli/restart.js';
-import { resultText } from '@cleo/shared';
-import { WorkflowEngine, checkArgs } from './workflows/engine.js';
+import { WorkflowEngine } from './workflows/engine.js';
+import { runScheduledWorkflow } from './workflows/scheduled.js';
 import { WorkflowBook } from './workflows/book.js';
 import { GrantBook } from './workflows/grants.js';
 import { buildRunners } from './workflows/runners.js';
@@ -1001,21 +1001,14 @@ ${text}`,
         /**
          * A schedule that runs a workflow instead of a prompt (D-149, §8).
          *
-         * The result text is what the automation delivers; a run that ends
-         * anywhere but `done` throws, which is what the failure policy expects.
+         * The result text is what the automation delivers; a run that fails
+         * throws, which is what the failure policy expects; a run that parks
+         * for an approval is a sentence, not a failure (workflows/scheduled.ts).
          */
         const job = jobBook.get(name);
         if (job?.workflow) {
           if (!workflowBook || !workflowEngine) throw new Error('Workflows are not ready yet.');
-          const stored = workflowBook.get(job.workflow);
-          if (!stored) throw new Error(`The workflow "${job.workflow}" no longer exists.`);
-          const bound = checkArgs(stored.workflow, job.workflowArgs ?? {});
-          if (!bound.ok) throw new Error(`Inputs missing for a scheduled run: ${Object.values(bound.fields).join(' ')}`);
-          const finished = await workflowEngine.start({
-            workflow: stored.workflow, version: stored.version, args: bound.args, trigger: 'schedule',
-          }).settled;
-          if (finished.status !== 'done') throw new Error(finished.error ?? `The run ended ${finished.status}.`);
-          return resultText(finished, stored.workflow);
+          return runScheduledWorkflow({ book: workflowBook, engine: workflowEngine }, { workflow: job.workflow, workflowArgs: job.workflowArgs });
         }
         /**
          * What this particular job is allowed (D-81).

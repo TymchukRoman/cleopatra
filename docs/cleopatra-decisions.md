@@ -5223,6 +5223,10 @@ grow, and the tech stack's dependency table takes one more row.
 - A run does not survive a restart: at boot every `running` row becomes
   `failed: the gateway restarted`. Honest, and cheaper than checkpointing a
   half-run script.
+- A scheduled run that parks for an approval is delivered as that sentence
+  and is not counted as a failure; the result of the resumed run then arrives
+  as a workflow notification rather than through the job's own delivery. Real,
+  and small.
 - `.superpowers/` joined `.gitignore`: the plan workspace is scratch.
 
 **What was deliberately not built.** Concurrent branches (nodes run one at a
