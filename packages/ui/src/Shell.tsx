@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
   DESTINATIONS, currentRoute, go, groupsWithItems, pinned, type ViewId,
 } from './nav.js';
@@ -13,7 +13,11 @@ import { TodosView } from './views/TodosView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
 import { WorkflowsView } from './views/WorkflowsView.js';
-import { WorkflowPage } from './views/WorkflowPage.js';
+/**
+ * The canvas page loads on demand: it brings React Flow and the whole
+ * validator, which every other screen paid for on first load (UI audit A1).
+ */
+const WorkflowPage = lazy(() => import('./views/WorkflowPage.js').then((m) => ({ default: m.WorkflowPage })));
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { EngineSwitch } from './EngineSwitch.js';
 import { paletteActions, putHandoff, type PaletteAction } from './palette-actions.js';
@@ -518,7 +522,9 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {/* One optional segment names the tool. The list and the tool are
               different screens, not one screen with a row expanded. */}
           {!booting && view === 'tools' && (routeId ? <ToolPage name={routeId} /> : <ToolsView />)}
-          {!booting && view === 'workflows' && (routeId ? <WorkflowPage name={routeId} query={routeQuery} /> : <WorkflowsView />)}
+          {!booting && view === 'workflows' && (routeId
+            ? <Suspense fallback={<Loading rows={6} />}><WorkflowPage name={routeId} query={routeQuery} /></Suspense>
+            : <WorkflowsView />)}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'digest' && <DigestView />}
           {!booting && view === 'library' && <LibraryView />}

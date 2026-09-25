@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { api, Unauthorized, type Health } from './api.js';
 import { Sun } from './design/motifs.js';
 import { Shell } from './Shell.js';
+import { ErrorBoundary } from './ErrorBoundary.js';
 
 /**
  * The three states Cleopatra can be in before you can use her (D-36, D-41).
@@ -149,12 +150,27 @@ export function App(): ReactElement {
 
   useEffect(() => { void probe(); }, [probe]);
 
+  // Opening the dashboard before the service was a dead end: the only way on
+  // was a manual reload (UI audit B3). While the gateway cannot be reached it
+  // is asked again, 2 s, 4 s, 8 s ... then every 30 s, and a button asks now.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!error) { setAttempt(0); return; }
+    const timer = setTimeout(() => { setAttempt((a) => a + 1); void probe(); }, Math.min(30_000, 2_000 * 2 ** attempt));
+    return () => clearTimeout(timer);
+  }, [error, attempt, probe]);
+
   const shellReady = health !== null && !health.setupRequired && !locked && !error;
 
   return (
     <>
       {shellReady ? (
-        <Shell onSignedOut={() => setLocked(true)} />
+        // The views each have a boundary; this one catches the chrome itself
+        // (the palette, the Make modal, the providers), which otherwise took the
+        // whole page to white (UI audit B4).
+        <ErrorBoundary where="dashboard">
+          <Shell onSignedOut={() => setLocked(true)} />
+        </ErrorBoundary>
       ) : (
         <main className="gate">
           <header className="gate__brand">
@@ -169,7 +185,8 @@ export function App(): ReactElement {
             <div className="clp-alert clp-alert--danger" role="alert">
               <h2 className="clp-alert__title">Cannot reach the gateway</h2>
               <p className="gate__hint">{error}</p>
-              <p className="gate__hint">Is it running? Start it with <code>cleo start</code>.</p>
+              <p className="gate__hint">Is it running? Start it with <code>cleo start</code>. This page keeps trying on its own.</p>
+              <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" onClick={() => void probe()}>Try again</button>
             </div>
           )}
 

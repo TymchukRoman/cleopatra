@@ -1,0 +1,98 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { chromium, type Browser, type Page } from 'playwright';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { seedPreview, type Preview } from './support/preview.js';
+
+/**
+ * What the dashboard does when the gateway misbehaves (UI audit, round 2).
+ *
+ * The gateway is made to fail on purpose with request interception, so each
+ * case is the owner's experience of one fault: a decision that did not go
+ * through, a gateway that was not up yet, a screen that threw. Skips visibly
+ * when Playwright or the built UI is missing, like the other browser suites.
+ */
+const PORT = 8825;
+let preview: Preview | null = null; let browser: Browser | null = null; let page: Page | null = null; let available = false;
+
+async function signIn(p: Page): Promise<void> {
+  await p.locator('input[type="password"]').fill(preview!.password);
+  await p.locator('input[type="password"]').press('Enter');
+  await p.waitForSelector('.clp-topbar', { timeout: 15_000 });
+}
+
+/** A clean start on a screen: navigate, reload (a hash change alone does not), and wait for the shell. */
+async function fresh(p: Page, hash: string): Promise<void> {
+  await p.goto(`${preview!.url}/${hash}`);
+  await p.reload();
+  await p.waitForSelector('.clp-topbar', { timeout: 20_000 });
+}
+
+beforeAll(async () => {
+  if (!existsSync(join(process.cwd(), 'packages', 'gateway', 'dist', 'public', 'index.html'))) {
+    console.warn('  ⚠ UI is not built — resilience suite skipped (npm run build)'); return;
+  }
+  try { browser = await chromium.launch(); } catch { console.warn('  ⚠ Playwright browser not installed — resilience suite skipped'); return; }
+  preview = await seedPreview(PORT);
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${preview.url}/#/approvals`);
+  await signIn(page);
+  available = true;
+}, 180_000);
+
+afterAll(async () => {
+  await page?.close().catch(() => {});
+  await browser?.close().catch(() => {});
+  await preview?.stop().catch(() => {});
+});
+
+describe('when the gateway misbehaves', () => {
+  it('a decision that did not go through says so on the card, and the card can be decided again', async () => {
+    if (!available) return;
+    await fresh(page!, '#/approvals');
+    const approve = page!.locator('.cartouche button', { hasText: 'Approve' }).first();
+    await approve.waitFor({ timeout: 15_000 });
+    await page!.route('**/api/approvals/*/approve', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The approval book is busy.' }) }));
+    await approve.click();
+    await expect.poll(async () => page!.locator('.cartouche [role="alert"]').first().textContent(), { timeout: 10_000 })
+      .toContain('The approval book is busy.');
+    expect(await approve.isEnabled()).toBe(true);
+    await page!.unroute('**/api/approvals/*/approve');
+  }, 60_000);
+
+  it('a gateway that was not up yet can be tried again, and is tried again on its own', async () => {
+    if (!available) return;
+    await page!.route('**/api/health', (route) => route.abort('connectionrefused'));
+    await page!.goto(`${preview!.url}/#/home`);
+    await page!.reload();
+    await page!.waitForSelector('text=Cannot reach the gateway', { timeout: 15_000 });
+    expect(await page!.locator('button', { hasText: 'Try again' }).count()).toBe(1);
+    await page!.unroute('**/api/health');
+    // Not clicked: the page retries by itself and gets in.
+    await page!.waitForSelector('.clp-topbar', { timeout: 20_000 });
+  }, 60_000);
+
+  it('the canvas library is not in the bundle every screen loads', async () => {
+    if (!available) return;
+    await fresh(page!, '#/home');
+    const mainHasCanvas = await page!.evaluate(async () => {
+      const src = [...document.querySelectorAll('script[src]')].map((s) => (s as HTMLScriptElement).src).find((u) => u.includes('/assets/index-'));
+      if (!src) return null;
+      return (await (await fetch(src)).text()).includes('react-flow__renderer');
+    });
+    expect(mainHasCanvas).toBe(false);
+    await page!.goto(`${preview!.url}/#/workflows/hello-twice`);
+    await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 15_000 }).toBe(3);
+  }, 60_000);
+
+  it('a screen that throws leaves the rail and the other screens working', async () => {
+    if (!available) return;
+    await page!.route('**/api/workflows', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ workflows: 'not a list' }) }));
+    await fresh(page!, '#/workflows');
+    await page!.waitForSelector('[role="alert"]', { timeout: 15_000 });
+    await page!.unroute('**/api/workflows');
+    await page!.locator('.clp-sidenav a, .clp-sidenav button', { hasText: 'Jobs' }).first().click();
+    await page!.waitForFunction(() => location.hash.startsWith('#/jobs'), undefined, { timeout: 10_000 });
+    expect(await page!.locator('.clp-topbar').count()).toBe(1);
+  }, 60_000);
+});
