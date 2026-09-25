@@ -29,6 +29,7 @@ beforeEach(() => {
     grants: new GrantBook({ store: store.workflows, approvals, endpoints, workspace: 'C:\\ws', onApprovalRaised: () => {} }),
     tools: { get: (name: string) => (name === 'csv_fix' ? { name } : null) },
     onScheduleChanged: () => { synced += 1; },
+    paused: () => store.getSetting('paused') === 'true',
   });
 });
 
@@ -181,5 +182,32 @@ describe('calling another workflow (round 2)', () => {
     book.save(childSpec('fetcher', [http('h')], [{ from: 'start', port: 'out', to: 'h' }]), 'ui');
     const trusted = Object.fromEntries(book.list().map((w) => [w.name, w.outputTrusted]));
     expect(trusted).toMatchObject({ quiet: true, fetcher: false });
+  });
+});
+
+describe('what the list says about a schedule that will not fire (row 318)', () => {
+  // A paused or switched-off schedule read as live on the Workflows screen:
+  // every day at 09:00, while nothing was going to run at all.
+  const scheduled = () => spec({ nodes: [start({ kind: 'schedule', expression: '0 9 * * *' }), shell('a')] });
+
+  it('says a schedule switched off on the Jobs screen is off', () => {
+    book.save(scheduled(), 'ui');
+    jobBook.setEnabled(scheduleJobName('demo'), false);
+    expect(book.list()[0]?.trigger).toMatch(/switched off/);
+    expect(book.get('demo')?.trigger).toMatch(/switched off/);
+  });
+
+  it('says a schedule held by Pause all is paused', () => {
+    store.setSetting('paused', 'true');
+    book.save(scheduled(), 'ui');
+    expect(book.list()[0]?.trigger).toMatch(/paused/);
+  });
+
+  it('adds nothing to a live one, or to one that is run by hand', () => {
+    book.save(scheduled(), 'ui');
+    expect(book.list()[0]?.trigger).not.toMatch(/paused|switched off/);
+    store.setSetting('paused', 'true');
+    book.save(spec(), 'ui');
+    expect(book.get('demo')?.trigger).toBe('when you run it');
   });
 });

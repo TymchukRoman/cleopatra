@@ -61,6 +61,8 @@ export interface WorkflowBookDeps {
   endpoints: EndpointBook;
   tools: { get(name: string): unknown | null };
   onScheduleChanged: () => void;
+  /** Whether Pause all is on, which holds a workflow's schedule too (row 318). */
+  paused?: () => boolean;
 }
 
 export function scheduleJobName(workflow: string): string {
@@ -250,7 +252,7 @@ export class WorkflowBook {
     return {
       workflow: parsed.workflow, version: row.version, source: row.source,
       createdAt: row.createdAt, updatedAt: row.updatedAt,
-      grants: this.deps.grants.stateFor(name), trigger: describeTrigger(parsed.workflow),
+      grants: this.deps.grants.stateFor(name), trigger: this.triggerOf(parsed.workflow),
     };
   }
 
@@ -260,6 +262,22 @@ export class WorkflowBook {
    * problems rather than vanishing: the owner can open the problems, re-save
    * it, or delete it, and nothing runs it meanwhile.
    */
+  /**
+   * The trigger in words, and whether it will actually fire (row 318).
+   *
+   * A schedule switched off on the Jobs screen, or held by Pause all, read as
+   * live here: "every day at 09:00" while nothing was going to run.
+   */
+  private triggerOf(workflow: Workflow): string {
+    const words = describeTrigger(workflow);
+    const start = workflow.nodes.find((n) => n.kind === 'start');
+    if (!start || start.kind !== 'start' || start.params.trigger.kind !== 'schedule') return words;
+    const job = this.deps.jobBook.get(scheduleJobName(workflow.name));
+    if (job && !job.enabled) return `${words}, switched off on the Jobs screen`;
+    if (this.deps.paused?.()) return `${words}, paused with everything else`;
+    return words;
+  }
+
   list(): WorkflowSummary[] {
     return this.deps.store.list().map((row) => {
       const last = this.deps.store.listRuns(row.name, 1)[0] ?? null;

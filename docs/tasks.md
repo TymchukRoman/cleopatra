@@ -38,7 +38,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 315 | The same review's sixteen minor findings (no BOM on `.ps1`, the running pulse rarely fires, no polling while awaiting approval, `wf-` not reserved in the job book, stale D-49 comments, an artifact's `from` not tainted, and the rest) | polish | done | D-149 round 2: fourteen fixed; paused-on-Jobs and the hash on the cartouche remain, rows 318 and 319 |
 | 316 | Workflows call workflows, with trust followed both ways | feature | done | D-149 round 2 |
 | 317 | A global template regex let a taint check miss a reference after any workflow with a template was validated | gap | done | D-149 round 2; each scan builds its own regex; regression test |
-| 318 | A paused workflow schedule still reads as live on the Workflows screen | polish | open | D-149 §8 |
+| 318 | A paused workflow schedule still reads as live on the Workflows screen | polish | done | D-149 §8; round 2: the trigger says switched off on the Jobs screen, or paused with everything else |
 | 319 | The grant hash shows on the approval card as noise | polish | open | D-149 |
 
 ## Removed — 2026-09-25 (D-148)

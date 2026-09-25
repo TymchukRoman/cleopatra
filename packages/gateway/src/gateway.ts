@@ -1123,6 +1123,7 @@ ${text}
     workflowBook = new WorkflowBook({
       store: store.workflows, grants: workflowGrants, jobBook, endpoints: endpointBook,
       tools: generatedTools, onScheduleChanged: () => scheduler.syncCustomJobs(),
+      paused: () => store.getSetting('paused') === 'true',
     });
     const workflowRunsDir = join(options.stateDir, 'workflow-runs');
     const book = workflowBook;
