@@ -100,3 +100,11 @@ describe('stopping a running command (final review, Important 2)', () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   }, 15_000);
 });
+
+describe('a command that prints too much (review minors)', () => {
+  it('is stopped with a sentence, not an exit code of NaN or a claim that it timed out', async () => {
+    const cmd = process.platform === 'win32' ? 'for /L %i in (1,1,30000) do @echo 0123456789' : 'yes 0123456789 | head -n 30000';
+    const out = await host.run({ command: cmd, cwd, taskId: 't1', timeoutMs: 20_000 });
+    expect(out).toEqual({ kind: 'failed', reason: 'It printed more than 200 KB, so it was stopped. Narrow what it prints.' });
+  }, 25_000);
+});

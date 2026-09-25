@@ -43,7 +43,8 @@ export interface HostExecRequest {
    * Node quotes each argument on Windows and escapes any quote inside it, so
    * `powershell -File "C:\a b\x.ps1"` reaches cmd.exe as `-File \"C:\a b\x.ps1\"`
    * and the path is refused. Set only by the workflow runner, whose line is
-   * built here and never typed by a model; `host_exec` keeps the old shape.
+   * built by the workflow shell runner (workflows/runners.ts) from fixed text
+   * and a path it chose, never typed by a model; `host_exec` keeps the old shape.
    */
   verbatim?: boolean;
   /** Stop, from the workflow run this belongs to: the child is killed and the answer is failed, Stopped (D-149). */
@@ -103,7 +104,11 @@ export class HostExec {
           ...(req.signal ? { signal: req.signal } : {}),
         },
         (error, stdout, stderr) => {
-          const exitCode = error && 'code' in error ? Number(error.code ?? 1) : 0;
+          // `code` is the exit status for a process that ran, and a string
+          // such as ERR_CHILD_PROCESS_STDIO_MAXBUFFER when Node itself stopped
+          // it; Number() of the second is NaN, which the ledger then recorded.
+          const code = error && 'code' in error ? error.code : 0;
+          const exitCode = typeof code === 'number' ? code : error ? 1 : 0;
 
           this.store.appendAudit({
             taskId: req.taskId,
@@ -113,6 +118,10 @@ export class HostExec {
 
           if (req.signal?.aborted) {
             resolve({ kind: 'failed', reason: 'Stopped.' });
+            return;
+          }
+          if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+            resolve({ kind: 'failed', reason: `It printed more than ${MAX_OUTPUT / 1000} KB, so it was stopped. Narrow what it prints.` });
             return;
           }
           if (error && error.killed) {
