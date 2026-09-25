@@ -1,0 +1,122 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { Store } from '../src/store/store.js';
+import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from '../src/tiers/approvals.js';
+import { EndpointBook } from '../src/mcp/endpoints.js';
+import { JobBook } from '../src/jobs/job-book.js';
+import { GrantBook } from '../src/workflows/grants.js';
+import { WorkflowBook, scheduleJobName } from '../src/workflows/book.js';
+
+let store: Store; let jobBook: JobBook; let book: WorkflowBook; let synced: number;
+
+const start = (trigger: unknown = { kind: 'manual' }) =>
+  ({ id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger } });
+const shell = (id: string, script = 'echo hi') =>
+  ({ id, kind: 'shell', label: id, position: { x: 0, y: 0 }, params: { language: 'cmd', script } });
+const spec = (overrides: Record<string, unknown> = {}) => ({
+  name: 'demo', description: 'A demo.', inputs: [],
+  nodes: [start(), shell('a')], edges: [{ from: 'start', port: 'out', to: 'a' }], ...overrides,
+});
+
+beforeEach(() => {
+  store = Store.open(':memory:');
+  const approvals = new ApprovalBook(store, { ttlWakingMs: DEFAULT_APPROVAL_TTL_MS });
+  const endpoints = new EndpointBook(store);
+  endpoints.add({ name: 'lights', url: 'https://hub.local/on', method: 'POST', description: 'x' });
+  jobBook = new JobBook(store, 'UTC');
+  synced = 0;
+  book = new WorkflowBook({
+    store: store.workflows, jobBook, endpoints,
+    grants: new GrantBook({ store: store.workflows, approvals, endpoints, workspace: 'C:\\ws', onApprovalRaised: () => {} }),
+    tools: { get: (name: string) => (name === 'csv_fix' ? { name } : null) },
+    onScheduleChanged: () => { synced += 1; },
+  });
+});
+
+describe('saving', () => {
+  it('validates, stores, and reports what needs approving', () => {
+    const out = book.save(spec({ nodes: [start(), shell('a', 'npm install x')] }), 'ui');
+    if (!out.ok) throw new Error(out.problems.map((p) => p.message).join(' '));
+    expect(out.version).toBe(1);
+    expect(out.approvals.map((a) => (a.payload as { node: string }).node)).toEqual(['a']);
+    expect(book.get('demo')?.grants.pending).toEqual(['a']);
+  });
+
+  it('refuses a tool or endpoint that does not exist, by node', () => {
+    const out = book.save(spec({
+      nodes: [start(), { id: 't', kind: 'tool', label: 't', position: { x: 0, y: 0 }, params: { tool: 'nope' } },
+        { id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'ghost' } }],
+      edges: [{ from: 'start', port: 'out', to: 't' }, { from: 't', port: 'out', to: 'h' }],
+    }), 'ui');
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.problems).toContainEqual({ node: 't', field: 'params.tool', message: 'There is no tool called "nope". Make it first, or pick one from the Tools screen.' });
+    expect(out.problems).toContainEqual({ node: 'h', field: 'params.endpoint', message: 'There is no endpoint called "ghost". Register it on the Tools screen first.' });
+    expect(store.workflows.get('demo')).toBeNull();
+  });
+
+  it('returns validation problems untouched and stores nothing', () => {
+    const out = book.save(spec({ nodes: [start(), shell('a'), shell('orphan')] }), 'ui');
+    expect(out.ok).toBe(false);
+    expect(store.workflows.get('demo')).toBeNull();
+  });
+});
+
+describe('the schedule on the Start node', () => {
+  it('makes an automation that runs the workflow, and removes it when the trigger goes manual', () => {
+    const out = book.save(spec({ nodes: [start({ kind: 'schedule', expression: '0 9 * * 1', deliver: 'both' }), shell('a')] }), 'ui');
+    expect(out.ok).toBe(true);
+    const job = jobBook.get(scheduleJobName('demo'));
+    expect(job).toMatchObject({ expression: '0 9 * * 1', workflow: 'demo', deliver: 'both', workflowArgs: {} });
+    expect(synced).toBe(1);
+    expect(book.get('demo')?.trigger).toBe('every Monday at 09:00');
+
+    book.save(spec({ nodes: [start({ kind: 'schedule', expression: '0 10 * * 1' }), shell('a')] }), 'ui');
+    expect(jobBook.get(scheduleJobName('demo'))?.expression).toBe('0 10 * * 1');
+
+    book.save(spec(), 'ui');
+    expect(jobBook.get(scheduleJobName('demo'))).toBeNull();
+    expect(book.get('demo')?.trigger).toBe('when you run it');
+  });
+
+  it('carries the input defaults as the scheduled args, and refuses a required input without one', () => {
+    const withDefault = spec({
+      inputs: [{ kind: 'text', name: 'city', label: 'City', default: 'Kyiv' }],
+      nodes: [start({ kind: 'schedule', expression: '0 9 * * *' }), shell('a')],
+    });
+    expect(book.save(withDefault, 'ui').ok).toBe(true);
+    expect(jobBook.get(scheduleJobName('demo'))?.workflowArgs).toEqual({ city: 'Kyiv' });
+
+    const without = spec({
+      inputs: [{ kind: 'text', name: 'city', label: 'City' }],
+      nodes: [start({ kind: 'schedule', expression: '0 9 * * *' }), shell('a')],
+    });
+    const out = book.save(without, 'ui');
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.problems).toContainEqual({ node: null, field: 'inputs.city', message: 'A scheduled run has nobody to ask, so "City" needs a default or must be optional.' });
+  });
+
+  it('puts the floor and the cap on the Start node, and saves nothing (Review Focus 5)', () => {
+    const fast = book.save(spec({ nodes: [start({ kind: 'schedule', expression: '* * * * *' }), shell('a')] }), 'ui');
+    expect(fast.ok).toBe(false);
+    if (!fast.ok) expect(fast.problems[0]).toMatchObject({ node: 'start', field: 'params.trigger.expression' });
+    expect(store.workflows.get('demo')).toBeNull();
+
+    for (let i = 0; i < 10; i += 1) jobBook.create({ name: `job-${i}`, prompt: 'x', expression: '0 9 * * *' });
+    const capped = book.save(spec({ nodes: [start({ kind: 'schedule', expression: '0 9 * * *' }), shell('a')] }), 'ui');
+    expect(capped.ok).toBe(false);
+    if (!capped.ok) expect(capped.problems[0]!.message).toContain('10 active automations');
+    expect(store.workflows.get('demo')).toBeNull();
+  });
+});
+
+describe('listing and removing', () => {
+  it('summarises, and removing takes the schedule automation too', () => {
+    book.save(spec({ nodes: [start({ kind: 'schedule', expression: '0 9 * * *' }), shell('a')] }), 'chat');
+    const [summary] = book.list();
+    expect(summary).toMatchObject({ name: 'demo', version: 1, source: 'chat', inputs: 0, lastRun: null });
+    expect(book.remove('demo')).toBe(true);
+    expect(jobBook.get(scheduleJobName('demo'))).toBeNull();
+    expect(book.list()).toEqual([]);
+  });
+});
