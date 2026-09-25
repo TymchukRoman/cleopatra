@@ -32,7 +32,16 @@ import { go } from './nav.js';
  * product, and a UI that hints otherwise would be lying about what it does.
  */
 
-type Link = 'connecting' | 'open' | 'lost';
+/**
+ * Where the chat connection stands (round 2).
+ *
+ * `reconnecting` is a drop being retried on its own. `signed-out` is the
+ * gateway saying the session is no longer valid, which no retry can fix.
+ */
+type Link = 'connecting' | 'open' | 'reconnecting' | 'signed-out';
+
+/** Waits between attempts after a drop: quick at first, then every fifteen seconds. */
+const RECONNECT_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 interface Message {
   role: 'you' | 'cleopatra';
@@ -151,13 +160,17 @@ export function Chat({ engineReady, conversationId }: {
 
   // Opening a conversation from elsewhere — a project page, the palette — is a
   // hash change, not a remount, so the id has to be watched rather than read once.
-  useEffect(() => {
-    setActive(conversationId);
-    activeRef.current = conversationId;
-    if (!conversationId) { setMessages([]); return; }
-
-    void api.get(conversationId)
+  /**
+   * A conversation as the gateway kept it.
+   *
+   * Also how a reply that finished while the connection was down reaches the
+   * screen (round 2). An answer to a conversation the owner has since left is
+   * dropped rather than drawn over the one now open.
+   */
+  function loadHistory(id: string, onFailure?: () => void): void {
+    void api.get(id)
       .then(({ messages: history }) => {
+        if (activeRef.current !== id) return;
         setMessages(history.map((m) => ({
           role: m.role === 'owner' ? 'you' : 'cleopatra',
           text: m.text,
@@ -166,19 +179,46 @@ export function Chat({ engineReady, conversationId }: {
           ...(metaLine(m.meta ?? {}) ? { meta: metaLine(m.meta ?? {})! } : {}),
         })));
       })
-      .catch(() => setMessages([]));
-  }, [conversationId]);
+      .catch(() => { if (activeRef.current === id) onFailure?.(); });
+  }
 
   useEffect(() => {
+    setActive(conversationId);
+    activeRef.current = conversationId;
+    if (!conversationId) { setMessages([]); return; }
+    loadHistory(conversationId, () => setMessages([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId]);
+
+  /**
+   * The connection, and its replacement when it drops (UI audit, round 2).
+   *
+   * It was opened once. After the Restart button in Settings, a closed laptop
+   * lid or a network blip, chat said "reload to sign in again" until someone
+   * did, and nothing had been wrong with the sign-in. A drop is now retried on
+   * its own, quickly at first and then every fifteen seconds, and at once when
+   * the tab comes back into view or the network returns. A close with 1008 is
+   * the gateway ending the session, which no retry fixes, so that one stops
+   * and says so.
+   */
+  useEffect(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const socket = new WebSocket(`${protocol}://${window.location.host}/api/chat`);
-    socketRef.current = socket;
-    let everOpened = false;
+    let disposed = false;
+    let attempt = 0;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    /** "Could not reach" is said once per outage, not once per attempt. */
+    let saidUnreachable = false;
+    /** Dropped in the middle of an answer: read the conversation again once back. */
+    let rereadOnOpen = false;
 
-    socket.onopen = () => { everOpened = true; setLink('open'); };
-
-    socket.onmessage = (event: MessageEvent<string>) => {
-      const { type, data } = JSON.parse(event.data) as { type: string; data: unknown };
+    const onFrame = (event: MessageEvent<string>): void => {
+      let frame: { type: string; data: unknown };
+      try {
+        frame = JSON.parse(event.data) as { type: string; data: unknown };
+      } catch {
+        return;   // one frame that cannot be read is not worth ending the chat for
+      }
+      const { type, data } = frame;
 
       // The server opened one for us because we sent a message without naming
       // one. Adopt it, so the next message lands in the same conversation.
@@ -279,22 +319,68 @@ export function Chat({ engineReady, conversationId }: {
      * running". An earlier version printed the sign-in message for both, which
      * sent people to re-authenticate against a gateway that was simply down.
      */
-    socket.onclose = (event: CloseEvent) => {
-      setBusy(false);
-      setDoing(null);
-      setLink('lost');
-      if (everOpened) return;
+    const connect = (): void => {
+      if (disposed) return;
+      if (retry !== null) { clearTimeout(retry); retry = null; }
+      const socket = new WebSocket(`${protocol}://${window.location.host}/api/chat`);
+      socketRef.current = socket;
+      let opened = false;
 
-      const signedOut = event.code === 1008;
-      setMessages((prev) => [...prev, {
-        role: 'cleopatra',
-        text: signedOut
-          ? `${event.reason || 'Your session is no longer valid'} — reload the page and sign in again.`
-          : 'I could not reach the gateway. Check that it is running (`cleo start`), then reload.',
-        error: true,
-      }]);
+      socket.onopen = () => {
+        opened = true;
+        attempt = 0;
+        saidUnreachable = false;
+        setLink('open');
+        if (rereadOnOpen && activeRef.current) loadHistory(activeRef.current);
+        rereadOnOpen = false;
+      };
+      socket.onmessage = onFrame;
+      socket.onclose = (event: CloseEvent) => {
+        if (disposed || socketRef.current !== socket) return;
+        setDoing(null);
+        setBusy((was) => { if (was) rereadOnOpen = true; return false; });
+
+        // The gateway accepts the upgrade and then closes with 1008, so this
+        // arrives after an open. It used to be dropped for exactly that reason.
+        if (event.code === 1008) {
+          setLink('signed-out');
+          setMessages((prev) => [...prev, {
+            role: 'cleopatra',
+            text: `${event.reason || 'Your session is no longer valid'} — reload the page and sign in again.`,
+            error: true,
+          }]);
+          return;
+        }
+
+        if (!opened && !saidUnreachable) {
+          saidUnreachable = true;
+          setMessages((prev) => [...prev, {
+            role: 'cleopatra',
+            text: 'I could not reach the gateway. I will keep trying; check that it is running (`cleo start`).',
+            error: true,
+          }]);
+        }
+        setLink('reconnecting');
+        const wait = RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)] ?? 15_000;
+        attempt += 1;
+        retry = setTimeout(connect, wait);
+      };
     };
-    return () => socket.close();
+
+    /** Back in view, or back online: no need to sit out the rest of a wait. */
+    const soon = (): void => { if (retry !== null && !document.hidden) connect(); };
+
+    connect();
+    window.addEventListener('online', soon);
+    document.addEventListener('visibilitychange', soon);
+    return () => {
+      disposed = true;
+      if (retry !== null) clearTimeout(retry);
+      window.removeEventListener('online', soon);
+      document.removeEventListener('visibilitychange', soon);
+      socketRef.current?.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, doing]);
@@ -548,7 +634,8 @@ export function Chat({ engineReady, conversationId }: {
             rows={1}
             value={draft}
             placeholder={
-              link === 'lost' ? 'Disconnected — reload to sign in again'
+              link === 'signed-out' ? 'Signed out — reload to sign in again'
+                : link === 'reconnecting' ? 'Reconnecting…'
                 : link === 'connecting' ? 'Connecting…'
                 : engineReady ? 'Say something… (Shift+Enter for a new line)' : 'Connect Claude first'
             }
@@ -579,10 +666,10 @@ export function Chat({ engineReady, conversationId }: {
             <button className="clp-btn clp-btn--primary clp-btn--md" type="submit"
               disabled={!draft.trim() || !engineReady || link !== 'open'}
             >
-              {link === 'lost' ? 'Disconnected' : 'Send'}
+              {link === 'signed-out' ? 'Signed out' : link === 'reconnecting' ? 'Reconnecting' : 'Send'}
             </button>
           )}
-          {link === 'lost' && (
+          {(link === 'signed-out' || link === 'reconnecting') && (
             <button className="clp-btn clp-btn--secondary clp-btn--md" type="button" onClick={() => window.location.reload()}>
               Reload
             </button>
