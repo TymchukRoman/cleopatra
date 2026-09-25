@@ -51,8 +51,8 @@ const KINDS: Record<string, ArtifactKind> = {
 };
 
 /** Never worth listing, and confusing when they appear. */
-const SKIP_DIRS = new Set(['node_modules', '.git', '.cache', '__pycache__']);
-const SKIP_FILES = new Set(['.gitkeep', '.DS_Store', 'Thumbs.db']);
+export const SKIP_DIRS = new Set(['node_modules', '.git', '.cache', '__pycache__']);
+export const SKIP_FILES = new Set(['.gitkeep', '.DS_Store', 'Thumbs.db']);
 
 /** How much of a file is read to describe it. */
 const PEEK_BYTES = 64 * 1024;

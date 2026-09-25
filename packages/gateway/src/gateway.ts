@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import fastifyCookie from '@fastify/cookie';
 import fastifyWebsocket from '@fastify/websocket';
@@ -110,9 +111,8 @@ import { OllamaVision } from './engines/vision.js';
 import { Seeing } from './capabilities/seeing.js';
 import { minutesInZone } from './sched/schedule.js';
 import { readPreferences, writePreferences, digestExpression } from './store/preferences.js';
-import {
-  listArtifacts, readSearchableText, removeArtifact, resolveArtifact, NotAnArtifact,
-} from './library/library.js';
+import { removeArtifact, resolveArtifact, NotAnArtifact } from './library/library.js';
+import { LibraryListing } from './library/listing.js';
 import { Agent } from './agent/agent.js';
 import { ApprovalFlow } from './agent/approval-flow.js';
 import { Scheduler } from './agent/scheduler.js';
@@ -2944,10 +2944,15 @@ ${text}
        *
        * Read on every request rather than captured at boot, so pointing her at
        * a vault takes effect without a restart. Absent for everyone who has
-       * not set one.
+       * not set one. (It was a plain property, read once at boot, until round
+       * 2: a vault chosen in Settings listed nothing until a restart.)
        */
-      vault: store.getSetting('library.vault') ?? undefined,
+      get vault(): string | undefined {
+        return store.getSetting('library.vault') || undefined;
+      },
     };
+    /** Lists without holding the event loop, and remembers what it read (round 2). */
+    const libraryListing = new LibraryListing();
 
     /**
      * The digest archive (D-49).
@@ -3425,18 +3430,23 @@ ${text}
     app.get('/api/notes/graph', async (req) => {
       const q = req.query as { note?: string } | undefined;
 
-      const files = listArtifacts(libraryRoots)
+      const notes = (await libraryListing.list(libraryRoots))
         .filter((a) => /\.(md|markdown|txt)$/i.test(a.name))
-        .slice(0, 500)
-        .map((a) => {
+        .slice(0, 500);
+      // Read without blocking, a few at a time (round 2): five hundred
+      // synchronous reads held every chat stream while the graph was drawn.
+      const files: { path: string; text: string }[] = [];
+      for (let i = 0; i < notes.length; i += 16) {
+        files.push(...await Promise.all(notes.slice(i, i + 16).map(async (a) => {
           try {
-            return { path: a.path, text: readFileSync(resolveArtifact(libraryRoots, a.source, a.path), 'utf8') };
+            return { path: a.path, text: await readFile(resolveArtifact(libraryRoots, a.source, a.path), 'utf8') };
           } catch {
             // A file that vanished between listing and reading is not an error
             // worth failing the whole graph for.
             return { path: a.path, text: '' };
           }
-        });
+        })));
+      }
 
       const graph = buildGraph(files);
 
@@ -3862,8 +3872,8 @@ ${text}
      * things are safe — so removal stays the armed button it already is (D-58).
      */
     app.get('/api/library/duplicates', async () => {
-      const artifacts = listArtifacts(libraryRoots);
-      const withText = readSearchableText(libraryRoots, artifacts);
+      const artifacts = await libraryListing.list(libraryRoots);
+      const withText = await libraryListing.withText(libraryRoots, artifacts);
       const byPath = new Map(withText.map((a) => [a.path, a.text ?? '']));
 
       return {
@@ -4514,7 +4524,7 @@ ${text}
      * and finding any of it meant knowing the path. A workspace whose output you
      * cannot find produces write-only work.
      */
-    app.get('/api/library', async () => ({ artifacts: listArtifacts(libraryRoots) }));
+    app.get('/api/library', async () => ({ artifacts: await libraryListing.list(libraryRoots) }));
 
     /**
      * Opens one in whatever the owner normally uses.
