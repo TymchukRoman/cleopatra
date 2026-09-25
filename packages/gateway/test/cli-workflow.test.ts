@@ -1,0 +1,122 @@
+import { describe, it, expect } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseRunArgs, runWorkflow, workflowCommand, looksLikeWorkflowName, type ClientLike, type Io } from '../src/cli/workflow-command.js';
+
+function fakeClient(routes: Record<string, (body?: unknown) => unknown>): ClientLike & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    async request(method, path, body) {
+      calls.push(`${method} ${path}`);
+      const handler = routes[`${method} ${path}`];
+      if (!handler) throw Object.assign(new Error(`404 ${method} ${path}`), { status: 404 });
+      return handler(body) as never;
+    },
+  };
+}
+function io(): Io & { out: string[]; err: string[] } {
+  const out: string[] = []; const err: string[] = [];
+  return { out, err, print: (t) => out.push(t), warn: (t) => err.push(t), sleep: async () => {} };
+}
+
+describe('parsing', () => {
+  it('binds --flags to inputs and keeps the switches apart', () => {
+    expect(parseRunArgs(['imagegen', '--prompt', 'a cat', '--size', '512', '--json', '--no-wait']))
+      .toEqual({ name: 'imagegen', args: { prompt: 'a cat', size: '512' }, json: true, noWait: true });
+    expect(parseRunArgs(['imagegen', '--prompt=a dog'])).toEqual({ name: 'imagegen', args: { prompt: 'a dog' }, json: false, noWait: false });
+  });
+
+  it('knows what could be a workflow name and what is a prompt', () => {
+    expect(looksLikeWorkflowName(['imagegen', '--prompt', 'x'])).toBe(true);
+    expect(looksLikeWorkflowName(['what is the weather like'])).toBe(false);
+    expect(looksLikeWorkflowName(['--stream', 'hello'])).toBe(false);
+  });
+});
+
+describe('cleo run <workflow>', () => {
+  const run = { id: 'r1', name: 'demo', status: 'running', nodes: {}, error: null, startedAt: 't', endedAt: null };
+  it('starts the run, prints nodes as they settle, and exits 0 on done', async () => {
+    let polls = 0;
+    const client = fakeClient({
+      'GET /api/workflows/demo': () => ({ workflow: { name: 'demo', inputs: [] } }),
+      'POST /api/workflows/demo/run': () => ({ run, activityId: 'a' }),
+      'GET /api/workflow-runs/r1': () => (++polls < 2
+        ? { run: { ...run, nodes: { start: { ok: true, skipped: false, output: '' } } } }
+        : { run: { ...run, status: 'done', nodes: { start: { ok: true, skipped: false, output: '' }, say: { ok: true, skipped: false, output: 'hi' } } } }),
+    });
+    const o = io();
+    const code = await runWorkflow(client, parseRunArgs(['demo', '--word', 'hi']), o);
+    expect(code).toBe(0);
+    expect(o.out.some((l) => l.includes('say') && l.includes('done'))).toBe(true);
+    expect(client.calls[1]).toBe('POST /api/workflows/demo/run');
+  });
+
+  it('exits 3 on failed and prints the reason; 4 on awaiting with --no-wait', async () => {
+    const failed = fakeClient({
+      'GET /api/workflows/demo': () => ({ workflow: { name: 'demo', inputs: [] } }),
+      'POST /api/workflows/demo/run': () => ({ run, activityId: 'a' }),
+      'GET /api/workflow-runs/r1': () => ({ run: { ...run, status: 'failed', error: '"say" failed: boom' } }),
+    });
+    const o = io();
+    expect(await runWorkflow(failed, parseRunArgs(['demo']), o)).toBe(3);
+    expect(o.err.at(-1)).toContain('boom');
+
+    const parked = fakeClient({
+      'GET /api/workflows/demo': () => ({ workflow: { name: 'demo', inputs: [] } }),
+      'POST /api/workflows/demo/run': () => ({ run, activityId: 'a' }),
+      'GET /api/workflow-runs/r1': () => ({ run: { ...run, status: 'awaiting-approval', awaitingNode: 'say', awaitingApprovalId: 'ap' } }),
+    });
+    expect(await runWorkflow(parked, parseRunArgs(['demo', '--no-wait']), io())).toBe(4);
+  });
+
+  it('a 400 with fields becomes one line per field and exit 2', async () => {
+    const client = fakeClient({
+      'GET /api/workflows/demo': () => ({ workflow: { name: 'demo', inputs: [] } }),
+      'POST /api/workflows/demo/run': () => { throw Object.assign(new Error('Some inputs are missing.'), { status: 400, fields: { word: 'Word is needed.' } }); },
+    });
+    const o = io();
+    expect(await runWorkflow(client, parseRunArgs(['demo']), o)).toBe(2);
+    expect(o.err).toContain('  --word   Word is needed.');
+  });
+
+  it('an unknown workflow says so and exits 2', async () => {
+    const o = io();
+    expect(await runWorkflow(fakeClient({}), parseRunArgs(['nope']), o)).toBe(2);
+    expect(o.err[0]).toContain('No workflow called "nope"');
+  });
+});
+
+describe('cleo workflow', () => {
+  it('list, show, schema and rm talk to the right routes; nonsense is usage', async () => {
+    const client = fakeClient({
+      'GET /api/workflows': () => ({ workflows: [{ name: 'demo', description: 'x', trigger: 'when you run it', inputs: 1, grants: { pending: [], refused: [] }, lastRun: null }] }),
+      'GET /api/workflows/demo': () => ({ workflow: { name: 'demo', nodes: [] }, version: 2, trigger: 'when you run it', grants: { pending: [], refused: [] } }),
+      'GET /api/workflows/schema': () => ({ schema: { type: 'object' } }),
+      'DELETE /api/workflows/demo': () => ({ ok: true }),
+    });
+    const o = io();
+    expect(await workflowCommand(['list'], client, o)).toBe(0);
+    expect(o.out.join('\n')).toContain('demo');
+    expect(await workflowCommand(['show', 'demo'], client, o)).toBe(0);
+    expect(await workflowCommand(['schema'], client, o)).toBe(0);
+    expect(await workflowCommand(['rm', 'demo'], client, o)).toBe(0);
+    expect(await workflowCommand(['nonsense'], client, o)).toBe(2);
+  });
+
+  it('validate and put read the file, report problems by node, and list approvals raised', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cleo-cli-'));
+    const file = join(dir, 'demo.json');
+    writeFileSync(file, JSON.stringify({ name: 'demo', description: 'x', nodes: [] }));
+    const client = fakeClient({
+      'POST /api/workflows/validate': () => ({ problems: [{ node: 'a', field: 'x', message: 'Bad.' }], approvalsNeeded: [] }),
+      'PUT /api/workflows/demo': () => ({ workflow: { name: 'demo' }, version: 1, approvals: [{ id: 'ap', payload: { node: 'a' } }], grants: { pending: ['a'], refused: [] } }),
+    });
+    const o = io();
+    expect(await workflowCommand(['validate', file], client, o)).toBe(1);
+    expect(o.err).toContain('  a · x: Bad.');
+    expect(await workflowCommand(['put', file], client, o)).toBe(0);
+    expect(o.out.join('\n')).toContain('1 step needs your approval: a');
+  });
+});

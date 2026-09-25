@@ -15,6 +15,7 @@ import { resolveSync } from '../sync/storage-sync.js';
 import { speak, voiceCapability } from '../channels/speak.js';
 import { SecretStore, SECRET_NAMES, type SecretName } from '../secrets/secret-store.js';
 import { defaultProtector } from '../secrets/protector.js';
+import { restoreSnapshot } from '../sync/restore.js';
 import { runCommand, runUsage } from './run-command.js';
 import { doctor, formatDoctorReport } from './doctor.js';
 import { serviceInstall, serviceUninstall, serviceStatus } from './service.js';
@@ -24,6 +25,8 @@ import {
   restartGateway, formatRestartResult, launchDetached, detachedLogPath, shutdownWithin,
 } from './restart.js';
 import { verifyAll, formatVerifyReport } from './verify.js';
+import { GatewayClient } from './gateway-client.js';
+import { parseRunArgs, runWorkflow, workflowCommand, looksLikeWorkflowName } from './workflow-command.js';
 import { createInterface } from 'node:readline/promises';
 
 export const STATE_DIR =
@@ -43,7 +46,10 @@ function usage(): never {
   cleo secret set <name>    set a credential, read from stdin or prompted
   cleo secret rm <name>     remove a credential
   cleo run <prompt>         drive the runner directly (debugging)
-  cleo connect <service>    guided setup: telegram | discord | claude | omniroute | ollama
+  cleo run <workflow> [--input value]…   run one of your workflows
+  cleo workflow <list|show|put|validate|rm|runs|schema>
+  cleo connect <service>    guided setup: telegram | discord | claude | ollama
+  cleo restore <target>    decrypt the backup to a new file (never over a live one)
   cleo engine [mode]        show or set which engine picks models (auto|subscription|local)
   cleo verify               prove each configured service against the real thing
   cleo backup               run a backup now and say what happened
@@ -139,19 +145,7 @@ async function cmdStart(argv: string[]): Promise<void> {
  * `auto` is opt-in because it changes where the owner's words are sent, and that
  * is not a decision to make on someone's behalf by defaulting it on.
  */
-/**
- * `local` is deliberately absent.
- *
- * It was offered, accepted, stored — and then silently fell back to the
- * subscription, because ollama speaks OpenAI rather than Anthropic and `claude`
- * cannot be pointed at it the way it can at OmniRoute. A mode that is accepted
- * and ignored is worse than one that does not exist: it tells the owner their
- * choice took effect.
- *
- * The local model is used in `auto` (it does the judging) and is reachable with
- * tools by registering it as an OmniRoute provider node.
- */
-const ENGINE_MODES = ['auto', 'subscription', 'omniroute'] as const;
+const ENGINE_MODES = ['auto', 'subscription', 'local'] as const;
 
 /**
  * `cleo say` — hear the offline voice (roadmap 5.9, D-23).
@@ -378,6 +372,39 @@ async function main(): Promise<void> {
     case 'backup': return cmdBackup();
     case 'say': return cmdSay(argv);
     case 'engine': return cmdEngine(argv);
+    /**
+     * Bring a backup back (D-68).
+     *
+     * `push` was the only operation, so the encrypted snapshot in the backup
+     * repository could be written forever and never read. Writes to a path the
+     * owner names and refuses an existing file — the last step, moving it into
+     * place, stays manual because that is where they get to stop the gateway
+     * first.
+     */
+    case 'restore': {
+      const target = argv[1];
+      if (!target) {
+        console.error('cleo restore <target.sqlite>   — restores the backup to a new file');
+        process.exit(2);
+      }
+      const store = Store.open(join(STATE_DIR, 'cleopatra.sqlite'));
+      const secrets = new SecretStore(store, defaultProtector());
+      const passphrase = secrets.get('storage.backupKey');
+      store.close();
+
+      if (!passphrase) {
+        console.error('No backup passphrase is set, so there is nothing to decrypt.');
+        process.exit(1);
+      }
+
+      const result = restoreSnapshot(join(STATE_DIR, 'backup'), passphrase, target!);
+      console.log(result.detail);
+      if (result.ok) {
+        console.log('Stop Cleopatra, move it over cleopatra.sqlite, and start her again.');
+      }
+      process.exit(result.ok ? 0 : 1);
+      break;
+    }
     case 'doctor': {
       const report = await doctor(STATE_DIR);
       console.log(formatDoctorReport(report));
@@ -422,10 +449,47 @@ ${result.message}
     }
     case 'run': {
       if (argv.length === 0) runUsage();
+      /**
+       * A workflow by name, or a raw prompt (D-149).
+       *
+       * `cleo run imagegen --prompt "…"` runs the workflow; `cleo run "what is
+       * the weather"` keeps its old meaning. The first word decides: a
+       * name-shaped word followed by nothing or by --flags is a workflow, and
+       * only when the gateway is up and knows it.
+       */
+      if (looksLikeWorkflowName(argv)) {
+        const client = GatewayClient.fromState(STATE_DIR);
+        if (client) {
+          const parsed = parseRunArgs(argv);
+          let known = false;
+          try { await client.request('GET', `/api/workflows/${parsed.name}`); known = true; }
+          catch (err) {
+            const status = (err as { status?: number }).status;
+            if (status !== 404) { console.error(err instanceof Error ? err.message : String(err)); process.exit(1); }
+            if (argv.length > 1) { console.error(`No workflow called "${parsed.name}". \`cleo workflow list\` shows what there is.`); process.exit(2); }
+            console.error(`(no workflow called "${parsed.name}" — running it as a prompt)`);
+          }
+          if (known) process.exit(await runWorkflow(client, parsed, cliIo));
+        }
+      }
       return runCommand(argv);
     }
+    case 'workflow': process.exit(await workflowCommand(argv, needGateway(), cliIo));
     default: usage();
   }
+}
+
+const cliIo = {
+  print: (t: string) => console.log(t),
+  warn: (t: string) => console.error(t),
+  sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+};
+
+/** A running gateway, or an exit that says how to get one. */
+function needGateway(): GatewayClient {
+  const client = GatewayClient.fromState(STATE_DIR);
+  if (!client) { console.error('Cleo is not running. Start it with `cleo start`.'); process.exit(1); }
+  return client;
 }
 
 main().catch((err: unknown) => {
