@@ -1,0 +1,8 @@
+/* The navigation hub (round 2): link hits in the palette, and the hub bar on Links. */
+.palette__hint { margin-left: auto; color: var(--text-3); font-size: var(--fs-small); }
+.links-hub { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin: 0 0 var(--sp-3); }
+.links-hub__sort { max-width: 220px; }
+.links-hub__import { display: grid; gap: var(--sp-2); margin: 0 0 var(--sp-3); }
+.links-hub__import textarea { min-height: 120px; }
+.links-group__open { margin-left: auto; }
+.links-group__head { display: flex; align-items: center; gap: var(--sp-2); }

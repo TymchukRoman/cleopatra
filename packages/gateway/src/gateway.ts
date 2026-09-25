@@ -123,6 +123,8 @@ import { launchDetached, shutdownWithin } from './cli/restart.js';
 import { WorkflowEngine } from './workflows/engine.js';
 import { runScheduledWorkflow } from './workflows/scheduled.js';
 import { errorReply } from './http/error-reply.js';
+import { registerLinkHubRoutes } from './links/hub-routes.js';
+import { registerLinkTools } from './links/link-tools.js';
 import { WorkflowBook } from './workflows/book.js';
 import { GrantBook } from './workflows/grants.js';
 import { buildRunners } from './workflows/runners.js';
@@ -1140,6 +1142,8 @@ ${text}
       registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
       notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },
     });
+    // "Bookmark this" from chat (round 2); host-work only, typed answer only.
+    registerLinkTools({ registry: toolRegistry, links });
 
     const plan = resolveBindAddresses({
       hasPassword: secrets.has('ui.password'),
@@ -2100,6 +2104,8 @@ ${text}
       book: workflowBook, engine: workflowEngine, store: store.workflows, approvalFlow,
       runsDir: join(deps.stateDir, 'workflow-runs'),
     });
+    // The navigation hub: open all, count opens, correct a category, import (round 2).
+    registerLinkHubRoutes(app, { store });
 
     app.get('/api/jobs', async () => ({
       jobs: scheduler.list(),

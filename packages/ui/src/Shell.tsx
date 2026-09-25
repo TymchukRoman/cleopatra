@@ -21,7 +21,9 @@ const WorkflowPage = lazy(() => import('./views/WorkflowPage.js').then((m) => ({
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { EngineSwitch } from './EngineSwitch.js';
 import { paletteActions, putHandoff, type PaletteAction } from './palette-actions.js';
-import { links as linksApi } from './api.js';
+import { links as linksApi, type LinkRecord } from './api.js';
+import { findLinks, tagQuery } from './links/find.js';
+import './links/hub.css';
 import { SettingsView } from './views/SettingsView.js';
 import { Loading } from './views/shared.js';
 import { LogsView } from './views/LogsView.js';
@@ -156,6 +158,14 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Kept links, read once when the palette opens, so typing a word finds one
+  // and `#tag` offers all of them (round 2). A failure here costs only the hits.
+  const [kept, setKept] = useState<LinkRecord[]>([]);
+  useEffect(() => {
+    let live = true;
+    linksApi.list().then((r) => { if (live) setKept(r.links); }).catch(() => { /* no hits, nothing broken */ });
+    return () => { live = false; };
+  }, []);
 
   /**
    * Doing comes before going.
@@ -171,7 +181,11 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const actions = paletteActions(query);
   const destinations = DESTINATIONS.filter((d) =>
     d.label.toLowerCase().includes(query.toLowerCase()));
-  const total = actions.length + destinations.length;
+  const tagged = tagQuery(kept, query);
+  const linkHits = findLinks(kept, query);
+  // Rows in order: doing, all links with a tag, one link, going somewhere.
+  const tagRows = tagged ? 1 : 0;
+  const total = actions.length + tagRows + linkHits.length + destinations.length;
 
   async function run(action: PaletteAction): Promise<void> {
     setBusy(true);
@@ -222,11 +236,37 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
     }
   }
 
+  /** Opens every link with a tag from the gateway: a page may open only one window per keypress. */
+  async function openTagged(ids: string[]): Promise<void> {
+    setBusy(true); setProblem(null);
+    try {
+      if (ids.length > 30) { setProblem(`That tag has ${ids.length} links; open at most 30 at once from the Links screen.`); return; }
+      await linksApi.open(ids);
+      onClose();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function choose(index: number): void {
+    // Enter used to act while a press was still in flight, around the disabled buttons (UI audit B7).
+    if (busy) return;
     const action = actions[index];
     if (action) { void run(action); return; }
 
-    const destination = destinations[index - actions.length];
+    let at = index - actions.length;
+    if (tagged && at === 0) { void openTagged(tagged.ids); return; }
+    at -= tagRows;
+    const hit = linkHits[at];
+    if (hit) {
+      window.open(hit.url, '_blank', 'noopener,noreferrer');
+      void linksApi.opened(hit.id).catch(() => { /* the count is a nicety */ });
+      onClose();
+      return;
+    }
+    const destination = destinations[at - linkHits.length];
     if (destination) { go(destination.id); onClose(); }
   }
 
@@ -271,14 +311,39 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
             </button>
           ))}
 
-          {actions.length > 0 && destinations.length > 0 && <div className="palette__rule" />}
+          {tagged && (
+            <button
+              type="button"
+              className={`clp-menu__item${actions.length === active ? ' is-active' : ''}`}
+              disabled={busy}
+              onClick={() => choose(actions.length)}
+            >
+              <span className="palette__verb clp-caps">open</span>
+              {`All ${tagged.ids.length} links tagged ${tagged.tag}`}
+            </button>
+          )}
+
+          {linkHits.map((l, i) => (
+            <button
+              key={l.id}
+              type="button"
+              className={`clp-menu__item${actions.length + tagRows + i === active ? ' is-active' : ''}`}
+              onClick={() => choose(actions.length + tagRows + i)}
+            >
+              <span className="palette__verb clp-caps">link</span>
+              {l.label ?? l.title}
+              <span className="palette__hint">{l.service}</span>
+            </button>
+          ))}
+
+          {actions.length + tagRows + linkHits.length > 0 && destinations.length > 0 && <div className="palette__rule" />}
 
           {destinations.map((d, i) => (
             <button
               key={d.id}
               type="button"
-              className={`clp-menu__item${actions.length + i === active ? ' is-active' : ''}`}
-              onClick={() => choose(actions.length + i)}
+              className={`clp-menu__item${actions.length + tagRows + linkHits.length + i === active ? ' is-active' : ''}`}
+              onClick={() => choose(actions.length + tagRows + linkHits.length + i)}
             >
               <span className="palette__verb clp-caps">go</span>
               {d.label}

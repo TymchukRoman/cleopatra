@@ -170,6 +170,13 @@ const ASKS_TO_LOOK = /\b(search|google|look up|look this up|find online|latest n
  * `watch_for` stores a tracker, and the page is fetched later by the sandboxed
  * watcher, which is the only thing that ever opens it (D-24).
  */
+/**
+ * Keeping a link is setting something up, not reading it (round 2): "bookmark
+ * this" with a URL in the line goes to the profile that has `keep_link`, not
+ * to the one that would fetch the page.
+ */
+const KEEPS_A_LINK = /\b(bookmark|keep (this|that|the|these) (link|url|site|page)s?|save (this|that|the) (link|url)|add (this|that|it) to (my )?links)\b/i;
+
 const ASKS_TO_SET_UP = new RegExp([
   // Monitoring.
   '\\b(watch|monitor|keep an eye on|notify me|alert me|let me know when)\\b',
@@ -233,7 +240,7 @@ export function chooseProfile(
    * fetch. Getting this order wrong is what made every "monitor this" request
    * land somewhere with no way to monitor anything.
    */
-  if (ASKS_TO_SET_UP.test(text)) return 'host-work';
+  if (ASKS_TO_SET_UP.test(text) || KEEPS_A_LINK.test(text)) return 'host-work';
 
   // A pasted link is the stronger signal, and `code-work` cannot fetch one.
   if (URL_IN_MESSAGE.test(text) || ASKS_TO_LOOK.test(text)) return 'web-research';

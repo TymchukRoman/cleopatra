@@ -92,6 +92,9 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // gives: a page that could write a workflow would have written itself a
       // program that runs on the owner's machine.
       'workflow_schema', 'list_workflows', 'create_workflow', 'run_workflow',
+      // Keeping a link (round 2). Host-work only, like the to-do list: a page
+      // that could write here would put its own address among the trusted ones.
+      'keep_link',
       // Endpoints the owner registered (D-49). By name, never by URL — see
       // mcp/endpoints.ts for why that is the whole control.
       'list_endpoints', 'http_request',

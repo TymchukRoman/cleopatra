@@ -1582,6 +1582,14 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE workflow_runs ADD COLUMN plan TEXT;
     `,
   },
+  {
+    /** How often each link is opened, so the hub can sort by use (round 2). */
+    version: 62,
+    sql: `
+      ALTER TABLE links ADD COLUMN opens INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE links ADD COLUMN last_opened_at TEXT;
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -2936,6 +2944,8 @@ export class Store {
     tags: string[]; addedAt: string;
     /** Null until it has been checked; false means the last check failed (D-60). */
     reachable: boolean | null; lastCheckedAt: string | null;
+    /** Times opened from the hub, and when last (round 2). */
+    opens: number; lastOpenedAt: string | null;
   }[] {
     const rows = this.db.prepare('SELECT * FROM links ORDER BY category, added_at DESC')
       .all() as Record<string, unknown>[];
@@ -2958,7 +2968,19 @@ export class Store {
       // column existed must read as untagged rather than as undefined.
       tags: readTags(r['tags']),
       addedAt: String(r['added_at']),
+      opens: Number(r['opens'] ?? 0),
+      lastOpenedAt: (r['last_opened_at'] as string | null) ?? null,
     }));
+  }
+
+  /** One more open of a kept link (round 2). */
+  recordLinkOpen(id: string): boolean {
+    return this.db.prepare('UPDATE links SET opens = opens + 1, last_opened_at = ? WHERE id = ?').run(now(), id).changes > 0;
+  }
+
+  /** The owner's correction of the category the model guessed (round 2). */
+  setLinkCategory(id: string, category: string): boolean {
+    return this.db.prepare('UPDATE links SET category = ? WHERE id = ?').run(category, id).changes > 0;
   }
 
   /** Replaces a link's tags without touching anything the classifier decided. */

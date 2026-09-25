@@ -846,6 +846,9 @@ export interface LinkRecord {
   /** Null until checked; false means the last look failed (D-60). */
   reachable?: boolean | null;
   lastCheckedAt?: string | null;
+  /** Times opened from the hub, and when last (round 2). */
+  opens?: number;
+  lastOpenedAt?: string | null;
   /**
    * The owner's own words (issue 4).
    *
@@ -882,6 +885,16 @@ export const links = {
   check: (id: string) =>
     json<{ reachable: boolean }>(`/api/links/${id}/check`, { method: 'POST' }),
   list: () => json<{ links: LinkRecord[] }>('/api/links'),
+  /** Open these in the default browser from the gateway: a page may open only one window per click (round 2). */
+  open: (ids: string[]) => json<{ opened: number; missing: string[] }>('/api/links/open', { method: 'POST', body: JSON.stringify({ ids }) }),
+  /** Count an open made in the page itself, so links can be sorted by use. */
+  opened: (id: string) => json<{ ok: true }>(`/api/links/${id}/opened`, { method: 'POST' }),
+  /** The owner's correction of the model's guess. */
+  setCategory: (id: string, category: string) =>
+    json<{ ok: true }>(`/api/links/${id}/category`, { method: 'PATCH', body: JSON.stringify({ category }) }),
+  /** A browser bookmark export or a pasted list, kept unsorted; folders become tags. */
+  import: (text: string, tags?: string) =>
+    json<{ added: number; skipped: number }>('/api/links/import', { method: 'POST', body: JSON.stringify({ text, ...(tags ? { tags } : {}) }) }),
   // Answers with the activity, not the link: filing involves a container and a
   // model, and the page follows it on the feed rather than holding the socket.
   add: (url: string, label?: string, tags?: string) =>
