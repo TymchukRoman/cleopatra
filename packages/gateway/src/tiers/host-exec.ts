@@ -46,6 +46,8 @@ export interface HostExecRequest {
    * built here and never typed by a model; `host_exec` keeps the old shape.
    */
   verbatim?: boolean;
+  /** Stop, from the workflow run this belongs to: the child is killed and the answer is failed, Stopped (D-149). */
+  signal?: AbortSignal;
 }
 
 export type HostExecOutcome =
@@ -98,6 +100,7 @@ export class HostExec {
           maxBuffer: MAX_OUTPUT,
           windowsHide: true,
           ...(req.verbatim ? { windowsVerbatimArguments: true } : {}),
+          ...(req.signal ? { signal: req.signal } : {}),
         },
         (error, stdout, stderr) => {
           const exitCode = error && 'code' in error ? Number(error.code ?? 1) : 0;
@@ -108,6 +111,10 @@ export class HostExec {
             detail: { command: req.command, exitCode, killed: error?.killed === true },
           });
 
+          if (req.signal?.aborted) {
+            resolve({ kind: 'failed', reason: 'Stopped.' });
+            return;
+          }
           if (error && error.killed) {
             resolve({ kind: 'failed', reason: `Timed out after ${req.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms.` });
             return;

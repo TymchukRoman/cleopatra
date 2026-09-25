@@ -58,6 +58,8 @@ export interface EngineDeps {
   log: Logger;
   now?: () => number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Arms `fn` after `ms` and returns the disarm; injectable so a test can fire a deadline. */
+  timer?: (ms: number, fn: () => void) => () => void;
 }
 
 export interface StartInput { workflow: Workflow; version: number; args: Record<string, string>; trigger: RunTrigger }
@@ -76,6 +78,11 @@ export function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
     const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+export function defaultTimer(ms: number, fn: () => void): () => void {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
 }
 
 /** The declared inputs in the shape the generated-tool validator reads. */
@@ -128,10 +135,12 @@ export class WorkflowEngine {
   private readonly aborts = new Map<string, AbortController>();
   private readonly now: () => number;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  private readonly timer: (ms: number, fn: () => void) => () => void;
 
   constructor(private readonly deps: EngineDeps) {
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? defaultSleep;
+    this.timer = deps.timer ?? defaultTimer;
   }
 
   start(input: StartInput): Started {
@@ -206,6 +215,7 @@ export class WorkflowEngine {
 
   private async walk(run: WorkflowRun, workflow: Workflow, resume: WalkState['resume']): Promise<WorkflowRun> {
     const abort = new AbortController();
+    let clockExpired = false;
     this.aborts.set(run.id, abort);
     const activity = this.deps.activities?.start({ kind: 'workflow', label: `Workflow ${run.name}`, taskId: `workflow-run:${run.id}` });
     const report = (text: string): void => { if (activity) this.deps.activities!.step(activity.id, text); };
@@ -218,6 +228,10 @@ export class WorkflowEngine {
       deadline: Date.parse(run.startedAt) + workflow.limits.wallClockMinutes * 60_000 + run.pausedMs,
       runDir, signal: abort.signal, report, iterations: 0, resume,
     };
+    // The wall clock is a timer, not only a check between nodes: a node that
+    // outlives it is cut off through its signal, and the run settles even if
+    // the runner ignores the signal (the walk races every runner against it).
+    const disarm = this.timer(Math.max(0, state.deadline - this.now()), () => { clockExpired = true; abort.abort(); });
     // On a resume the row holds the first 8 KB of each output; the rest is in
     // the run directory, and a template after the park must see all of it.
     const results = new Map<string, NodeResult>(Object.entries(run.nodes).map(([id, r]) => [id, rehydrated(r, runDir, id)]));
@@ -256,18 +270,30 @@ export class WorkflowEngine {
       }
       settle('done', null);
     } catch (err) {
-      if (err instanceof RunStopped || abort.signal.aborted) settle('stopped', 'Stopped by the owner.');
+      if (clockExpired) settle('failed', `It ran longer than ${workflow.limits.wallClockMinutes} minutes.`);
+      else if (err instanceof RunStopped || abort.signal.aborted) settle('stopped', 'Stopped by the owner.');
       else {
         settle('failed', err instanceof Error ? err.message : String(err));
         if (!(err instanceof Ceiling) && !(err instanceof MissingReference)) this.deps.log.error({ err, run: run.id }, 'workflow run failed');
       }
     } finally {
+      disarm();
       this.aborts.delete(run.id);
     }
     return run;
   }
 
   private iso(): string { return new Date(this.now()).toISOString(); }
+
+  /** The runner's answer, or RunStopped the moment the signal fires — a runner that ignores it does not hold the run. */
+  private untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(new RunStopped());
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = (): void => reject(new RunStopped());
+      signal.addEventListener('abort', onAbort, { once: true });
+      work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    });
+  }
 
   private checkClock(state: WalkState): void {
     if (state.signal.aborted) throw new RunStopped();
@@ -347,10 +373,10 @@ export class WorkflowEngine {
       case 'repeat': return this.repeat(node, view, state, render, base);
       default: {
         const runner = this.deps.runners[node.kind];
-        const outcome = await runner.run({
+        const outcome = await this.untilAborted(runner.run({
           run: state.run, workflow: state.workflow, node, render, result: (id) => view.get(id),
           runDir: state.runDir, signal: state.signal, report: state.report, inRepeatBody, approvedBy,
-        });
+        }), state.signal);
         this.checkClock(state);
         if (outcome.kind === 'awaiting-approval') return { kind: 'awaiting', approvalId: outcome.approvalId };
         if (outcome.kind === 'blocked') return { kind: 'blocked', reason: outcome.reason };

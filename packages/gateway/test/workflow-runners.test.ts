@@ -126,7 +126,7 @@ describe('script and tool', () => {
     const out = await runner.run(ctx(w, node, { s: '1\n2' }));
     expect(out).toMatchObject({ kind: 'ran', ok: true, output: '42' });
     expect(seen[0]).toMatchObject({ name: 'wf_script', language: 'python', produces: 'text', inputs: [{ kind: 'text', name: 'samples' }] });
-    expect(seen[1]).toEqual({ values: { samples: '1\n2' } });
+    expect(seen[1]).toMatchObject({ values: { samples: '1\n2' } });
   });
 
   it('a sandbox that is not there is a failed node with a sentence, not a crash', async () => {
@@ -206,5 +206,25 @@ describe('notify and artifact', () => {
     // Separators become "-", leading dots are stripped, inner dots stay (".md" must survive).
     expect(readFileSync(join(workspace, 'workflows', 'demo', '-..-escape.md'), 'utf8')).toBe('x');
     expect(escaped.kind).toBe('ran');
+  });
+});
+
+describe('stop reaches the child (final review, Important 2)', () => {
+  const plain = () => ({ hostExec: hostExec(), workspace, grants, approvals, store, onApprovalRaised: () => {} });
+
+  it('shell hands the run signal to HostExec', async () => {
+    const { w, node } = workflow({ id: 's', kind: 'shell', label: 's', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo hi' } });
+    const signal = new AbortController().signal;
+    await shellRunner(plain()).run(ctx(w, node, {}, { signal }));
+    expect(execs[0]!.signal).toBe(signal);
+  });
+
+  it('script hands the run signal to the executor', async () => {
+    const { w, node } = workflow({ id: 'c', kind: 'script', label: 'c', position: { x: 0, y: 0 }, params: { language: 'node', code: 'x' } });
+    const seen: unknown[] = [];
+    const signal = new AbortController().signal;
+    const runner = scriptRunner({ executor: () => ({ run: async (_spec: unknown, input: unknown) => { seen.push(input); return { ok: true, text: '', runId: 'x', durationMs: 1 }; } }) });
+    await runner.run(ctx(w, node, {}, { signal }));
+    expect((seen[0] as { signal?: AbortSignal }).signal).toBe(signal);
   });
 });

@@ -252,3 +252,36 @@ describe('resume (final review, Important 4)', () => {
     expect(calls.at(-1)?.rendered.length).toBe(10_000);
   });
 });
+
+describe('the wall clock ends a node that ignores it (final review, Important 1)', () => {
+  it('settles the run as failed on the deadline while the runner is still going, and the runner sees the abort', async () => {
+    let fire: () => void = () => {};
+    let seen: AbortSignal | null = null;
+    const hang: StepRunner = { run: (ctx) => new Promise(() => { seen = ctx.signal; }) };
+    const w = wf([start, shell('a')], [edge('start', 'a')], { limits: { wallClockMinutes: 1 } });
+    const e = new WorkflowEngine({
+      store: store.workflows, runsDir: mkdtempSync(join(tmpdir(), 'wf-runs-')), log,
+      runners: { shell: hang, script: hang, tool: hang, prompt: hang, http: hang, notify: hang, artifact: hang },
+      now: () => clock, sleep: async (ms) => { clock += ms; },
+      timer: (ms, fn) => { expect(ms).toBe(60_000); fire = fn; return () => {}; },
+    });
+    const { settled } = e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' });
+    await new Promise((r) => setTimeout(r, 10));
+    clock += 60_001;
+    fire();
+    const done = await settled;
+    expect(done.status).toBe('failed');
+    expect(done.error).toBe('It ran longer than 1 minutes.');
+    expect(seen!.aborted).toBe(true);
+  });
+
+  it('stop settles the run even when the runner never answers', async () => {
+    const hang: StepRunner = { run: () => new Promise(() => {}) };
+    const w = wf([start, shell('a')], [edge('start', 'a')]);
+    const e = engine({ shell: hang });
+    const { run, settled } = e.start({ workflow: w, version: 1, args: {}, trigger: 'ui' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(e.stop(run.id)).toBe(true);
+    expect((await settled).status).toBe('stopped');
+  });
+});

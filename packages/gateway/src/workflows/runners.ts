@@ -93,7 +93,7 @@ export function shellRunner(deps: ShellDeps): StepRunner {
     ctx.report(`Running ${node.label}`);
     const req: HostExecRequest = {
       command, cwd: deps.workspace, taskId: `workflow-run:${ctx.run.id}`,
-      timeoutMs: node.params.timeoutSeconds * 1000, verbatim: true,
+      timeoutMs: node.params.timeoutSeconds * 1000, verbatim: true, signal: ctx.signal,
       ...(approvedBy ? { approvedBy } : {}),
     };
     const outcome: HostExecOutcome = await deps.hostExec.run(req);
@@ -125,7 +125,7 @@ export function scriptRunner(deps: { executor: (resultsDir: string) => ExecutorL
       inputs, code: node.params.code, produces: node.params.produces,
     };
     ctx.report(`Computing ${node.label}`);
-    return fromToolResult(await deps.executor(ctx.runDir).run(spec, { values }));
+    return fromToolResult(await deps.executor(ctx.runDir).run(spec, { values, signal: ctx.signal }));
   } };
 }
 
@@ -138,7 +138,7 @@ export function toolRunner(deps: { tools: { get(name: string): StoredTool | null
     const values: Record<string, string> = {};
     for (const [name, template] of Object.entries(node.params.values)) values[name] = ctx.render(template);
     ctx.report(`Using ${stored.name}`);
-    return fromToolResult(await deps.executor(ctx.runDir).run(stored, { values }));
+    return fromToolResult(await deps.executor(ctx.runDir).run(stored, { values, signal: ctx.signal }));
   } };
 }
 

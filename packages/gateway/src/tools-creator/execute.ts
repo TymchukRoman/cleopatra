@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SandboxUnavailable, type SandboxRuntime } from '../sandbox/runtime.js';
-import { validateValues, type ToolSpec, type ToolInput, type ToolValue } from './spec.js';
+import { validateValues, type ToolSpec, type ToolValue } from './spec.js';
 
 /**
  * Running a generated tool (D-43).
@@ -35,6 +35,8 @@ export interface ToolRunInput {
    * here, and `validateValues` decides whether that is allowed.
    */
   values: Record<string, ToolValue>;
+  /** Stop, from a workflow run: the container is killed and the result says Stopped (D-149). */
+  signal?: AbortSignal;
 }
 
 export interface ToolRunResult {
@@ -123,6 +125,7 @@ export class ToolExecutor {
         argv,
         inputFiles,
         timeoutMs: TIMEOUT_MS,
+        ...(input.signal ? { signal: input.signal } : {}),
       });
 
       const durationMs = Date.now() - started;
@@ -130,6 +133,7 @@ export class ToolExecutor {
       if (result.killedBecause === 'timeout') {
         return { ok: false, runId, durationMs, error: `It ran longer than ${TIMEOUT_MS / 1000}s and was stopped.` };
       }
+      if (result.killedBecause === 'stopped') return { ok: false, runId, durationMs, error: 'Stopped.' };
       if (result.exitCode !== 0) {
         // stderr is where a program says what went wrong, and it is kept
         // separate from the payload precisely so this can be read.

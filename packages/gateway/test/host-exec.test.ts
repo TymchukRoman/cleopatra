@@ -88,3 +88,15 @@ describe('a launch line the gateway built (D-149)', () => {
     }
   });
 });
+
+describe('stopping a running command (final review, Important 2)', () => {
+  it('an aborted signal ends the child and answers Stopped, well before its timeout', async () => {
+    const cmd = process.platform === 'win32' ? 'ping -n 20 127.0.0.1' : 'sleep 20';
+    const ac = new AbortController();
+    const started = Date.now();
+    setTimeout(() => ac.abort(), 200);
+    const out = await host.run({ command: cmd, cwd, taskId: 't1', timeoutMs: 30_000, signal: ac.signal });
+    expect(out).toEqual({ kind: 'failed', reason: 'Stopped.' });
+    expect(Date.now() - started).toBeLessThan(5_000);
+  }, 15_000);
+});
