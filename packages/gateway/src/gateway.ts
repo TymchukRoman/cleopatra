@@ -126,6 +126,7 @@ import { errorReply } from './http/error-reply.js';
 import { registerLinkHubRoutes } from './links/hub-routes.js';
 import { registerLinkTools } from './links/link-tools.js';
 import { openPath } from './util/open.js';
+import { CachedProbe } from './capabilities/cached-probe.js';
 import { WorkflowBook } from './workflows/book.js';
 import { GrantBook } from './workflows/grants.js';
 import { buildRunners } from './workflows/runners.js';
@@ -156,7 +157,7 @@ async function goDown(lifecycle: Lifecycle, log: Logger): Promise<void> {
   process.exit(0);
 }
 import { createLogger } from './logging/logger.js';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 
 /**
  * The gateway (Blueprint §1).
@@ -1347,15 +1348,24 @@ ${text}
     sandbox: SandboxRuntime,
     sync: { capability: () => import('@cleo/shared').CapabilityState },
   ): void {
-    registry.register('engine.claude', 'Claude', () => {
-      // Reuse an existing machine login if there is one (D-39) before asking for a
-      // token — most owners already ran `claude auth login` for their own use.
-      try {
-        const raw = execFileSync('claude', ['auth', 'status'], {
-          encoding: 'utf8', timeout: 5_000, windowsHide: true,
+    // Reuse an existing machine login if there is one (D-39) before asking for a
+    // token — most owners already ran `claude auth login` for their own use.
+    // Asked once at boot, then from memory with a background refresh every five
+    // minutes: synchronously it held the gateway on every heartbeat (audit B4).
+    const loggedIn = (raw: string): boolean => JSON.parse(raw).loggedIn === true;
+    const claudeLogin = new CachedProbe<boolean>({
+      sync: () => loggedIn(execFileSync('claude', ['auth', 'status'], { encoding: 'utf8', timeout: 5_000, windowsHide: true })),
+      async: () => new Promise((resolve) => {
+        execFile('claude', ['auth', 'status'], { encoding: 'utf8', timeout: 5_000, windowsHide: true }, (err, stdout) => {
+          try { resolve(!err && loggedIn(stdout)); } catch { resolve(false); }
         });
-        if (JSON.parse(raw).loggedIn === true) return { status: 'ready' };
-      } catch { /* not installed, not logged in, or too slow — all the same here */ }
+      }),
+      ttlMs: 5 * 60_000,
+      // Not installed, not logged in, or too slow: all the same here.
+      fallback: false,
+    });
+    registry.register('engine.claude', 'Claude', () => {
+      if (claudeLogin.value()) return { status: 'ready' };
 
       if (secrets.has('claude.token')) return { status: 'ready' };
       return { status: 'unconfigured', needs: ['claude.token'] };

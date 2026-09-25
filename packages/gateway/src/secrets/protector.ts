@@ -21,7 +21,8 @@ export class DpapiProtector implements Protector {
     return execFileSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', script],
-      { input, encoding: 'utf8', windowsHide: true },
+      // Bounded: a PowerShell that hangs would otherwise hold the gateway forever (audit A6).
+      { input, encoding: 'utf8', windowsHide: true, timeout: 15_000 },
     ).trim();
   }
 

@@ -55,10 +55,24 @@ export class SecretStore {
     return this.store.getSecretRow(name) !== null;
   }
 
+  /**
+   * Decrypted once per value (gateway audit A6). DPAPI runs in a PowerShell
+   * child, synchronously, and this is read on every notification, button press
+   * and login: each one held the whole gateway for up to a second. The row is
+   * still read every time (a SQLite read), and the cache is keyed to its
+   * ciphertext, so a value `cleo secret set` changed from another process is
+   * decrypted afresh at once and a deleted one is gone.
+   */
+  private readonly plain = new Map<SecretName, { ciphertext: string; value: string }>();
+
   get(name: SecretName): string | null {
     const row = this.store.getSecretRow(name);
-    if (!row) return null;
-    return this.protector.unprotect(row.ciphertext);
+    if (!row) { this.plain.delete(name); return null; }
+    const cached = this.plain.get(name);
+    if (cached && cached.ciphertext === row.ciphertext) return cached.value;
+    const value = this.protector.unprotect(row.ciphertext);
+    this.plain.set(name, { ciphertext: row.ciphertext, value });
+    return value;
   }
 
   set(name: SecretName, value: string): void {
