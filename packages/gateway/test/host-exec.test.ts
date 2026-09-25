@@ -73,3 +73,18 @@ describe('HostExec', () => {
     }
   });
 });
+
+describe('a launch line the gateway built (D-149)', () => {
+  it('passes a quoted path with a space through to cmd.exe unmangled when verbatim', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cleo exec '));   // a space, on purpose
+    const { writeFileSync } = await import('node:fs');
+    const file = join(dir, 'hello.cmd');
+    writeFileSync(file, '@echo off\r\necho hello from a spaced path\r\n');
+    const out = await host.run({ command: `call "${file}"`, cwd, taskId: 't1', verbatim: true });
+    expect(out.kind).toBe('ran');
+    if (out.kind === 'ran') {
+      expect(out.exitCode).toBe(0);
+      expect(out.stdout).toContain('hello from a spaced path');
+    }
+  });
+});

@@ -37,6 +37,15 @@ export interface HostExecRequest {
    * and the record has to say so.
    */
   approvedBy?: string;
+  /**
+   * A launch line the gateway built, passed to cmd.exe as written (D-149).
+   *
+   * Node quotes each argument on Windows and escapes any quote inside it, so
+   * `powershell -File "C:\a b\x.ps1"` reaches cmd.exe as `-File \"C:\a b\x.ps1\"`
+   * and the path is refused. Set only by the workflow runner, whose line is
+   * built here and never typed by a model; `host_exec` keeps the old shape.
+   */
+  verbatim?: boolean;
 }
 
 export type HostExecOutcome =
@@ -88,6 +97,7 @@ export class HostExec {
           timeout: req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           maxBuffer: MAX_OUTPUT,
           windowsHide: true,
+          ...(req.verbatim ? { windowsVerbatimArguments: true } : {}),
         },
         (error, stdout, stderr) => {
           const exitCode = error && 'code' in error ? Number(error.code ?? 1) : 0;

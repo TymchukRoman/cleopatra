@@ -55,6 +55,15 @@ describe('shell', () => {
     expect(execs[0]!.cwd).toBe(workspace);
     expect(execs[0]!.timeoutMs).toBe(60_000);
     expect(execs[0]!.approvedBy).toBeUndefined();
+    // The quotes must reach cmd.exe as written (D-149; the e2e run found them escaped).
+    expect(execs[0]!.verbatim).toBe(true);
+  });
+
+  it('a cmd script is launched with call, so a path with a space survives cmd.exe', async () => {
+    const { w, node } = workflow({ id: 's', kind: 'shell', label: 's', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo hi' } });
+    await shellRunner(deps()).run(ctx(w, node));
+    expect(execs[0]!.command).toBe(`call "${join(runDir, 's.cmd')}"`);
+    expect(execs[0]!.verbatim).toBe(true);
   });
 
   it('a rendered script is classified, not the template (Review Focus 1)', async () => {

@@ -84,14 +84,17 @@ export function shellRunner(deps: ShellDeps): StepRunner {
     mkdirSync(ctx.runDir, { recursive: true });
     const file = join(ctx.runDir, `${node.id}.${node.params.language === 'powershell' ? 'ps1' : 'cmd'}`);
     writeFileSync(file, node.params.language === 'powershell' ? script : `@echo off\r\n${script}`, 'utf8');
+    // `call`, not a nested `cmd /c`: with cmd.exe's /s a line that starts with
+    // a quote loses its quotes, and a path with a space then falls apart.
     const command = node.params.language === 'powershell'
       ? `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${file}"`
-      : `cmd /d /s /c "${file}"`;
+      : `call "${file}"`;
 
     ctx.report(`Running ${node.label}`);
     const req: HostExecRequest = {
       command, cwd: deps.workspace, taskId: `workflow-run:${ctx.run.id}`,
-      timeoutMs: node.params.timeoutSeconds * 1000, ...(approvedBy ? { approvedBy } : {}),
+      timeoutMs: node.params.timeoutSeconds * 1000, verbatim: true,
+      ...(approvedBy ? { approvedBy } : {}),
     };
     const outcome: HostExecOutcome = await deps.hostExec.run(req);
 
