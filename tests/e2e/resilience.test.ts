@@ -107,6 +107,25 @@ describe('when the gateway misbehaves', () => {
     await page!.unroute('**/api/approvals');
   }, 60_000);
 
+  it('a reload keeps the list on screen instead of flashing skeletons over it', async () => {
+    if (!available) return;
+    await fresh(page!, '#/links');
+    await page!.waitForSelector('.link-row', { timeout: 15_000 });
+    // The next read of the list is slow, so a flash would be long enough to see.
+    let slowed = false;
+    await page!.route('**/api/links', async (route) => {
+      if (route.request().method() === 'GET' && !slowed) { slowed = true; await new Promise((r) => setTimeout(r, 1_500)); }
+      await route.continue();
+    });
+    await page!.locator('.links-hub button', { hasText: 'Import' }).click();
+    await page!.locator('textarea[aria-label="Bookmarks or addresses"]').fill('https://flash-check.example/');
+    await page!.locator('.links-hub__import button', { hasText: 'Keep them' }).click();
+    await page!.waitForTimeout(700);   // mid-reload
+    expect(await page!.locator('.clp-skeleton').count()).toBe(0);
+    expect(await page!.locator('.link-row').count()).toBeGreaterThan(0);
+    await page!.unroute('**/api/links');
+  }, 60_000);
+
   it('a screen that throws leaves the rail and the other screens working', async () => {
     if (!available) return;
     await page!.route('**/api/workflows', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ workflows: 'not a list' }) }));

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Unauthorized } from '../api.js';
 import { Icon } from '../design/icons.js';
 import { Sun } from '../design/motifs.js';
@@ -107,12 +107,17 @@ export function useResource<T>(load: () => Promise<T>, deps: unknown[] = []): {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [nonce, setNonce] = useState(0);
+  // Skeletons are for "nothing to show yet". A reload after an action keeps
+  // what is on screen and refreshes it in place; every screen that showed
+  // skeletons on `loading` flashed its whole list away after each press
+  // (UI audit A6). So `loading` is true only while there is no data.
+  const hasData = useRef(false);
 
   useEffect(() => {
     let live = true;
-    setLoading(true);
+    if (!hasData.current) setLoading(true);
     load()
-      .then((d) => { if (live) { setData(d); setError(null); } })
+      .then((d) => { if (live) { hasData.current = true; setData(d); setError(null); } })
       .catch((e: unknown) => {
         if (!live) return;
         setError(e instanceof Unauthorized ? 'Your session expired. Reload to sign in.'
