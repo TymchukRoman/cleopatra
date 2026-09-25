@@ -555,6 +555,12 @@ export class Gateway {
     const telegram = new TelegramAdapter(secrets);
     const discord = new DiscordAdapter(secrets);
     const sandbox = new SandboxRuntime();
+    // Whatever a gateway that died mid-run left in Docker (audit B9). In the
+    // background: Docker Desktop is often not up yet at logon, and a boot must
+    // not wait on it (D-36).
+    void sandbox.sweepLeftovers().then((swept) => {
+      if (swept.containers + swept.volumes > 0) log.info(swept, 'removed sandbox leftovers from an earlier run');
+    }).catch(() => { /* never a reason to stop starting */ });
     const sync = resolveSync(secrets, options.stateDir, store);
 
     /**
