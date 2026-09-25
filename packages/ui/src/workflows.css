@@ -1,8 +1,34 @@
 /* Workflows (D-149). Composition only; the system's tokens do the colour. */
 
-.wf-page { display: grid; grid-template-columns: 220px 1fr 340px; grid-template-rows: auto 1fr; gap: var(--sp-3); min-height: calc(100vh - 140px); }
-.wf-page__bar { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--sp-2); }
-.wf-canvas { position: relative; border: 1px solid var(--surface-2); border-radius: var(--r-lg); background: var(--bg); min-height: 480px; }
+/*
+ * The editor is a workspace, not a page to read (owner report, 2026-09-26).
+ * Inside the 1120-pixel reading column the canvas was a strip with a screen of
+ * nothing either side, so it takes the width and the height, as chat does.
+ * One row of controls above; the side holds what adds to the graph and the
+ * graph as a list; the canvas has the rest.
+ */
+.app-measure:has(> .wf-page) { max-width: none; height: 100%; }
+.wf-page { display: flex; flex-direction: column; gap: var(--sp-3); height: 100%; min-height: 0; }
+.wf-page__bar { display: flex; flex-direction: column; gap: var(--sp-2); }
+.wf-page__bar .page-head { margin-bottom: 0; }
+.wf-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.wf-toolbar__templates { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.wf-toolbar__label { font-size: var(--fs-small); color: var(--text-3); }
+
+.wf-work {
+  flex: 1 0 520px; min-height: 0;
+  display: grid; gap: var(--sp-3);
+  grid-template-columns: 216px minmax(0, 1fr) 340px;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "side canvas panel";
+}
+.wf-side { grid-area: side; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-4); border-right: 1px solid var(--surface-2); padding-right: var(--sp-2); }
+.wf-side__group { display: flex; flex-direction: column; gap: 4px; }
+.wf-side__head { margin: 0; padding: 0 8px; font-size: 10px; font-weight: var(--fw-med); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.wf-add { display: flex; flex-direction: column; gap: 1px; }
+.wf-add .clp-btn { justify-content: flex-start; gap: 8px; width: 100%; }
+
+.wf-canvas { grid-area: canvas; position: relative; min-height: 0; border: 1px solid var(--surface-2); border-radius: var(--r-lg); background: var(--bg); }
 .wf-canvas .react-flow__attribution { display: none; }
 
 .wf-node { min-width: 200px; max-width: 260px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--surface-2); color: var(--text-1); }
@@ -36,7 +62,7 @@
 :root[data-motion="reduced"] .wf-edge--live { animation: none; }
 @media (prefers-reduced-motion: reduce) { .wf-edge--live { animation: none; } }
 
-.wf-panel { border-left: 1px solid var(--surface-2); padding-left: var(--sp-3); overflow: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
+.wf-panel { grid-area: panel; min-height: 0; border-left: 1px solid var(--surface-2); padding-left: var(--sp-3); overflow: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
 .wf-panel__sentence { color: var(--text-2); font-size: var(--fs-small); margin: 4px 0 0; }
 .wf-panel__id { color: var(--text-3); font-size: var(--fs-small); margin: 6px 0 0; }
 .wf-panel__id code { color: var(--gold-300); }
@@ -49,7 +75,7 @@
 .wf-then__list li { display: flex; justify-content: space-between; align-items: center; }
 .wf-panel__delete { align-self: flex-start; margin-top: var(--sp-2); }
 
-.wf-outline { border-right: 1px solid var(--surface-2); padding-right: var(--sp-2); overflow: auto; }
+.wf-outline { min-width: 0; }
 .wf-outline__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .wf-outline__item--body { padding-left: var(--sp-3); }
 .wf-outline__button { width: 100%; text-align: left; display: grid; gap: 1px; padding: 6px 8px; border-radius: var(--r-md); background: transparent; border: 1px solid transparent; color: var(--text-1); }
@@ -66,7 +92,30 @@
 .wf-result { display: grid; grid-template-columns: 160px 1fr; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--surface-2); }
 .wf-result__output { font-family: var(--font-data); font-size: 12px; white-space: pre-wrap; max-height: 240px; overflow: auto; margin: 0; }
 
-@media (max-width: 1100px) { .wf-page { grid-template-columns: 1fr; } .wf-outline, .wf-panel { border: 0; padding: 0; } }
+/*
+ * Narrower screens. Below 1600 the side becomes a strip over the canvas, the
+ * list shrinking to its labels (it is still the keyboard's way round the
+ * graph), so a laptop's canvas gets the width back. Below 860 everything stacks and the
+ * map, which would cover half a phone-sized canvas, goes.
+ */
+@media (max-width: 1599px) {
+  .wf-work { grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "side side" "canvas panel"; }
+  .wf-side { flex-direction: row; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); overflow: visible; border-right: 0; padding-right: 0; }
+  .wf-side__group { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .wf-side__head { padding: 0 4px 0 0; }
+  .wf-add { flex-direction: row; flex-wrap: wrap; }
+  .wf-add .clp-btn { width: auto; }
+  .wf-outline__list { display: flex; flex-wrap: wrap; gap: 2px; }
+  .wf-outline__item--body { padding-left: 0; }
+  .wf-outline__button { width: auto; padding: 3px 8px; }
+  .wf-outline__kind, .wf-outline__summary { display: none; }
+}
+@media (max-width: 859px) {
+  .wf-page { height: auto; }
+  .wf-work { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 60vh auto; grid-template-areas: "side" "canvas" "panel"; }
+  .wf-panel { border-left: 0; padding-left: 0; }
+  .wf-canvas .react-flow__minimap { display: none; }
+}
 .wf-bound { display: flex; gap: var(--sp-2); align-items: center; }
 .wf-panel__actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-2); }
 .wf-import { position: relative; cursor: pointer; }
@@ -87,7 +136,7 @@
 }
 .wf-canvas .react-flow__minimap { border: 1px solid var(--surface-2); border-radius: var(--r-md); overflow: hidden; }
 .wf-canvas .react-flow__controls { border-radius: var(--r-md); overflow: hidden; }
-.wf-canvas .wf-minimap-node { fill: var(--text-3); }
+.wf-canvas .wf-minimap-node { fill: color-mix(in oklab, var(--gold-300) 45%, transparent); }
 .wf-canvas .wf-minimap-node--done { fill: var(--ok); }
 .wf-canvas .wf-minimap-node--failed { fill: var(--danger); }
 .wf-canvas .wf-minimap-node--running, .wf-canvas .wf-minimap-node--awaiting { fill: var(--accent); }

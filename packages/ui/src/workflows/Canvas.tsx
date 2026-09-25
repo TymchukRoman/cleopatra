@@ -62,6 +62,11 @@ function CleoEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
 
 const NODE_TYPES = { cleo: CleoNode };
 const EDGE_TYPES = { cleo: CleoEdge };
+/**
+ * Fit, but never past life size (owner report, 2026-09-26): a new workflow is
+ * one Start node, and fitting it to the canvas drew it at 160%.
+ */
+const FIT = { maxZoom: 1, padding: 0.25 };
 
 export function stateOf(result: NodeResultView | undefined, awaiting: string | null, id: string): NodeState {
   if (awaiting === id) return 'awaiting';
@@ -139,13 +144,13 @@ export function Canvas({ workflow, problems, results, runningNode, awaitingNode,
         nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
         onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
         onPaneClick={() => onSelect(null)}
-        fitView deleteKeyCode={['Backspace', 'Delete']} proOptions={{ hideAttribution: true }}
+        fitView fitViewOptions={FIT} deleteKeyCode={['Backspace', 'Delete']} proOptions={{ hideAttribution: true }}
         minZoom={0.3} maxZoom={1.6}
       >
         {/* A lapis dot field, zoom and fit, and a map of a large graph (round 2). */}
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} className="wf-canvas__grid" />
-        <Controls showInteractive={false} position="bottom-left" />
-        <MiniMap pannable zoomable position="bottom-right" nodeClassName={(n) => `wf-minimap-node wf-minimap-node--${(n.data as CleoNodeData).state}`} />
+        <Controls showInteractive={false} position="bottom-left" fitViewOptions={FIT} />
+        <MiniMap pannable zoomable position="bottom-right" style={{ width: 168, height: 112 }} nodeClassName={(n) => `wf-minimap-node wf-minimap-node--${(n.data as CleoNodeData).state}`} />
       </ReactFlow>
     </div>
   );

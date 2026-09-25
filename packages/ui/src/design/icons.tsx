@@ -123,6 +123,10 @@ export const Icon = {
       <path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.2 5.2l1.8 1.8M17 17l1.8 1.8M18.8 5.2 17 7M7 17l-1.8 1.8" />
     </Glyph>
   ),
+  /** Start something: a run, not a reload. */
+  run: ({ size }: IconProps = {}) => (
+    <Glyph size={size}><path d="M7 4.5v15l12-7.5Z" /></Glyph>
+  ),
   refresh: ({ size }: IconProps = {}) => (
     <Glyph size={size}>
       <path d="M20 12a8 8 0 1 1-2.3-5.6" />

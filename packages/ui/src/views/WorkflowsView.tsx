@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { workflows as api, type WorkflowSummary } from '../api.js';
 import { Icon } from '../design/icons.js';
-import { IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
+import { Clip, IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
 import { Empty, Failed, Loading, useResource, when } from './shared.js';
 import { useCreate } from '../create/CreationManager.js';
 import { go } from '../nav.js';
@@ -34,10 +34,12 @@ export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, on
         const held = broken || w.grants.pending.length > 0 || w.grants.refused.length > 0;
         return (
           <li className="row" key={w.name}>
-            <div className="row__main">
-              <button type="button" className="row__title" onClick={() => onOpen(w.name)}>{w.name}</button>
-              <div className="row__sub">{w.description}</div>
-            </div>
+            {/* The house row: the whole body is the way in (owner report,
+                2026-09-26 — a bare button here drew the browser's grey one). */}
+            <button type="button" className="row__open row__main" onClick={() => onOpen(w.name)}>
+              <span className="row__title clp-num"><Clip>{w.name}</Clip></span>
+              <span className="row__sub"><Clip>{w.description}</Clip></span>
+            </button>
             <div className="row__meta">
               <Meta tone="quiet">{w.trigger}</Meta>
               <Meta tone="quiet" num>{w.inputs} input{w.inputs === 1 ? '' : 's'}</Meta>
@@ -50,7 +52,7 @@ export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, on
               {broken && <Meta tone="danger" title={(w.problems ?? []).join('\n')}>does not validate</Meta>}
             </div>
             <div className="row__acts">
-              <IconAction label={`Run ${w.name}`} icon={Icon.refresh({ size: 15 })} onSelect={() => onRun(w.name)} disabled={held} />
+              <IconAction label={`Run ${w.name}`} icon={Icon.run({ size: 15 })} onSelect={() => onRun(w.name)} disabled={held} />
               <RowMenu label={`Actions for ${w.name}`} items={[
                 { label: 'Open', icon: Icon.edit({ size: 15 }), onSelect: () => onOpen(w.name) },
                 { label: 'Runs', icon: Icon.clock({ size: 15 }), onSelect: () => onRuns(w.name) },

@@ -381,12 +381,14 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
         <PageHead title={draft.name} info="Nodes joined by edges. Click a node to set it up; drag from a gold dot to connect; the list on the left is the same graph for the keyboard.">
           {grants.pending.length > 0 && <Meta tone="warn">waiting for approval: {grants.pending.join(', ')}</Meta>}
           {grants.refused.length > 0 && <Meta tone="danger">refused: {grants.refused.join(', ')}</Meta>}
-          <IconAction label="Run" icon={Icon.refresh({ size: 16 })} disabled={!canRun || starting} onSelect={() => (draft.inputs.length > 0 ? setShowRun(true) : void run())} />
+          <IconAction label="Run" icon={Icon.run({ size: 16 })} disabled={!canRun || starting} onSelect={() => (draft.inputs.length > 0 ? setShowRun(true) : void run())} />
           <IconAction label="Runs" icon={Icon.clock({ size: 16 })} onSelect={() => setShowRuns((s) => !s)} on={showRuns} />
           {!isNew && <IconAction label="History" icon={Icon.logs({ size: 16 })} onSelect={() => void openHistory()} on={showHistory} />}
           <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" disabled={saving || !live?.ok} onClick={() => void save()}>{saving ? 'Saving…' : 'Save'}</button>
         </PageHead>
-        <div className="wf-palette" role="toolbar" aria-label="Edit">
+        {/* One row above the canvas (owner report, 2026-09-26): adding a node
+            moved to the side, beside the list it adds to. */}
+        <div className="wf-toolbar" role="toolbar" aria-label="Edit">
           <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={hist.past.length === 0} title="Ctrl+Z" onClick={() => dispatchHist({ type: 'undo' })}>Undo</button>
           <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={hist.future.length === 0} title="Ctrl+Shift+Z" onClick={() => dispatchHist({ type: 'redo' })}>Redo</button>
           <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title="Columns by distance from Start" onClick={() => change(autoLayout(draft))}>Arrange</button>
@@ -397,29 +399,39 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
             <input type="file" accept=".json,application/json" className="wf-import__file" aria-label="Import a workflow file"
                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
           </label>
+          {isNew && draft.nodes.length === 1 && (
+            <div className="wf-toolbar__templates" role="group" aria-label="Start from a template">
+              <span className="wf-toolbar__label">Start from</span>
+              {catalog.data.templates.map((t) => (
+                <button key={t.id} type="button" className="clp-btn clp-btn--secondary clp-btn--sm" title={t.about}
+                        onClick={() => { const v = validateWorkflow({ ...(t.workflow as object), name: draft.name }); if (v.ok && v.workflow) change(v.workflow); }}>
+                  {t.title}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        <div className="wf-palette" role="toolbar" aria-label="Add a node">
-          {KINDS.map((k) => (
-            <button key={k} type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title={KIND_INFO[k].sentence} onClick={() => addNode(k)}>
-              {Icon.plus({ size: 12 })} {KIND_INFO[k].label}
-            </button>
-          ))}
-        </div>
-        {isNew && draft.nodes.length === 1 && (
-          <div className="wf-palette" aria-label="Start from a template">
-            {catalog.data.templates.map((t) => (
-              <button key={t.id} type="button" className="clp-btn clp-btn--secondary clp-btn--sm" title={t.about}
-                      onClick={() => { const v = validateWorkflow({ ...(t.workflow as object), name: draft.name }); if (v.ok && v.workflow) change(v.workflow); }}>
-                {t.title}
-              </button>
-            ))}
-          </div>
-        )}
         {note && <p className="clp-field__hint" role="status">{note}</p>}
         {problems.general.map((m) => <p key={m} className="clp-field__error">{m}</p>)}
       </div>
 
-      <Outline workflow={draft} selected={selected} onSelect={setSelected} />
+      <div className="wf-work">
+      <aside className="wf-side" aria-label="Nodes">
+        <div className="wf-side__group">
+          <h3 className="wf-side__head">Add a node</h3>
+          <div className="wf-add" role="toolbar" aria-label="Add a node">
+            {KINDS.map((k) => (
+              <button key={k} type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title={KIND_INFO[k].sentence} onClick={() => addNode(k)}>
+                {Icon.plus({ size: 12 })} {KIND_INFO[k].label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="wf-side__group">
+          <h3 className="wf-side__head">In this workflow</h3>
+          <Outline workflow={draft} selected={selected} onSelect={setSelected} />
+        </div>
+      </aside>
       <Canvas workflow={draft} problems={problems.byNode} results={currentRun?.nodes ?? {}} runningNode={runningNodeId}
               awaitingNode={currentRun?.awaitingNode ?? null} selected={selected} onSelect={setSelected} onChange={change} />
       {node ? (
@@ -450,6 +462,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           </label>
         </aside>
       )}
+      </div>
 
       {showRun && (
         <div className="wf-drawer" role="dialog" aria-label="Run with inputs">
