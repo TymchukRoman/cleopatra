@@ -14,6 +14,7 @@ import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
 import { WorkflowsView } from './views/WorkflowsView.js';
 import { OverlaysView } from './views/OverlaysView.js';
+import { chatCanRun } from './chat-ready.js';
 /**
  * The canvas page loads on demand: it brings React Flow and the whole
  * validator, which every other screen paid for on first load (UI audit A1).
@@ -592,7 +593,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
 
           {!booting && view === 'chat' && (
             <Chat
-              engineReady={caps.some((c) => c.id === 'engine.claude' && c.state.status === 'ready')}
+              engineReady={chatCanRun(caps)}
               conversationId={routeId}
             />
           )}
