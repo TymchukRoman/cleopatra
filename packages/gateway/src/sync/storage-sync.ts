@@ -1,4 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
 import { mkdirSync, cpSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -187,8 +190,14 @@ export class GitMirror implements StorageSync {
     return { status: 'ready' };
   }
 
-  private git(args: string[]): string {
-    return execFileSync('git', args, {
+  /**
+   * Asynchronous (error-safety audit, round 3): with execFileSync each git
+   * command held the gateway's only thread for as long as the remote took,
+   * and at the nightly backup or "Back up now" the UI, Telegram, approvals
+   * and the overlays stopped answering until the push was done.
+   */
+  private async git(args: string[]): Promise<string> {
+    const { stdout } = await execFileAsync('git', args, {
       cwd: this.workDir,
       encoding: 'utf8',
       timeout: 120_000,
@@ -197,6 +206,7 @@ export class GitMirror implements StorageSync {
       // credential dialog at 3 a.m. hangs forever and reports nothing.
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' },
     });
+    return stdout;
   }
 
   /** The remote with the token spliced in, so it never reaches disk or a log. */
@@ -213,14 +223,14 @@ export class GitMirror implements StorageSync {
     }
   }
 
-  private ensureRepo(): void {
+  private async ensureRepo(): Promise<void> {
     mkdirSync(this.workDir, { recursive: true });
     if (existsSync(join(this.workDir, '.git'))) return;
 
-    this.git(['init', '--initial-branch=main']);
+    await this.git(['init', '--initial-branch=main']);
     // Local identity only. Cleopatra is not the owner and should not sign as them.
-    this.git(['config', 'user.name', 'Cleopatra']);
-    this.git(['config', 'user.email', 'cleopatra@localhost']);
+    await this.git(['config', 'user.name', 'Cleopatra']);
+    await this.git(['config', 'user.email', 'cleopatra@localhost']);
     /**
      * No line-ending translation, ever.
      *
@@ -229,7 +239,7 @@ export class GitMirror implements StorageSync {
      * heuristic would almost certainly leave it alone — and "almost certainly"
      * is not a standard to hold the restore path to.
      */
-    this.git(['config', 'core.autocrlf', 'false']);
+    await this.git(['config', 'core.autocrlf', 'false']);
   }
 
   /**
@@ -328,7 +338,7 @@ export class GitMirror implements StorageSync {
 
   async push(reason: string): Promise<PushResult> {
     try {
-      this.ensureRepo();
+      await this.ensureRepo();
       const staged = await this.stage();
 
       /**
@@ -338,15 +348,15 @@ export class GitMirror implements StorageSync {
        * repository created before the marker was ignored would keep pushing it
        * forever. `--ignore-unmatch` makes this a no-op everywhere else.
        */
-      this.git(['rm', '--cached', '--ignore-unmatch', '-q', HASH_MARKER]);
-      this.git(['add', '-A']);
+      await this.git(['rm', '--cached', '--ignore-unmatch', '-q', HASH_MARKER]);
+      await this.git(['add', '-A']);
       // Nothing changed is a normal night, not a failure.
-      if (!this.git(['status', '--porcelain']).trim()) {
+      if (!(await this.git(['status', '--porcelain'])).trim()) {
         return { pushed: false, reason: 'Nothing changed since the last backup.' };
       }
 
-      this.git(['commit', '-m', `${reason} — ${new Date().toISOString()}`]);
-      this.git(['push', this.authedRemote(), 'HEAD:main']);
+      await this.git(['commit', '-m', `${reason} — ${new Date().toISOString()}`]);
+      await this.git(['push', this.authedRemote(), 'HEAD:main']);
 
       return {
         pushed: true,
