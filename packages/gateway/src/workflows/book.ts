@@ -134,14 +134,16 @@ export class WorkflowBook {
    * outside" and went looking at trust. It is missing, and it says so; the
    * save is refused for that either way.
    */
-  check(raw: unknown): CheckResult {
+  check(raw: unknown, opts: { endpoints?: Iterable<string> } = {}): CheckResult {
     const parsed = WorkflowSchema.safeParse(raw);
     const missing = new Set(parsed.success
       ? parsed.data.nodes.flatMap((n) => (n.kind === 'workflow' && !this.peek(n.params.workflow) ? [n.params.workflow] : []))
       : []);
     const strict = this.taintContext();
     const v = validateWorkflow(raw, { ...strict, childOutputTrusted: (n, i) => missing.has(n) || strict.childOutputTrusted!(n, i) });
-    const problems = [...v.problems, ...(parsed.success ? this.bindingProblems(parsed.data) : [])];
+    // Endpoints a drafted workflow proposes count as registered: they are, the
+    // moment the owner saves it (workflow author spec §4).
+    const problems = [...v.problems, ...(parsed.success ? this.bindingProblems(parsed.data, new Set(opts.endpoints ?? [])) : [])];
     if (!v.ok || !v.workflow || problems.length > 0) return { ok: false, problems };
     return { ok: true, workflow: v.workflow, staticPayloads: v.staticPayloads };
   }
@@ -179,7 +181,7 @@ export class WorkflowBook {
   }
 
   /** The checks only the gateway can make. */
-  private bindingProblems(w: Workflow): Problem[] {
+  private bindingProblems(w: Workflow, proposed: ReadonlySet<string> = new Set()): Problem[] {
     const problems: Problem[] = [];
 
     for (const node of w.nodes) {
@@ -187,7 +189,7 @@ export class WorkflowBook {
         problems.push({ node: node.id, field: 'params.tool',
           message: `There is no tool called "${node.params.tool}". Make it first, or pick one from the Tools screen.` });
       }
-      if (node.kind === 'http' && !this.deps.endpoints.get(node.params.endpoint)) {
+      if (node.kind === 'http' && !proposed.has(node.params.endpoint) && !this.deps.endpoints.get(node.params.endpoint)) {
         problems.push({ node: node.id, field: 'params.endpoint',
           message: `There is no endpoint called "${node.params.endpoint}". Register it on the Tools screen first.` });
       }
