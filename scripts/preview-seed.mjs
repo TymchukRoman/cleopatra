@@ -8,7 +8,7 @@
  * Its own state directory and workspace, so it never touches the owner's
  * database or Library.
  */
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -24,6 +24,20 @@ const stateDir = mkdtempSync(join(tmpdir(), 'cleo-seed-'));
 process.env.CLEOPATRA_WORKSPACE ??= join(stateDir, 'workspace');
 const { Gateway } = await import('../packages/gateway/dist/gateway.js');
 const { Store } = await import('../packages/gateway/dist/store/store.js');
+
+// Something in the Library to look at (round 3): with a workspace of its
+// own, the preview's Library was empty.
+{
+  const ws = process.env.CLEOPATRA_WORKSPACE;
+  const put = (path, text) => { mkdirSync(join(ws, path, '..'), { recursive: true }); writeFileSync(join(ws, path), text); };
+  put('notes/planning-2026-09-24.md', '# Planning\n\n- Ship the workflow author\n- Look at [[roadmap]] again\n');
+  put('notes/roadmap.md', '# Roadmap\n\nFrom [[planning-2026-09-24]]: workflows, overlays, the Library.\n');
+  put('reports/spend-september.csv', 'date,what,amount\n2026-09-01,hosting,12\n2026-09-08,domain,9\n2026-09-15,books,31\n');
+  put('data/sensors.json', JSON.stringify({ living: { celsius: 21.4 }, office: { celsius: 23.1 } }, null, 2));
+  put('workflows/top-songs/top-songs-2026-09-25-0800.md', '1. A song — An artist\n2. Another — Someone\n');
+  put('workflows/top-songs/top-songs-2026-09-26-0800.md', '1. New one — Someone new\n2. A song — An artist\n');
+  put('reports/chart.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64'));
+}
 
 // Written straight into the store: the point is the shape of the screens, and
 // driving twenty HTTP calls to get there would mostly test the HTTP calls.
