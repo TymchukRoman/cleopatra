@@ -521,13 +521,23 @@ export class Agent {
     // list can only ever be a subset of what D-02 already allowed.
     const declared = resolved.tools;
 
-    const runDir = mkdtempSync(join(tmpdir(), 'cleo-turn-'));
-    const mcpConfigPath = join(runDir, 'mcp.json');
-    writeFileSync(mcpConfigPath, JSON.stringify(buildMcpConfig({
-      serverEntrypoint: deps.mcpEntrypoint,
-      gatewayUrl: `http://127.0.0.1:${deps.gatewayPort()}`,
-      token: grant.token,
-    })), 'utf8');
+    // The finally that revokes the token is further down; a temp folder that
+    // refuses the config must not leave it valid, since nothing else would
+    // ever revoke it (round 3 audit).
+    let runDir: string;
+    let mcpConfigPath: string;
+    try {
+      runDir = mkdtempSync(join(tmpdir(), 'cleo-turn-'));
+      mcpConfigPath = join(runDir, 'mcp.json');
+      writeFileSync(mcpConfigPath, JSON.stringify(buildMcpConfig({
+        serverEntrypoint: deps.mcpEntrypoint,
+        gatewayUrl: `http://127.0.0.1:${deps.gatewayPort()}`,
+        token: grant.token,
+      })), 'utf8');
+    } catch (err) {
+      deps.grants.revoke(grant.token);
+      throw err;
+    }
 
     const steerable = new SteerableRun(req.taskId);
     // Held beside the run so `stop()` can reach it; both are cleared together.
