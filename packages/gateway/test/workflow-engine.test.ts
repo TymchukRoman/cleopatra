@@ -630,3 +630,50 @@ describe('shutting down (gateway audit A8)', () => {
     expect(seen!.aborted).toBe(true);
   });
 });
+
+describe('changed since the last run (round 3)', () => {
+  // "Tell me when there is a new Node release": the watch ran twice a week
+  // and posted the same tag every time, because nothing could compare this
+  // run's value with the last one's.
+  const iff = { id: 'iff', kind: 'if', label: 'New?', position: { x: 0, y: 0 }, params: { when: { check: 'changed', node: 'a' } } };
+  const w = () => wf([start, shell('a', '{{ inputs.v }}'), iff, shell('t'), shell('f')],
+    [edge('start', 'a'), edge('a', 'iff'), edge('iff', 't', 'true'), edge('iff', 'f', 'false')],
+    { inputs: [{ kind: 'text', name: 'v', label: 'V' }] });
+  const run = async (e: WorkflowEngine, v: string) => {
+    clock += 60_000;
+    const done = await e.start({ workflow: w(), version: 1, args: { v }, trigger: 'schedule' }).settled;
+    expect(done.status).toBe('done');
+    return done.nodes['iff']?.port;
+  };
+
+  it('is true the first time, false when the value is the same, and true when it is new', async () => {
+    const e = engine();
+    expect(await run(e, 'v24.1.0')).toBe('true');
+    expect(await run(e, 'v24.1.0')).toBe('false');
+    expect(await run(e, 'v24.2.0')).toBe('true');
+    expect(await run(e, 'v24.2.0')).toBe('false');
+  });
+
+  it('compares a long output whole, not only the part the run row keeps', async () => {
+    const e = engine();
+    const long = 'x'.repeat(9_000);
+    expect(await run(e, long)).toBe('true');
+    expect(await run(e, long)).toBe('false');
+    expect(await run(e, `${long}y`)).toBe('true');
+  });
+
+  it('compares with the last run in which the node worked, not one where it failed', async () => {
+    let failNext = false;
+    const flaky = fakeRunner((ctx, r) => (ctx.node.id === 'a' && failNext ? { kind: 'ran', ok: false, output: '', error: 'offline' } : { kind: 'ran', ok: true, output: r }));
+    const e = engine({ shell: flaky });
+    const tolerant = () => wf([start, shell('a', '{{ inputs.v }}', { onError: 'continue' }), iff, shell('t'), shell('f')],
+      [edge('start', 'a'), edge('a', 'iff'), edge('iff', 't', 'true'), edge('iff', 'f', 'false')],
+      { inputs: [{ kind: 'text', name: 'v', label: 'V' }] });
+    const go = async (v: string) => { clock += 60_000; return (await e.start({ workflow: tolerant(), version: 1, args: { v }, trigger: 'schedule' }).settled).nodes['iff']?.port; };
+    expect(await go('same')).toBe('true');
+    failNext = true;
+    expect(await go('same')).toBe('false');
+    failNext = false;
+    expect(await go('same')).toBe('false');
+  });
+});

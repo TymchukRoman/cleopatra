@@ -26,7 +26,7 @@ const KINDS: Record<NodeKind, string> = {
   workflow: '{"kind":"workflow","params":{"workflow":"<a workflow listed below>","args":{"<input>":"..."}}} — runs another workflow; its result is this output.',
   wait: '{"kind":"wait","params":{"seconds":60}} — pauses.',
   repeat: '{"kind":"repeat","params":{"times":5,"everySeconds":2,"collect":"<id of a node on its each port>"}} — ports "each" (the body) and "done"; {{ nodes.<repeat id>.outputs }} is what it collected.',
-  if: '{"kind":"if","params":{"when":{"check":"contains","node":"<id>","phrase":"..."}}} — ports "true" and "false"; checks: ok, failed, contains, lacks (phrase), above, below ({"value":30}), input ({"name":"<input>"}).',
+  if: '{"kind":"if","params":{"when":{"check":"contains","node":"<id>","phrase":"..."}}} — ports "true" and "false"; checks: ok, failed, contains, lacks (phrase), above, below ({"value":30}), changed (its output differs from the last run\'s; true on the first), input ({"name":"<input>"}).',
 };
 
 /** Public JSON with no key that answers without a redirect (http nodes never follow one), checked 2026-09-26. */

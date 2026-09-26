@@ -80,6 +80,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 357 | Run a workflow from Telegram or Discord without a model, and get its result back there | feature | done | D-149; `/run`, answered at once, the result to the same chat; a step needing approval still parks |
 | 358 | A workflow run from chat answered "it is running" and its result went nowhere the owner would see from their phone | bug | done | D-149; run_workflow answers with the result within a minute, else it comes as a reply-kind message |
 | 359 | The slash commands were listed nowhere in Telegram | gap | done | Concerns §16; set as the bot’s command menu at start, an entry Telegram would refuse left out |
+| 360 | A watch workflow could not tell a new value from the one it saw last time, so it repeated itself every run | gap | done | D-149; the changed check, compared whole even past the 8 KB the row keeps; release-watch uses it |
 
 ## Removed — 2026-09-25 (D-148)
 

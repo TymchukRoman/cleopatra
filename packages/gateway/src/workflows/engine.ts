@@ -485,7 +485,25 @@ export class WorkflowEngine {
       case 'lacks': return !r.output.toLowerCase().includes(render(c.phrase).toLowerCase());
       case 'above': return r.number !== null && r.number > c.value;
       case 'below': return r.number !== null && r.number < c.value;
+      case 'changed': return r.ok && this.changedSinceLastRun(c.node, r.output, state);
       default: return false;
+    }
+  }
+
+  /**
+   * Whether a node's output differs from the last run's (round 3). The row
+   * keeps the first KEPT_OUTPUT_BYTES of an output and the run directory the
+   * whole of a longer one; without that file, only the kept part is compared,
+   * so a missing file cannot make every run look new.
+   */
+  private changedSinceLastRun(nodeId: string, output: string, state: WalkState): boolean {
+    const last = this.deps.store.lastOutput(state.run.name, nodeId, state.run.startedAt);
+    if (!last) return true;
+    if (last.output.length < KEPT_OUTPUT_BYTES) return last.output.trim() !== output.trim();
+    try {
+      return readFileSync(join(this.deps.runsDir, last.runId, `${nodeId}.output.txt`), 'utf8').trim() !== output.trim();
+    } catch {
+      return last.output !== output.slice(0, KEPT_OUTPUT_BYTES);
     }
   }
 

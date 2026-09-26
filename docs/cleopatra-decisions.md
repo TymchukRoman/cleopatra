@@ -5153,7 +5153,9 @@ The shape, in one place (`packages/shared/src/workflow.ts`, the only validator):
   reaches minus what `done` reaches — closed, entered only by `each`, and never
   nested. Every node is reachable from Start.
 - **Conditions are typed checks**, never expressions: ok, failed, contains,
-  lacks, above, below, input. **Templates are references only** —
+  lacks, above, below, input, and changed (round 3: the output differs from
+  the last run where that node worked, true on the first, so a watch says
+  something only when it is new). **Templates are references only** —
   `{{ inputs.x }}`, `{{ nodes.<id>.output }}`, `{{ nodes.<repeat>.outputs }}`,
   `{{ now }}` — and a reference to a node that does not run first is a problem
   named at save. This is the readability D-92 asked for, kept.

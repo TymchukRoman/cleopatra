@@ -138,7 +138,7 @@ const WEATHER_NOW: WorkflowDraft = {
 
 const RELEASE_WATCH: WorkflowDraft = {
   name: 'release-watch',
-  description: 'The latest release of a GitHub repository, kept on a Releases panel.',
+  description: 'The latest release of a GitHub repository, added to a Releases panel when it is new.',
   inputs: [
     { kind: 'text', name: 'owner', label: 'Owner', default: 'nodejs' },
     { kind: 'text', name: 'repo', label: 'Repository', default: 'node' },
@@ -147,9 +147,11 @@ const RELEASE_WATCH: WorkflowDraft = {
     manual,
     { id: 'fetch', kind: 'http', label: 'Ask GitHub', position: at(260), params: { endpoint: 'github-api', path: 'repos/{{ inputs.owner }}/{{ inputs.repo }}/releases/latest', saveAs: 'text', retries: 2 } },
     { id: 'tag', kind: 'extract', label: 'Release tag', position: at(520), params: { from: 'fetch', json: 'tag_name' } },
-    { id: 'show', kind: 'overlay', label: 'Keep it on Releases', position: at(780), params: { overlay: 'Releases', overlayKind: 'metrics', text: '{{ inputs.repo }}: {{ nodes.tag.output }}', mode: 'append' } },
+    // Only a tag the last run did not see goes on the panel (round 3).
+    { id: 'new', kind: 'if', label: 'New since last time?', position: at(780), params: { when: { check: 'changed', node: 'tag' } } },
+    { id: 'show', kind: 'overlay', label: 'Keep it on Releases', position: at(1040, -80), params: { overlay: 'Releases', overlayKind: 'metrics', text: '{{ inputs.repo }}: {{ nodes.tag.output }}', mode: 'append' } },
   ],
-  edges: [edge('start', 'fetch'), edge('fetch', 'tag'), edge('tag', 'show')],
+  edges: [edge('start', 'fetch'), edge('fetch', 'tag'), edge('tag', 'new'), edge('new', 'show', 'true')],
   result: '{{ inputs.owner }}/{{ inputs.repo }}: latest release {{ nodes.tag.output }}',
 };
 
@@ -191,7 +193,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   { id: 'pc-health', title: 'PC health', about: 'CPU, memory, free space and uptime on a panel; a message when C: runs low.', workflow: PC_HEALTH },
   { id: 'weather-now', title: 'Weather now', about: 'Temperature and wind for a latitude and longitude, from Open-Meteo, on a panel.', workflow: WEATHER_NOW,
     endpoints: [{ name: 'open-meteo', url: 'https://api.open-meteo.com/v1/forecast', description: 'Open-Meteo forecast: current conditions for a latitude and longitude' }] },
-  { id: 'release-watch', title: 'Release watch', about: 'The latest release of a GitHub repository, kept on a panel.', workflow: RELEASE_WATCH,
+  { id: 'release-watch', title: 'Release watch', about: 'The latest release of a GitHub repository, on a panel when it is new.', workflow: RELEASE_WATCH,
     endpoints: [{ name: 'github-api', url: 'https://api.github.com', description: 'GitHub REST API, read-only' }] },
   { id: 'hn-front-page', title: 'Hacker News front page', about: 'The ten front-page stories, sent to you.', workflow: HN_FRONT_PAGE,
     endpoints: [{ name: 'hn-search', url: 'https://hn.algolia.com/api/v1/search', description: 'Hacker News search (Algolia)' }] },

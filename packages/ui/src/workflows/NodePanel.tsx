@@ -64,7 +64,7 @@ function showPairs(record: Record<string, string>): string {
   return Object.entries(record).map(([k, v]) => `${k} = ${v}`).join('\n');
 }
 
-const CHECKS: Condition['check'][] = ['ok', 'failed', 'contains', 'lacks', 'above', 'below', 'input'];
+const CHECKS: Condition['check'][] = ['ok', 'failed', 'contains', 'lacks', 'above', 'below', 'changed', 'input'];
 
 function ConditionFields({ value, field, nodesAvailable, inputs, problems, onChange }: {
   value: Condition; field: string; nodesAvailable: string[]; inputs: string[]; problems: FieldProblem[]; onChange: (c: Condition) => void;

@@ -52,6 +52,8 @@ export const Condition = z.discriminatedUnion('check', [
   z.object({ check: z.literal('above'), node: NodeRef, value: z.number() }),
   z.object({ check: z.literal('below'), node: NodeRef, value: z.number() }),
   z.object({ check: z.literal('input'), name: z.string().regex(FIELD_NAME) }),
+  /** The node's output differs from its output in the last run where it worked; true on the first (round 3). */
+  z.object({ check: z.literal('changed'), node: NodeRef }),
 ]);
 export type Condition = z.infer<typeof Condition>;
 

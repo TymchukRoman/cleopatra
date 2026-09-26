@@ -179,6 +179,22 @@ export class WorkflowStore {
     return ids;
   }
 
+  /**
+   * A node's output in the latest run of a workflow that started before
+   * `before` and in which that node worked (round 3, the `changed` check).
+   * Twenty back at most: pruning keeps twenty of each workflow.
+   */
+  lastOutput(name: string, nodeId: string, before: string): { runId: string; output: string } | null {
+    const rows = this.db.prepare(
+      'SELECT id, nodes FROM workflow_runs WHERE name = ? AND started_at < ? ORDER BY started_at DESC LIMIT 20',
+    ).all(name, before) as { id: string; nodes: string }[];
+    for (const row of rows) {
+      const r = json<WorkflowRun['nodes']>(row.nodes, {})[nodeId];
+      if (r && !r.skipped && r.ok) return { runId: row.id, output: r.output };
+    }
+    return null;
+  }
+
   /** Run ids of one workflow, so a caller can remove their directories with the rows. */
   runIds(name: string): string[] {
     return (this.db.prepare('SELECT id FROM workflow_runs WHERE name = ?').all(name) as { id: string }[]).map((r) => r.id);
