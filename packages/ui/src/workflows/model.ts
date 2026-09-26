@@ -34,6 +34,26 @@ export const KIND_INFO: Record<NodeKind, { label: string; sentence: string; glyp
 
 export { freeName } from './names.js';
 
+/**
+ * A new node, named, placed and joined (owner report, round 3): beside the
+ * node selected, below it when that place is taken, and run after it when
+ * it has an `out` port. With nothing selected it goes after the last node,
+ * unjoined, as adding always did.
+ */
+export function addNodeAfter(w: Workflow, kind: NodeKind, label: string, after: string | null): { workflow: Workflow; id: string } {
+  const name = label.trim() || KIND_INFO[kind].label;
+  const id = idFromLabel(name, new Set(w.nodes.map((n) => n.id)));
+  const selected = after ? w.nodes.find((n) => n.id === after) : undefined;
+  const anchor = selected ?? w.nodes.at(-1)!;
+  const at = { x: anchor.position.x + 260, y: anchor.position.y };
+  const taken = (p: { x: number; y: number }): boolean =>
+    w.nodes.some((n) => Math.abs(n.position.x - p.x) < 120 && Math.abs(n.position.y - p.y) < 70);
+  while (taken(at)) at.y += 140;
+  const fresh = { id, kind, label: name, position: at, params: defaultParams(kind) } as Node;
+  const joins: Edge[] = selected && portsOf(selected.kind).includes('out') ? [{ from: selected.id, port: 'out', to: id }] : [];
+  return { workflow: { ...w, nodes: [...w.nodes, fresh], edges: [...w.edges, ...joins] }, id };
+}
+
 export function idFromLabel(label: string, taken: Set<string>): string {
   let base = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36);
   if (!base) base = 'node';

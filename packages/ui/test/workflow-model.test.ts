@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { validateWorkflow } from '@cleo/shared';
-import { freeName, idFromLabel, toFlow, fromFlow, referencesFor, summaryOf, defaultParams, KIND_INFO } from '../src/workflows/model.js';
+import { addNodeAfter, freeName, idFromLabel, toFlow, fromFlow, referencesFor, summaryOf, defaultParams, KIND_INFO } from '../src/workflows/model.js';
 
 const spec = {
   name: 'demo', description: 'x', inputs: [{ kind: 'text', name: 'word', label: 'Word' }],
@@ -148,5 +148,41 @@ describe('a free workflow name (round 3)', () => {
     const name = freeName(long, new Set([long]));
     expect(name.length).toBeLessThanOrEqual(40);
     expect(name.endsWith('-2')).toBe(true);
+  });
+});
+
+describe('adding a node after the one selected (owner report, round 3)', () => {
+  const base = () => {
+    const v = validateWorkflow({
+      name: 'demo', description: 'x',
+      nodes: [
+        { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } },
+        { id: 'fetch', kind: 'wait', label: 'Fetch', position: { x: 260, y: 40 }, params: { seconds: 1 } },
+        { id: 'check', kind: 'if', label: 'Check', position: { x: 520, y: 40 }, params: { when: { check: 'ok', node: 'fetch' } } },
+      ],
+      edges: [{ from: 'start', port: 'out', to: 'fetch' }, { from: 'fetch', port: 'out', to: 'check' }],
+    });
+    if (!v.ok) throw new Error('invalid');
+    return v.workflow!;
+  };
+
+  it('names it, places it beside the selected node and runs it after that one', () => {
+    const { workflow, id } = addNodeAfter(base(), 'notify', 'Tell me', 'fetch');
+    expect(id).toBe('tell_me');
+    const added = workflow.nodes.find((n) => n.id === 'tell_me')!;
+    expect(added).toMatchObject({ kind: 'notify', label: 'Tell me', position: { x: 520, y: 40 + 140 } });
+    expect(workflow.edges).toContainEqual({ from: 'fetch', port: 'out', to: 'tell_me' });
+  });
+
+  it('takes the kind as its name when given none, and adds no edge from a node without an out port', () => {
+    const { workflow, id } = addNodeAfter(base(), 'wait', '', 'check');
+    expect(workflow.nodes.find((n) => n.id === id)?.label).toBe(KIND_INFO.wait.label);
+    expect(workflow.edges.filter((e) => e.to === id)).toEqual([]);
+  });
+
+  it('goes after the last node, unconnected, with nothing selected', () => {
+    const { workflow, id } = addNodeAfter(base(), 'wait', 'Pause', null);
+    expect(workflow.nodes.find((n) => n.id === id)?.position).toEqual({ x: 780, y: 40 });
+    expect(workflow.edges.filter((e) => e.to === id)).toEqual([]);
   });
 });

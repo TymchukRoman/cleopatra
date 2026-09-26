@@ -228,6 +228,29 @@ export const Icon = {
       <path d="M7.5 4l.5 1.4L9.4 6 8 6.5 7.5 8 7 6.5 5.6 6 7 5.4Z" />
     </Glyph>
   ),
+  // The workflow editor's toolbar (owner report, round 3).
+  undo: ({ size }: IconProps = {}) => (
+    <Glyph size={size}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></Glyph>
+  ),
+  redo: ({ size }: IconProps = {}) => (
+    <Glyph size={size}><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></Glyph>
+  ),
+  arrange: ({ size }: IconProps = {}) => (
+    <Glyph size={size}>
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      <path d="M6.5 10v3.5a2 2 0 0 0 2 2H14" />
+    </Glyph>
+  ),
+  copy: ({ size }: IconProps = {}) => (
+    <Glyph size={size}>
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" />
+    </Glyph>
+  ),
+  upload: ({ size }: IconProps = {}) => (
+    <Glyph size={size}><path d="M12 20V9M8 13l4-4 4 4M5 5h14" /></Glyph>
+  ),
 } as const;
 
 export type IconName = keyof typeof Icon;

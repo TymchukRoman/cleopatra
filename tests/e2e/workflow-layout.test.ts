@@ -78,7 +78,7 @@ describe('the workflow editor', () => {
     if (!available) return;
     const page = await open(1920, 1080, '#/workflows/hello-twice');
     await page.waitForSelector('.wf-canvas .react-flow__node', { timeout: 15_000 });
-    const add = await box(page, '[role="toolbar"][aria-label="Add a node"]');
+    const add = await box(page, 'form[aria-label="Add a node"]');
     const canvas = await box(page, '.wf-canvas');
     expect(add.x + add.width).toBeLessThanOrEqual(canvas.x);
     const head = await box(page, '.page-head');

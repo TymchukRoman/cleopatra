@@ -6,7 +6,7 @@ import {
 } from '../api.js';
 import { useActivities } from '../activity.js';
 import { Icon } from '../design/icons.js';
-import { IconAction, PageHead, Meta } from '../ui/controls.js';
+import { IconAction, PageHead, Meta, Tip } from '../ui/controls.js';
 import { Failed, Loading, useResource } from './shared.js';
 import { go } from '../nav.js';
 import { Canvas } from '../workflows/Canvas.js';
@@ -15,7 +15,8 @@ import { Outline } from '../workflows/Outline.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 import { RunsDrawer } from '../workflows/RunsDrawer.js';
 import { HistoryDrawer, type VersionView } from '../workflows/HistoryDrawer.js';
-import { KIND_INFO, defaultParams, freeName, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, draftWorkflow, endpointsToRegister, type History, type HistoryAction } from '../workflows/model.js';
+import { AddNode } from '../workflows/AddNode.js';
+import { addNodeAfter, freeName, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, draftWorkflow, endpointsToRegister, type History, type HistoryAction } from '../workflows/model.js';
 import { DraftComposer, DraftedNote } from '../workflows/Author.js';
 
 /**
@@ -26,7 +27,6 @@ import { DraftComposer, DraftedNote } from '../workflows/Author.js';
  * verdict on save is pinned to the same nodes.
  */
 
-const KINDS: NodeKind[] = ['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'overlay', 'artifact', 'extract', 'workflow', 'wait', 'repeat', 'if'];
 
 function blank(name: string): Workflow {
   return validateWorkflow({ name, description: 'A new workflow.', nodes: [
@@ -324,13 +324,10 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     setNote(null);
   }
 
-  function addNode(kind: NodeKind): void {
+  function addNode(kind: NodeKind, label: string): void {
     if (!draft) return;
-    const taken = new Set(draft.nodes.map((n) => n.id));
-    const id = idFromLabel(KIND_INFO[kind].label, taken);
-    const last = draft.nodes.at(-1)!;
-    const fresh = { id, kind, label: KIND_INFO[kind].label, position: { x: last.position.x + 260, y: last.position.y }, params: defaultParams(kind) } as Node;
-    change({ ...draft, nodes: [...draft.nodes, fresh] });
+    const { workflow, id } = addNodeAfter(draft, kind, label, selected);
+    change(workflow);
     setSelected(id);
   }
   function connect(from: string, port: string, to: string): void {
@@ -495,16 +492,21 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
         {/* One row above the canvas (owner report, 2026-09-26): adding a node
             moved to the side, beside the list it adds to. */}
         <div className="wf-toolbar" role="toolbar" aria-label="Edit">
-          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={hist.past.length === 0} title="Ctrl+Z" onClick={() => dispatchHist({ type: 'undo' })}>Undo</button>
-          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={hist.future.length === 0} title="Ctrl+Shift+Z" onClick={() => dispatchHist({ type: 'redo' })}>Redo</button>
-          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title="Columns by distance from Start" onClick={() => change(autoLayout(draft))}>Arrange</button>
-          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={!selected || selected === draft.nodes.find((n) => n.kind === 'start')?.id} title="Ctrl+D" onClick={duplicateSelected}>Duplicate</button>
-          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title="Download this draft as JSON" onClick={() => exportDraft(draft)}>Export</button>
-          <label className="clp-btn clp-btn--ghost clp-btn--sm wf-import">
-            Import
-            <input type="file" accept=".json,application/json" className="wf-import__file" aria-label="Import a workflow file"
-                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
-          </label>
+          {/* Icons, each with its name as a tooltip (owner report, round 3). */}
+          <IconAction label="Undo (Ctrl+Z)" icon={Icon.undo({ size: 16 })} below disabled={hist.past.length === 0} onSelect={() => dispatchHist({ type: 'undo' })} />
+          <IconAction label="Redo (Ctrl+Shift+Z)" icon={Icon.redo({ size: 16 })} below disabled={hist.future.length === 0} onSelect={() => dispatchHist({ type: 'redo' })} />
+          <span className="wf-toolbar__rule" aria-hidden="true" />
+          <IconAction label="Arrange in columns from Start" icon={Icon.arrange({ size: 16 })} below onSelect={() => change(autoLayout(draft))} />
+          <IconAction label="Duplicate the selected node (Ctrl+D)" icon={Icon.copy({ size: 16 })} below disabled={!selected || selected === draft.nodes.find((n) => n.kind === 'start')?.id} onSelect={duplicateSelected} />
+          <span className="wf-toolbar__rule" aria-hidden="true" />
+          <IconAction label="Export as a JSON file" icon={Icon.download({ size: 16 })} below onSelect={() => exportDraft(draft)} />
+          <Tip label="Import a workflow file" below>
+            <label className="clp-iconbtn clp-iconbtn--sm clp-iconbtn--ghost row-act wf-import">
+              {Icon.upload({ size: 16 })}
+              <input type="file" accept=".json,application/json" className="wf-import__file" aria-label="Import a workflow file"
+                     onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
+            </label>
+          </Tip>
           {isNew && draft.nodes.length === 1 && (
             <label className="wf-toolbar__templates">
               <span className="wf-toolbar__label">Start from</span>
@@ -526,13 +528,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
       <aside className="wf-side" aria-label="Nodes">
         <div className="wf-side__group">
           <h3 className="wf-side__head">Add a node</h3>
-          <div className="wf-add" role="toolbar" aria-label="Add a node">
-            {KINDS.map((k) => (
-              <button key={k} type="button" className="clp-btn clp-btn--ghost clp-btn--sm" title={KIND_INFO[k].sentence} onClick={() => addNode(k)}>
-                {Icon.plus({ size: 12 })} {KIND_INFO[k].label}
-              </button>
-            ))}
-          </div>
+          <AddNode afterLabel={node && node.kind !== 'start' ? node.label : node ? 'Start' : null} onAdd={addNode} />
         </div>
         <div className="wf-side__group">
           <h3 className="wf-side__head">In this workflow</h3>
