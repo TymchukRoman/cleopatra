@@ -2662,6 +2662,12 @@ export class Store {
     return row ? toActivity(row) : null;
   }
 
+  /** The newest activity for a task, by its index (performance audit, round 3). */
+  activityForTask(taskId: string): ActivityRow | null {
+    const row = this.db.prepare('SELECT * FROM activities WHERE task_id = ? ORDER BY updated_at DESC LIMIT 1').get(taskId) as Record<string, unknown> | undefined;
+    return row ? toActivity(row) : null;
+  }
+
   listActivities(limit = 50): ActivityRow[] {
     const rows = this.db.prepare(
       'SELECT * FROM activities ORDER BY updated_at DESC LIMIT ?',

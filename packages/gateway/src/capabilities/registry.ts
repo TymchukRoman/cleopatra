@@ -66,9 +66,10 @@ export class CapabilityRegistry {
     return this.entries.has(id);
   }
 
-  summary(): CapabilitySummary {
+  /** Of the reports given, or of a fresh read; a route that has both reads once (round 3). */
+  summary(reports: CapabilityReport[] = this.all()): CapabilitySummary {
     const counts = { ready: 0, unconfigured: 0, degraded: 0, failed: 0 };
-    for (const report of this.all()) counts[report.state.status] += 1;
+    for (const report of reports) counts[report.state.status] += 1;
     return { ...counts, healthy: counts.failed === 0 };
   }
 }

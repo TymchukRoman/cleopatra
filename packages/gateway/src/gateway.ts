@@ -1764,9 +1764,12 @@ ${text}
       }
     });
 
-    app.get('/api/capabilities', async () => ({
-      capabilities: capabilities.all(),
-      summary: capabilities.summary(),
+    app.get('/api/capabilities', async () => {
+      // Every probe once: the summary counts the same reports (round 3).
+      const all = capabilities.all();
+      return {
+      capabilities: all,
+      summary: capabilities.summary(all),
       /**
        * And where anything urgent would actually land (D-102).
        *
@@ -1781,7 +1784,8 @@ ${text}
         // ledger, so it survives a restart.
         missed: store.countAuditEnding('.nowhere', 30),
       },
-    }));
+      };
+    });
 
     // The one mandatory setup step (D-41). Only settable while unset — changing it
     // later is an authenticated operation, not an open endpoint.
@@ -4855,7 +4859,9 @@ ${text}
        */
       const context = (taskId: string | null) => {
         if (!taskId) return null;
-        const activity = activities.list(200).find((a) => a.taskId === taskId);
+        // By the task's own index, not a search of the last 200 per approval
+        // on every navigation (performance audit, round 3).
+        const activity = activities.forTask(taskId);
         if (!activity) return null;
         return {
           label: activity.label,

@@ -190,6 +190,11 @@ export class ActivityBook {
     return this.store.listActivities(limit);
   }
 
+  /** The work a task was doing, however long ago; null when it narrated none. */
+  forTask(taskId: string): ActivityRow | null {
+    return this.store.activityForTask(taskId);
+  }
+
   /**
    * Starts work in the background and returns its record straight away.
    *

@@ -47,3 +47,31 @@ describe('a long conversation (performance audit, round 3)', () => {
     expect(shown.map((m) => m.text)).toEqual(Array.from({ length: 500 }, (_, i) => `m${120 + i}`));
   });
 });
+
+describe('the work behind an approval (performance audit, round 3)', () => {
+  // /api/approvals read 200 activities and searched them, per approval, on
+  // every navigation; the task id has its own index. And an activity older
+  // than the last 200 lost its context entirely.
+  it('is found by its task id, however far back', async () => {
+    const { ActivityBook } = await import('../src/activity/activity.js');
+    const store = Store.open(':memory:');
+    const book = new ActivityBook(store);
+    const asked = book.start({ kind: 'chat', label: 'Tidy the downloads', taskId: 'task-1' });
+    book.step(asked.id, 'Listing the folder');
+    for (let i = 0; i < 250; i++) book.start({ kind: 'job', label: `job ${i}`, taskId: `other-${i}` });
+    expect(book.forTask('task-1')).toMatchObject({ label: 'Tidy the downloads', steps: [{ text: 'Listing the folder' }] });
+    expect(book.forTask('nobody')).toBeNull();
+  });
+});
+
+describe('capabilities, read once (performance audit, round 3)', () => {
+  it('summarises the reports it is given instead of probing everything again', async () => {
+    const { CapabilityRegistry } = await import('../src/capabilities/registry.js');
+    const registry = new CapabilityRegistry();
+    let probes = 0;
+    registry.register('engine.local', 'Local model', () => { probes += 1; return { status: 'ready' }; });
+    const all = registry.all();
+    expect(registry.summary(all)).toMatchObject({ ready: 1, healthy: true });
+    expect(probes).toBe(1);
+  });
+});
