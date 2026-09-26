@@ -9,7 +9,7 @@ import { seedPreview, type Preview } from './support/preview.js';
  * drives it. The preview gateway drafts with a canned model: the chart
  * workflow for a new one, Mondays at 09:00 for a change.
  */
-const PORT = 8832;
+const PORT = 8835;
 let preview: Preview | null = null; let browser: Browser | null = null; let page: Page | null = null; let available = false;
 
 beforeAll(async () => {
