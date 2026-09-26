@@ -5404,9 +5404,13 @@ reliable on a small model, and safe on any.
   one undo step, and lists what differs by comparing the two — never the
   model's account of what it did. Assumptions the model made are listed.
 - **Drafts in the background, on the session only.**
-  `POST/GET/DELETE /api/workflow-drafts`: one at a time, in memory for thirty
-  minutes, narrated on an activity card. Outside the operator token's prefixes
-  and the run-token set; they save nothing.
+  `POST/GET/DELETE /api/workflow-drafts`: one at a time, narrated on an activity
+  card. Outside the operator token's prefixes and the run-token set; they save
+  nothing. *Since round 3:* kept by the server (`workflow_drafts`) until saved
+  or dismissed, listed at the top of Workflows while being made and once made,
+  and one being made when she stops is kept as stopped. Describing one is the
+  first field of the New workflow form, not a box of its own: a refresh closed
+  the box and the draft finished with nothing to show it.
 - **An extract can go through a list.** `each` renders every item of the list
   a JSON path reads (`{#}`, `{.}`, `{a.b}`), up to fifty lines; nothing runs.
   That is what turns a chart into "1. Song — Artist" without a script, so
