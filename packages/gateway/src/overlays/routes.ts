@@ -80,6 +80,10 @@ export function registerOverlayRoutes(app: FastifyInstance, deps: OverlayRouteDe
 
   app.get('/api/overlay-host/state', async (req, reply) => {
     if (!hostOnly(req, reply)) return reply;
+    // "Nothing changed" costs one small query (performance audit, round 3).
+    const etag = `"${overlays.openStamp()}"`;
+    reply.header('etag', etag);
+    if (req.headers['if-none-match'] === etag) return reply.code(304).send();
     return { overlays: overlays.openOnes() };
   });
 

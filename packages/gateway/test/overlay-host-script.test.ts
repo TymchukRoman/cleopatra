@@ -76,13 +76,15 @@ describe.runIf(onWindows)('the overlay host script', () => {
 
     const code = await Promise.race([exited, new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 45_000))]);
     expect(existsSync(report), 'the script wrote no report').toBe(true);
-    const said = JSON.parse(readFileSync(report, 'utf8').replace(/^﻿/, '')) as { built?: { title: string; rows: number }[]; frames?: number; toggled?: boolean; error?: string };
+    const said = JSON.parse(readFileSync(report, 'utf8').replace(/^﻿/, '')) as { built?: { title: string; rows: number }[]; frames?: number; toggled?: boolean; unchanged?: boolean; error?: string };
     expect(said.error).toBeUndefined();
     expect(code).toBe(0);
     expect(said.built!.map((b) => b.title).sort()).toEqual(['PC temperature', 'Shopping', 'Standup', 'Today']);
     expect(Object.fromEntries(said.built!.map((b) => [b.title, b.rows]))).toEqual({ Today: 2, Standup: 1, Shopping: 2, 'PC temperature': 2 });
     expect(said.frames).toBe(4);
     expect(said.toggled).toBe(true);
+    // Its second ask, with the ETag it was given, came back "nothing changed" (round 3).
+    expect(said.unchanged).toBe(true);
 
     const after = await (await fetch(`${base}/api/overlays`, { headers: { cookie } })).json() as { overlays: { title: string; content: { items?: { done: boolean }[] } }[] };
     const today = after.overlays.find((o) => o.title === 'Today')!;

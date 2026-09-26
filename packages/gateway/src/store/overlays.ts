@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   DEFAULT_FRAME, OverlayContentSchema, OverlayFrameSchema,
   type Overlay, type OverlayContent, type OverlayFrame, type OverlayInput,
@@ -50,6 +50,17 @@ export class OverlayStore {
 
   list(): Overlay[] {
     return (this.db.prepare('SELECT * FROM overlays ORDER BY updated_at DESC').all() as Record<string, unknown>[]).map(rowToOverlay);
+  }
+
+  /**
+   * What is open, as a short stamp: the ids and revisions only, no JSON read
+   * (performance audit, round 3). The host asks every 700 ms; the stamp says
+   * whether anything it draws has changed. A move the host reported does not
+   * bump a revision, so it is not news to the host.
+   */
+  openStamp(): string {
+    const rows = this.db.prepare('SELECT id, revision FROM overlays WHERE open = 1 ORDER BY created_at').all() as { id: string; revision: number }[];
+    return createHash('sha1').update(rows.map((r) => `${r.id}:${r.revision}`).join(',')).digest('hex').slice(0, 16);
   }
 
   openOnes(): Overlay[] {

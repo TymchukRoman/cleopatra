@@ -84,7 +84,30 @@ function Frame-Of($Entry) {
 }
 
 function Queue-Frame([string]$Id) {
-  if ($Windows.ContainsKey($Id)) { $Pending[$Id] = [DateTime]::UtcNow }
+  if ($Windows.ContainsKey($Id)) { $Pending[$Id] = [DateTime]::UtcNow; $script:quiet = 0 }
+}
+
+# What is open, or $null when nothing changed since the last answer: the
+# gateway sends an ETag and answers 304 to it (performance audit, round 3).
+$script:etag = $null
+$script:quiet = 0
+function Get-State {
+  $req = [System.Net.HttpWebRequest]::Create("$Url/api/overlay-host/state")
+  $req.Method = 'GET'
+  $req.Timeout = 2500
+  $req.Proxy = $null
+  $req.Headers.Add('Authorization', "Bearer $Token")
+  if ($script:etag) { $req.Headers.Add('If-None-Match', $script:etag) }
+  try { $resp = $req.GetResponse() } catch [System.Net.WebException] {
+    $r = $_.Exception.Response
+    if ($r -and [int]$r.StatusCode -eq 304) { $r.Close(); return $null }
+    throw
+  }
+  try {
+    $script:etag = $resp.Headers['ETag']
+    $reader = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+    return $reader.ReadToEnd()
+  } finally { $resp.Close() }
 }
 
 function Render-Content($Entry, $Overlay) {
@@ -336,18 +359,31 @@ function Stop-Host {
 
 function Tick {
   try {
-    $state = (Invoke-Host 'GET' '/api/overlay-host/state' $null) | ConvertFrom-Json
+    $text = Get-State
     $script:failingSince = $null
   } catch {
     if (-not $script:failingSince) { $script:failingSince = [DateTime]::UtcNow }
     if (([DateTime]::UtcNow - $script:failingSince).TotalSeconds -gt 15) { Stop-Host }
     return
   }
-  $open = @($state.overlays)
-  if ($open.Count -eq 0) { Stop-Host; return }
-  $seen = @{}
-  foreach ($o in $open) { $seen[[string]$o.id] = $true; Apply-Overlay $o }
-  foreach ($id in @($Windows.Keys)) { if (-not $seen.ContainsKey($id)) { Remove-Panel $id } }
+  if ($null -eq $text) {
+    $script:quiet += 1
+  } else {
+    $script:quiet = 0
+    $state = $text | ConvertFrom-Json
+    $open = @($state.overlays)
+    if ($open.Count -eq 0) { Stop-Host; return }
+    $seen = @{}
+    foreach ($o in $open) { $seen[[string]$o.id] = $true; Apply-Overlay $o }
+    foreach ($id in @($Windows.Keys)) { if (-not $seen.ContainsKey($id)) { Remove-Panel $id } }
+  }
+
+  # Ask less often once nothing has changed for a while; a change, or a panel
+  # being moved, brings it back to the quick pace.
+  if ($timer) {
+    $want = if ($script:quiet -ge 10 -and $Pending.Count -eq 0) { 1500 } else { 700 }
+    if ([int]$timer.Interval.TotalMilliseconds -ne $want) { $timer.Interval = [TimeSpan]::FromMilliseconds($want) }
+  }
 
   # Report a move, a resize or a new transparency once it has settled.
   foreach ($id in @($Pending.Keys)) {
@@ -363,7 +399,8 @@ if ($SelfTest) {
   # Everything the real loop does, once, with nothing shown.
   try {
     Tick
-    $report = @{ built = @(); frames = 0; toggled = $false }
+    # Asked again at once, before anything changes: the gateway says so (304).
+    $report = @{ built = @(); frames = 0; toggled = $false; unchanged = ($null -eq (Get-State)) }
     foreach ($id in @($Windows.Keys)) {
       $e = $Windows[$id]
       $e.Window.Width = $e.Window.Width; $e.Window.Height = $e.Window.Height

@@ -114,6 +114,30 @@ describe('the host process', () => {
     expect(closed.overlays).toEqual([]);
   });
 
+  it('tells a host that already has the latest that nothing changed, cheaply (performance audit, round 3)', async () => {
+    // The host asks every 700 ms, all day; each answer parsed and validated
+    // every open overlay to say what it already had.
+    const { overlay } = await (await asOwner('/api/overlays', 'POST', { title: 'Today', content: todo })).json() as { overlay: { id: string; frame: Record<string, number> } };
+    const token = spawned[0]!.env['CLEO_OVERLAY_TOKEN']!;
+    const again = (etag: string) => fetch(`${base}/api/overlay-host/state`, { headers: { authorization: `Bearer ${token}`, 'if-none-match': etag } });
+
+    const first = await asHost(token, '/api/overlay-host/state');
+    const etag = first.headers.get('etag')!;
+    expect(etag).toMatch(/^"[0-9a-f]{16}"$/);
+    expect((await again(etag)).status).toBe(304);
+
+    // The host moving a panel is not news to the host.
+    await asHost(token, `/api/overlay-host/overlays/${overlay.id}/frame`, 'PATCH', { ...overlay.frame, x: 500 });
+    expect((await again(etag)).status).toBe(304);
+
+    // The owner changing it is.
+    await asOwner(`/api/overlays/${overlay.id}`, 'PATCH', { title: 'Today, again' });
+    const changed = await again(etag);
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get('etag')).not.toBe(etag);
+    expect(((await changed.json()) as { overlays: { title: string }[] }).overlays[0]!.title).toBe('Today, again');
+  });
+
   it('gets nothing without its token, and its token opens nothing else', async () => {
     await asOwner('/api/overlays', 'POST', { title: 'A', content: todo });
     const token = spawned[0]!.env['CLEO_OVERLAY_TOKEN']!;
