@@ -43,7 +43,10 @@ directory — loopback only, workflow routes only.
 
 - **Read one value** with an `extract` node: `{"from":"<id>","json":"items[0].name"}`
   or `{"from":"<id>","regex":"Battery: ([0-9]+)%","group":1}`. Nothing runs;
-  it is as trusted as the node it reads.
+  it is as trusted as the node it reads. A list becomes lines with `each`:
+  `{"from":"<id>","json":"feed.results","each":"{#}. {name} — {artistName}"}`.
+- **Templates are exact.** `{{ nodes.fetch-charts.output }}` is not a reference
+  (ids are lower_snake) and the check says so.
 - **Try again**: `shell`, `script`, `tool`, `prompt` and `http` take
   `"retries"` (0-5) and `"retryDelaySeconds"`.
 - **Build an address**: an `http` node takes `"path"` after the endpoint
@@ -64,6 +67,13 @@ directory — loopback only, workflow routes only.
   Its result is the node output, as trusted as what it can return; outside
   content may not be passed into an input it runs on this PC. At most three
   deep, no loops.
+
+## Or let Cleo draft it
+
+On the Workflows screen, "Describe a workflow" drafts one from a sentence, and
+a workflow's page has "Change with AI". Neither saves: the draft opens in the
+editor with what it assumed and the endpoints it proposes, for the owner to
+save (D-151).
 
 ## Run
 

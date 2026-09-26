@@ -167,6 +167,15 @@ browser test of the reconnect passed against the old code: landing on
 reconnect at all. The test now drops the connection that is live once the
 page has settled.
 
+**Measure the model before designing around it.** The first probe of the
+workflow author handed qwen3 the whole JSON schema: 12,859 tokens, 171 s, and
+an answer that invented an endpoint. A one-line-per-kind brief with the
+owner's real endpoints and five checked public sources was 2,614 tokens and
+29–40 s, and chose the real chart feed. What the model got wrong with one
+right answer (hyphenated ids, a path its endpoint already had) is mended in
+code rather than sent back for another minute; only what needs judgement goes
+back to it. The live run still found three things the tests did not (D-151).
+
 **Use the thing, not only its tests.** Every workflow unit and route was
 green, and eight real workflows run on the owner's PC found a dozen things
 the suite could not: `cleo run` exiting 127 after a run that ended at once

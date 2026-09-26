@@ -47,6 +47,14 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 324 | `cleo run` exits 127 after a run that ends at once; prints no result; `--json` is not only JSON | bug | done | D-149; exit code, not process.exit |
 | 325 | `Get-Date -Format` asked for approval as a command that deletes data; Clear-Disk was not caught | bug | done | D-03 danger list |
 | 326 | The runs under the canvas pushed the page into a scroll and left the graph out of view; a run in progress was not shown on open | bug | done | D-149 |
+| 327 | Make a workflow from a prompt ("check music charts → top 10 songs of the day") | feature | done | D-151; Describe a workflow |
+| 328 | Change a workflow with a prompt from its page ("runs too often, make it weekly") | feature | done | D-151; Change with AI |
+| 329 | An extract turns a JSON list into lines (`each`), so a chart needs no script and no Docker | feature | done | D-151 |
+| 330 | A saved workflow that no longer validates could not be opened to be fixed | bug | done | D-151; the refusal carries its spec |
+| 331 | Try the address said "no answer" about a server that never answers HEAD | bug | done | D-68; a GET follows, body unread |
+| 332 | A `{{ … }}` that tries to read and cannot passed every check and printed its braces | bug | done | D-149 |
+| 333 | Change a workflow from chat through the author | feature | open | D-151, not built in the first version |
+| 334 | `cleo workflow draft "<prompt>"` from a terminal | feature | open | D-151, not built in the first version |
 
 ## Removed — 2026-09-25 (D-148)
 

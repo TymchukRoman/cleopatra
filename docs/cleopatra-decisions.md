@@ -5363,3 +5363,66 @@ and kept to open again.
 
 **Deliberately not built.** Click-through panels; panels on another machine
 (the host draws on the PC that runs Cleopatra); markup of any kind.
+
+### D-151 — A workflow is made and changed from a prompt, and saved only by the owner **[settled]**
+
+**Asked for.** "Create a workflow that will: check music charts → give a top 10
+songs of the day", a prompt in and a whole workflow out; and on a workflow's
+page, a box: "this workflow runs too often, update it to run once a week".
+
+**Measured first.** On the only engine signed in (local qwen3:14b), the whole
+JSON schema as the prompt was 12,859 tokens and 171 s, and the answer did not
+validate: hyphenated ids, an invented endpoint, path and field. A change with
+the rules alone was 42 s and exact. So the design is about making creation
+reliable on a small model, and safe on any.
+
+**Decided.**
+
+- **An author with no tools.** `workflows/author.ts` asks one model — Claude on
+  the `router` profile (no tools, reads nothing untrusted) when signed in and
+  the engine is not set to local, otherwise the local model through
+  `LocalModel`, one request asking for JSON. The model gets the owner's words,
+  the owner's own lists (endpoints with addresses, tools, workflows) and, for a
+  change, the owner's workflow; never a run's output or anything fetched. D-02
+  and invariant 3 are untouched.
+- **A brief, not the schema.** One line per node kind (a `Record<NodeKind, …>`,
+  so a new kind does not compile until it is described), the rules, what
+  exists, and five public JSON sources checked to answer with no key and no
+  redirect. 2,614 prompt tokens; the chart workflow in 29–40 s, one round.
+- **Mend what has one right answer; send back what needs judgement.** Ids and
+  the name made valid with every reference rewritten, labels, layout, a path
+  the endpoint's address already has. Then the same check a save runs, with
+  proposed endpoints counted as registered, and its problems sent back — three
+  rounds at most. A draft that still fails opens anyway, its problems marked.
+- **Proposed endpoints are GET, used, and registered by Save.** Kept only when
+  an http node uses them, http(s), not a registered name at another address;
+  listed on the draft with Try; registered through the ordinary session route
+  when the owner saves, before the workflow.
+- **What changed is computed.** A change keeps its name, lands on the canvas as
+  one undo step, and lists what differs by comparing the two — never the
+  model's account of what it did. Assumptions the model made are listed.
+- **Drafts in the background, on the session only.**
+  `POST/GET/DELETE /api/workflow-drafts`: one at a time, in memory for thirty
+  minutes, narrated on an activity card. Outside the operator token's prefixes
+  and the run-token set; they save nothing.
+- **An extract can go through a list.** `each` renders every item of the list
+  a JSON path reads (`{#}`, `{.}`, `{a.b}`), up to fifty lines; nothing runs.
+  That is what turns a chart into "1. Song — Artist" without a script, so
+  without Docker.
+
+**Found by the live run, and fixed.** The result kept a hyphenated id the mend
+had rewritten elsewhere, and nothing flagged it: a `{{ … }}` that starts like a
+reference and is not one is now a problem on its field. Apple's feed never
+answers HEAD, so Try (D-68) said "no answer" about a working address: a HEAD
+with no answer is asked again as a GET whose body is cancelled unread. A saved
+workflow that no longer validated could not be opened to be fixed: the
+refusal now carries its spec and the editor opens it with its problems marked.
+
+**Costs.** A draft on the local model is a minute or so; a second one waits for
+the first. The public sources in the brief are a list someone must keep true.
+A draft is only as good as the model, which is why nothing it writes is saved
+or run until the owner has looked.
+
+**Deliberately not built.** Changing a workflow through the author from chat;
+`cleo workflow draft` from a terminal; asking questions before drafting (the
+owner chose "assume and say so"). Each is a ledger row.
