@@ -1,0 +1,18 @@
+/*
+ * Tooltips drawn over everything (owner report, round 3).
+ *
+ * The bubble inside the control stays for a page drawn on the server and for
+ * a screen reader, and is never shown: the one that shows is drawn on the
+ * body, above the top bar, at the side of its control that has room.
+ */
+.clp-tip > .clp-tip__bubble { display: none; }
+.clp-tip__bubble.is-floating {
+  position: fixed; bottom: auto; left: 0; top: 0; transform: none; z-index: 1000;
+  opacity: 0; transition: opacity var(--dur-2) var(--ease-out);
+}
+.clp-tip__bubble.is-floating.is-placed { opacity: 1; }
+.clp-tip__bubble.is-floating.is-wide {
+  white-space: normal; width: max-content; max-width: 34ch; text-align: left;
+  font-weight: var(--fw-reg); line-height: 1.5;
+}
+.clp-tip__bubble.is-floating.is-pinned { pointer-events: auto; }
