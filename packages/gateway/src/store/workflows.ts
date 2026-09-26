@@ -27,20 +27,30 @@ function rowToWorkflow(r: Record<string, unknown>): WorkflowRow {
   };
 }
 
+/**
+ * A column of our own JSON; corrupt reads as empty rather than throwing
+ * (error-safety audit, round 3). Boot reads every running row to mark it
+ * interrupted, and one cut-short row made every start fail.
+ */
+function json<T>(text: unknown, empty: T): T {
+  if (typeof text !== 'string' || text === '') return empty;
+  try { const v = JSON.parse(text) as unknown; return v === null || typeof v !== 'object' ? empty : v as T; } catch { return empty; }
+}
+
 function rowToRun(r: Record<string, unknown>): WorkflowRun {
   return {
     id: String(r['id']), name: String(r['name']), version: Number(r['version']),
     trigger: String(r['trigger']) as WorkflowRun['trigger'],
-    args: JSON.parse(String(r['args'] ?? '{}')) as Record<string, string>,
+    args: json<Record<string, string>>(r['args'], {}),
     status: String(r['status']) as WorkflowRun['status'],
-    nodes: JSON.parse(String(r['nodes'] ?? '{}')) as WorkflowRun['nodes'],
+    nodes: json<WorkflowRun['nodes']>(r['nodes'], {}),
     error: (r['error'] as string | null) ?? null,
     awaitingNode: (r['awaiting_node'] as string | null) ?? null,
     awaitingApprovalId: (r['awaiting_approval_id'] as string | null) ?? null,
     pausedMs: Number(r['paused_ms'] ?? 0),
     startedAt: String(r['started_at']),
     endedAt: (r['ended_at'] as string | null) ?? null,
-    plan: typeof r['plan'] === 'string' && r['plan'] ? JSON.parse(r['plan']) as RunPlan : null,
+    plan: json<RunPlan | null>(r['plan'], null),
   };
 }
 

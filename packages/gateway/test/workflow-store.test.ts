@@ -137,3 +137,20 @@ describe('versions (round 2)', () => {
     expect(store.workflows.getRun('r3')?.plan ?? null).toBeNull();
   });
 });
+
+describe('a run row that is corrupt (error-safety audit, round 3)', () => {
+  // One run whose JSON was cut short — a disk full mid-write, a hand edit —
+  // made every start fail: boot marks interrupted runs failed, and that read
+  // parsed every running row with a bare JSON.parse.
+  it('reads as a run with nothing in it rather than stopping the gateway', async () => {
+    const { Store } = await import('../src/store/store.js');
+    const store = Store.open(':memory:');
+    const db = (store as unknown as { db: import('better-sqlite3').Database }).db;
+    db.prepare(`INSERT INTO workflow_runs (id, name, version, trigger, args, status, nodes, started_at, paused_ms)
+      VALUES ('r1', 'demo', 1, 'ui', '{"a":', 'running', '{"start": {"ok"', '2026-09-26T00:00:00.000Z', 0)`).run();
+    expect(() => store.workflows.runningRuns()).not.toThrow();
+    const run = store.workflows.getRun('r1')!;
+    expect(run.nodes).toEqual({});
+    expect(run.args).toEqual({});
+  });
+});
