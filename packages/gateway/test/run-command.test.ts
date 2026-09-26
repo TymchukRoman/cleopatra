@@ -11,7 +11,7 @@ import { GrantBook } from '../src/workflows/grants.js';
 import { WorkflowBook } from '../src/workflows/book.js';
 import { WorkflowEngine, type StepRunner, type RunnerKind } from '../src/workflows/engine.js';
 import { CommandRouter } from '../src/channels/commands.js';
-import { registerRunCommand } from '../src/workflows/run-command.js';
+import { registerRunCommand, runningWorkflowLines } from '../src/workflows/run-command.js';
 
 /**
  * `/run` from Telegram or Discord (round 3): a saved workflow, started with no
@@ -102,5 +102,21 @@ describe('/run', () => {
     await commands.dispatch('/run demo w=x', reply);
     await vi.waitFor(() => expect(replies[0]).toMatch(/^demo failed/));
     expect(replies[0]).toContain('The printer is on fire.');
+  });
+});
+
+describe('/status and workflows (round 3)', () => {
+  // /status listed model turns only: a workflow running at that moment, from
+  // a schedule or from /run, was invisible from the phone.
+  it('names each running workflow and how long it has been going', () => {
+    const now = Date.parse('2026-09-26T10:00:00Z');
+    expect(runningWorkflowLines([
+      { name: 'net-check', startedAt: '2026-09-26T09:59:48Z' },
+      { name: 'pc-health', startedAt: '2026-09-26T09:57:00Z' },
+    ], now)).toEqual(['  • workflow net-check (12s)', '  • workflow pc-health (3m)']);
+  });
+
+  it('says nothing when none is running', () => {
+    expect(runningWorkflowLines([], Date.now())).toEqual([]);
   });
 });

@@ -36,6 +36,14 @@ export function parseRunArgs(rest: string, workflow: Workflow): Record<string, s
   return args;
 }
 
+/** The workflow runs going now, as /status lists them (round 3): it listed model turns only. */
+export function runningWorkflowLines(runs: { name: string; startedAt: string }[], now: number): string[] {
+  return runs.map((r) => {
+    const s = Math.max(0, Math.round((now - Date.parse(r.startedAt)) / 1000));
+    return `  • workflow ${r.name} (${s < 120 ? `${s}s` : `${Math.round(s / 60)}m`})`;
+  });
+}
+
 /** What a run the owner started came to, in a line, for the chat that asked (round 3). */
 export function finishedText(name: string, run: WorkflowRun, workflow: Workflow): string {
   if (run.status === 'done') {

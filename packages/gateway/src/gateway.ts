@@ -133,7 +133,7 @@ import { buildRunners } from './workflows/runners.js';
 import { registerWorkflowRoutes } from './workflows/routes.js';
 import { workflowDecisionHandler } from './workflows/decisions.js';
 import { registerWorkflowTools } from './workflows/workflow-tools.js';
-import { registerRunCommand } from './workflows/run-command.js';
+import { registerRunCommand, runningWorkflowLines } from './workflows/run-command.js';
 import { WorkflowAuthor, type AuthorModel } from './workflows/author.js';
 import { chooseAuthorEngine, localAuthorModel, claudeAuthorModel } from './workflows/author-models.js';
 import { cannedAuthorModel } from './workflows/author-canned.js';
@@ -1345,13 +1345,15 @@ ${text}
     commands.register('status', 'What is running', async () => {
       const s = deps.capabilities.summary();
       const active = deps.agent.activeRuns();
+      const workflows = runningWorkflowLines(deps.store.workflows.runningRuns(), Date.now());
       const lines = [`${s.ready} ready · ${s.unconfigured} not set up · ${s.failed} failed`];
 
-      if (active.length > 0) {
+      if (active.length > 0 || workflows.length > 0) {
         lines.push('', 'Running now:');
         for (const run of active) {
           lines.push(`  • ${run.currentStep ?? 'working'} (${Math.round(run.elapsedMs / 1000)}s)`);
         }
+        lines.push(...workflows);
       }
       const pending = deps.approvals.pending().length;
       if (pending > 0) lines.push('', `${pending} approval${pending === 1 ? '' : 's'} waiting on you.`);
