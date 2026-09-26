@@ -35,6 +35,16 @@ describe('the overlay step', () => {
     expect(store.overlays.find('PC temperature')!.content).toEqual({ kind: 'metrics', rows: [{ label: 'CPU', value: '64' }, { label: 'GPU', value: '57' }] });
   });
 
+  it('keeps a panel the owner closed closed, and says so (workflow test, 2026-09-26)', async () => {
+    // The owner closed "PC health"; the next run wrote to it and answered
+    // "PC health: 2 rows", which read as if it were on screen.
+    const made = store.overlays.create({ title: 'PC health', content: { kind: 'metrics', rows: [] } });
+    store.overlays.update(made.id, { open: false });
+    const out = await run({ overlay: 'PC health', text: '…' }, 'CPU: 61\nGPU: 55');
+    expect(out).toMatchObject({ kind: 'ran', ok: true, output: 'PC health: 2 rows (closed; open it on Overlays to see it)' });
+    expect(store.overlays.find('PC health')!.open).toBe(false);
+  });
+
   it('writes in the kind the panel already is', async () => {
     store.overlays.create({ title: 'Today', content: { kind: 'todo', items: [] } });
     await run({ overlay: 'Today', text: '…', overlayKind: 'metrics', mode: 'append' }, 'call the plumber');

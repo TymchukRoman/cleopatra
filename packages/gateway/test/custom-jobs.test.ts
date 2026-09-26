@@ -137,6 +137,16 @@ describe('saying what a schedule means', () => {
     expect(describeSchedule('0 * * * *')).toMatch(/hour/i);
   });
 
+  it('reads weekdays, weekends and a short list of days (workflow test, 2026-09-26)', () => {
+    // The Workflows screen said "on this schedule (30 8 * * 1-5)" for the
+    // most common schedule there is.
+    expect(describeSchedule('30 8 * * 1-5')).toBe('weekdays at 08:30');
+    expect(describeSchedule('0 10 * * 0,6')).toBe('weekends at 10:00');
+    expect(describeSchedule('0 10 * * 6,0')).toBe('weekends at 10:00');
+    expect(describeSchedule('15 18 * * 1,3,5')).toBe('every Monday, Wednesday and Friday at 18:15');
+    expect(describeSchedule('0 9 * * 2,4')).toBe('every Tuesday and Thursday at 09:00');
+  });
+
   it('says plainly when it cannot', () => {
     // Better than inventing a confident sentence about the wrong schedule.
     expect(describeSchedule('7 3 */2 * 4')).toMatch(/on this schedule|cron/i);

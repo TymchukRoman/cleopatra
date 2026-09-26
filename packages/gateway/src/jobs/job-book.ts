@@ -215,6 +215,14 @@ export function describeSchedule(expression: string): string {
   if (plain.test(min) && plain.test(hour) && dom === '*' && mon === '*') {
     if (dow === '*') return `every day at ${at(hour, min)}`;
     if (plain.test(dow)) return `every ${DAYS[Number(dow) % 7]} at ${at(hour, min)}`;
+    // Weekdays, weekends, or a short list of days (workflow test, 2026-09-26).
+    if (dow === '1-5') return `weekdays at ${at(hour, min)}`;
+    if (/^\d(,\d)+$/.test(dow)) {
+      const days = [...new Set(dow.split(',').map((d) => Number(d) % 7))].sort((a, b) => (a || 7) - (b || 7));
+      if (days.length === 2 && days[0] === 6 && days[1] === 0) return `weekends at ${at(hour, min)}`;
+      const names = days.map((d) => DAYS[d]!);
+      return `every ${names.slice(0, -1).join(', ')} and ${names.at(-1)!} at ${at(hour, min)}`;
+    }
   }
   if (plain.test(min) && hour === '*' && dom === '*' && mon === '*' && dow === '*') {
     return `every hour, at ${min} past`;

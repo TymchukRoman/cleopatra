@@ -346,7 +346,8 @@ export function overlayRunner(deps: { store: Store; overlayHost?: { sync(): void
     const c = overlay.content;
     const count = c.kind === 'metrics' ? `${c.rows.length} row${c.rows.length === 1 ? '' : 's'}`
       : c.kind === 'note' ? 'a note' : `${c.items.length} item${c.items.length === 1 ? '' : 's'}`;
-    return { kind: 'ran', ok: true, output: `${overlay.title}: ${count}` };
+    // A panel the owner closed stays closed; the step says why nothing showed.
+    return { kind: 'ran', ok: true, output: `${overlay.title}: ${count}${overlay.open ? '' : ' (closed; open it on Overlays to see it)'}` };
   } };
 }
 
