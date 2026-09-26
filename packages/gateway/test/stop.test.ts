@@ -127,6 +127,17 @@ describe('stopping a confirmed gateway', () => {
     expect(s.killed[0]).toEqual({ pid: 1234, signal: 'SIGTERM' });
   });
 
+  it('leaves a mark first, so a supervisor does not start her again (round 3)', async () => {
+    // On Windows the signal ends the process with a code of 1, which a
+    // supervisor would take for a crash.
+    writeFileSync(lockPath(), JSON.stringify({ pid: 1234, port: 8787 }));
+    const s = spy([1234]);
+    const before = Date.now() - 1_000;
+    await stopGateway({ stateDir, kill: s.kill, probe: async () => true });
+    const { stopRequestedSince } = await import('../src/cli/supervise.js');
+    expect(stopRequestedSince(stateDir, before)).toBe(true);
+  });
+
   it('removes the lock, because a hard kill never gets to', async () => {
     writeFileSync(lockPath(), JSON.stringify({ pid: 1234, port: 8787 }));
 

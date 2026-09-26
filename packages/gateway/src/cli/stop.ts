@@ -1,5 +1,6 @@
 import { readFileSync, unlinkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { markStopRequested } from './supervise.js';
 
 /**
  * `cleo stop` (D-38).
@@ -191,6 +192,8 @@ export async function stopGateway(options: StopOptions): Promise<StopResult> {
     }
   }
 
+  // First, so a supervisor does not take the stop for a crash (round 3).
+  markStopRequested(options.stateDir);
   try {
     kill(lock.pid, 'SIGTERM');
   } catch (err) {

@@ -9,6 +9,7 @@
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { Gateway } from '../gateway.js';
 import { installProcessGuards } from '../logging/process-guards.js';
 import { Store } from '../store/store.js';
@@ -19,7 +20,8 @@ import { defaultProtector } from '../secrets/protector.js';
 import { restoreSnapshot } from '../sync/restore.js';
 import { runCommand, runUsage } from './run-command.js';
 import { doctor, formatDoctorReport } from './doctor.js';
-import { serviceInstall, serviceUninstall, serviceStatus } from './service.js';
+import { serviceInstall, serviceUninstall, serviceStatus, entrypoint } from './service.js';
+import { supervise, stopRequestedSince } from './supervise.js';
 import { connect } from './connect.js';
 import { stopGateway, formatStopResult } from './stop.js';
 import {
@@ -70,6 +72,35 @@ function openSecrets(): { store: Store; secrets: SecretStore } {
 }
 
 async function cmdStart(argv: string[]): Promise<void> {
+  /**
+   * `--supervise`: run the gateway and start it again when it crashes (round 3).
+   * What a restart launches, so the successor is watched as the logon task
+   * watches the first one. Only the first start waits for the old lock.
+   */
+  if (argv.includes('--supervise')) {
+    const once = argv.filter((a) => a !== '--supervise');
+    const wait = once.indexOf('--wait-for-lock');
+    const again = wait >= 0 ? [...once.slice(0, wait), ...once.slice(wait + 2)] : once;
+    let first = true;
+    process.exitCode = await supervise({
+      start: () => {
+        const args = first ? once : again;
+        first = false;
+        const startedAt = Date.now();
+        const child = spawn(process.execPath, [entrypoint(), 'start', ...args], { stdio: 'inherit', windowsHide: true, env: process.env });
+        return {
+          startedAt,
+          exit: new Promise<number | null>((resolve) => { child.on('exit', (code) => resolve(code)); child.on('error', () => resolve(1)); }),
+        };
+      },
+      stopRequestedSince: (since) => stopRequestedSince(STATE_DIR, since),
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      log: (line) => console.log(`[supervise ${new Date().toISOString()}] ${line}`),
+    });
+    return;
+  }
+
   const portFlag = argv.indexOf('--port');
   const port = portFlag >= 0 ? Number(argv[portFlag + 1]) : undefined;
 

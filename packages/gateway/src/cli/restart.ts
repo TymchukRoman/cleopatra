@@ -125,10 +125,19 @@ export interface LaunchOptions {
  * child has nowhere else to put it, and because a restart that fails silently
  * is the one failure the owner cannot debug.
  */
-export function launchDetached(options: LaunchOptions): number | null {
-  const argv = [entrypoint(), 'start'];
+/**
+ * What a detached start runs: supervised (round 3), so the gateway a restart
+ * leaves behind is started again when it crashes, as the logon task's is.
+ */
+export function detachedArgv(options: LaunchOptions): string[] {
+  const argv = [entrypoint(), 'start', '--supervise'];
   if (options.port !== undefined) argv.push('--port', String(options.port));
   argv.push('--wait-for-lock', String(Math.round((options.waitForLockMs ?? LOCK_WAIT_MS) / 1000)));
+  return argv;
+}
+
+export function launchDetached(options: LaunchOptions): number | null {
+  const argv = detachedArgv(options);
 
   const out = logTarget(options.stateDir);
   try {
