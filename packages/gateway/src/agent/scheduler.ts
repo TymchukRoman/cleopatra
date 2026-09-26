@@ -1063,8 +1063,6 @@ ${text}` },
 
   private digestInput(): DigestInput {
     const { deps } = this;
-    const since = new Date(Date.now() - 86_400_000).toISOString();
-    const recent = deps.store.readAudit(500).filter((e) => e.at >= since);
 
     return {
       date: new Date(),
@@ -1115,8 +1113,10 @@ ${text}` },
       )),
       activity: this.digestSource('activity')
         ? {
-          tasksRun: recent.filter((e) => e.action === 'mcp.invoke').length,
-          failures: recent.filter((e) => e.action === 'job.failed').length,
+          // Counted by time on the index (ledger 352): the newest 500 rows,
+          // filtered to the day, lost the start of any day busier than that.
+          tasksRun: deps.store.countAudit('mcp.invoke', 1),
+          failures: deps.store.countAudit('job.failed', 1),
           tokensUsed: 0,
           approvalsPending: deps.approvals.pending().length,
         }

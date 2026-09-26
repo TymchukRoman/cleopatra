@@ -72,7 +72,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 349 | Held notifications are released to Telegram and Discord only, never to the desktop or Slack sinks, so a sink-only owner loses quiet-hours alerts | bug | open | notifier.ts flushHeld; belongs with the sinks work in progress |
 | 350 | Chat re-renders and re-parses every message on each streamed token | bug | open | Chat.tsx and Markdown.tsx are mid-edit; memo the message and the Markdown parse |
 | 351 | The backup repository grows by the whole encrypted database every night; no history is trimmed | gap | open | about 1.5 MB a night today; keep N snapshots or one squashed commit (a policy choice) |
-| 352 | The digest reads the last 500 audit rows, so a busy day loses some of its last 24 hours; the ledger can never be pruned | gap | open | query by time; pruning the ledger is a decision (Concerns §13) |
+| 352 | The digest reads the last 500 audit rows, so a busy day loses some of its last 24 hours | bug | done | counted by time on the `(action, at)` index; pruning the ledger stays a decision (Concerns §13) |
 | 353 | episodic, tasks, page_reads and decided approvals are never pruned; housekeeping can be switched off | gap | open | small today (110 episodes in a month); add to housekeeping when they matter |
 | 354 | Discord rejections write two rows each with no limit | gap | open | Discord is not configured here; count per sender per day |
 | 355 | Start-up decrypts each secret in its own PowerShell call (about 0.2 s each) | gap | open | one call for all |
