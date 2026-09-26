@@ -58,6 +58,8 @@ export type HostExecOutcome =
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT = 200_000;
+/** How long after ending a command's tree the caller waits for its pipes to close. */
+const GRACE_MS = 3_000;
 
 export class HostExec {
   constructor(private readonly store: Store) {}
@@ -89,6 +91,34 @@ export class HostExec {
     }
 
     return new Promise<HostExecOutcome>((resolve) => {
+      const limit = req.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+      let settled = false;
+      let ended: 'timeout' | 'stopped' | null = null;
+      const finish = (outcome: HostExecOutcome): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        req.signal?.removeEventListener('abort', onAbort);
+        resolve(outcome);
+      };
+      // The whole tree, not only the shell (error-safety audit, round 3): Node's
+      // own timeout and signal end cmd.exe, and the program it started ran on —
+      // a workflow step said "timed out" while its script carried on.
+      const endTree = (why: 'timeout' | 'stopped'): void => {
+        if (ended || settled) return;
+        ended = why;
+        if (process.platform === 'win32' && child.pid !== undefined) {
+          execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+        } else {
+          child.kill('SIGKILL');
+        }
+        // The callback comes when the pipes close; if something still holds
+        // them, the caller is not kept waiting past a grace period.
+        setTimeout(() => finish({ kind: 'failed', reason: why === 'timeout' ? `Timed out after ${limit}ms.` : 'Stopped.' }), GRACE_MS).unref?.();
+      };
+      const onAbort = (): void => endTree('stopped');
+      const timer = setTimeout(() => endTree('timeout'), limit);
+
       // shell:false. Phase S found that spawning through cmd.exe mangles quoted
       // arguments, and here it would also mean the classifier examined one string
       // while the shell executed a different one.
@@ -97,11 +127,9 @@ export class HostExec {
         process.platform === 'win32' ? ['/d', '/s', '/c', req.command] : ['-c', req.command],
         {
           cwd: req.cwd,
-          timeout: req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           maxBuffer: MAX_OUTPUT,
           windowsHide: true,
           ...(req.verbatim ? { windowsVerbatimArguments: true } : {}),
-          ...(req.signal ? { signal: req.signal } : {}),
         },
         (error, stdout, stderr) => {
           // `code` is the exit status for a process that ran, and a string
@@ -113,23 +141,24 @@ export class HostExec {
           this.store.appendAudit({
             taskId: req.taskId,
             action: 'host.exec.result',
-            detail: { command: req.command, exitCode, killed: error?.killed === true },
+            detail: { command: req.command, exitCode, killed: ended !== null || error?.killed === true },
           });
 
-          if (req.signal?.aborted) {
-            resolve({ kind: 'failed', reason: 'Stopped.' });
+          if (ended === 'stopped' || req.signal?.aborted) {
+            finish({ kind: 'failed', reason: 'Stopped.' });
+            return;
+          }
+          if (ended === 'timeout') {
+            finish({ kind: 'failed', reason: `Timed out after ${limit}ms.` });
             return;
           }
           if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-            resolve({ kind: 'failed', reason: `It printed more than ${MAX_OUTPUT / 1000} KB, so it was stopped. Narrow what it prints.` });
-            return;
-          }
-          if (error && error.killed) {
-            resolve({ kind: 'failed', reason: `Timed out after ${req.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms.` });
+            endTree('stopped');
+            finish({ kind: 'failed', reason: `It printed more than ${MAX_OUTPUT / 1000} KB, so it was stopped. Narrow what it prints.` });
             return;
           }
 
-          resolve({
+          finish({
             kind: 'ran',
             tier: classification.tier,
             stdout: String(stdout).slice(0, MAX_OUTPUT),
@@ -139,8 +168,10 @@ export class HostExec {
         },
       );
       child.on('error', (err) => {
-        resolve({ kind: 'failed', reason: err.message });
+        finish({ kind: 'failed', reason: err.message });
       });
+      if (req.signal?.aborted) endTree('stopped');
+      else req.signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
 }
