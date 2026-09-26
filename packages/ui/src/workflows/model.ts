@@ -189,3 +189,18 @@ export function historyReducer<T>(h: History<T>, action: HistoryAction<T>): Hist
     case 'reset': return { past: [], present: action.value, future: [] };
   }
 }
+
+/**
+ * Whether the runs open with the page: when the address asks, or when the
+ * last run is still going (workflow test, 2026-09-26). A run started from a
+ * terminal was invisible on a workflow opened while it ran.
+ */
+export function opensRuns(query: string | null, lastRun: { status: string } | null | undefined): boolean {
+  return query === '1' || lastRun?.status === 'running' || lastRun?.status === 'awaiting-approval';
+}
+
+/** The workflow with its result set, or without one when the text is blank. */
+export function withResult(w: Workflow, text: string): Workflow {
+  const { result: _old, ...rest } = w;
+  return text.trim() === '' ? rest : { ...rest, result: text };
+}

@@ -114,3 +114,22 @@ describe('one drag is one undo step (round 2)', () => {
     expect(historyReducer(h, { type: 'undo' }).present).toBe(1);
   });
 });
+
+describe('found by running real workflows (2026-09-26)', () => {
+  it('opens the runs when asked, or when the last run is still going, so a run started elsewhere is seen', async () => {
+    const { opensRuns } = await import('../src/workflows/model.js');
+    expect(opensRuns('1', null)).toBe(true);
+    expect(opensRuns(null, { status: 'running' })).toBe(true);
+    expect(opensRuns(null, { status: 'awaiting-approval' })).toBe(true);
+    expect(opensRuns(null, { status: 'done' })).toBe(false);
+    expect(opensRuns(null, null)).toBe(false);
+  });
+
+  it('a result is kept when written and taken out when emptied, so an empty box is no result', async () => {
+    const { withResult } = await import('../src/workflows/model.js');
+    const kept = withResult(w, '{{ nodes.loop.outputs }}');
+    expect(kept.result).toBe('{{ nodes.loop.outputs }}');
+    expect('result' in withResult(kept, '   ')).toBe(false);
+    expect(validateWorkflow(kept).ok).toBe(true);
+  });
+});

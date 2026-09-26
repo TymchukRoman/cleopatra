@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   ReactFlow, Handle, Position, BaseEdge, getBezierPath, applyNodeChanges, applyEdgeChanges, addEdge,
-  Background, BackgroundVariant, Controls, MiniMap,
+  Background, BackgroundVariant, Controls, MiniMap, useReactFlow, useStore,
   type NodeProps, type EdgeProps, type NodeChange, type NodeDimensionChange, type EdgeChange, type Connection,
   type Node as RFNode, type Edge as RFEdge,
 } from '@xyflow/react';
@@ -67,6 +67,29 @@ const EDGE_TYPES = { cleo: CleoEdge };
  * one Start node, and fitting it to the canvas drew it at 160%.
  */
 const FIT = { maxZoom: 1, padding: 0.25 };
+
+/**
+ * Fits the graph again when the canvas's space changes: the runs opening
+ * under it, a window resized. Without it the graph stayed where the taller
+ * canvas had centred it, and most of it sat below the edge (workflow test,
+ * 2026-09-26). The first size is fitted by fitView itself.
+ */
+function RefitOnResize(): null {
+  const width = useStore((s) => s.width);
+  const height = useStore((s) => s.height);
+  const { fitView } = useReactFlow();
+  const seen = useRef<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    if (width === 0 || height === 0) return;
+    const was = seen.current;
+    seen.current = { width, height };
+    if (was === null || (was.width === width && was.height === height)) return;
+    // Once the size settles: a drawer filling up resizes it several times.
+    const t = setTimeout(() => { void fitView({ ...FIT, duration: 150 }); }, 80);
+    return () => clearTimeout(t);
+  }, [width, height, fitView]);
+  return null;
+}
 
 export function stateOf(result: NodeResultView | undefined, awaiting: string | null, id: string): NodeState {
   if (awaiting === id) return 'awaiting';
@@ -150,6 +173,7 @@ export function Canvas({ workflow, problems, results, runningNode, awaitingNode,
         {/* A lapis dot field, zoom and fit, and a map of a large graph (round 2). */}
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} className="wf-canvas__grid" />
         <Controls showInteractive={false} position="bottom-left" fitViewOptions={FIT} />
+        <RefitOnResize />
         <MiniMap pannable zoomable position="bottom-right" style={{ width: 168, height: 112 }} nodeClassName={(n) => `wf-minimap-node wf-minimap-node--${(n.data as CleoNodeData).state}`} />
       </ReactFlow>
     </div>

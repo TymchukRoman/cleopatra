@@ -122,3 +122,32 @@ describe('the workflow editor', () => {
     await page.close();
   }, 90_000);
 });
+
+describe('the runs under the canvas (workflow test, 2026-09-26)', () => {
+  // Opening the runs shrank the canvas and left the graph where it was, so
+  // on the owner's screen most of pc-health sat below the canvas's edge, and
+  // the results pushed the page into a scroll.
+  it('fits the graph again into the smaller canvas, and the runs scroll in their own space', async () => {
+    if (!available) return;
+    const page = await open(1920, 800, '#/workflows/hello-twice');
+    await page.waitForSelector('.wf-canvas .react-flow__node', { timeout: 15_000 });
+    await page.waitForTimeout(400);
+    await page.locator('button[aria-label="Run"]').click();
+    await page.waitForSelector('section.wf-drawer', { timeout: 15_000 });
+    await expect.poll(() => page.locator('.wf-result').count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
+    await page.waitForTimeout(800);
+
+    const canvas = await box(page, '.wf-canvas');
+    const nodes = await Promise.all((await page.locator('.wf-canvas .react-flow__node').all()).map(async (n) => (await n.boundingBox())!));
+    const top = Math.min(...nodes.map((b) => b.y));
+    const bottom = Math.max(...nodes.map((b) => b.y + b.height));
+    expect(top).toBeGreaterThanOrEqual(canvas.y);
+    expect(bottom).toBeLessThanOrEqual(canvas.y + canvas.height);
+    // Centred in the canvas it has now, not in the one it had.
+    expect(Math.abs((top + bottom) / 2 - (canvas.y + canvas.height / 2))).toBeLessThan(40);
+
+    const scroll = await page.locator('.app-content').evaluate((el) => el.scrollHeight - el.clientHeight);
+    expect(scroll).toBeLessThanOrEqual(1);
+    await page.close();
+  }, 90_000);
+});

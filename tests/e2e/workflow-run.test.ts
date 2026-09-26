@@ -64,4 +64,17 @@ describe('the Workflows screen', () => {
       expect(await page!.locator('.wf-result__output').first().textContent()).toContain('hello');
     }
   }, 90_000);
+
+  it('says what it hands back in Result, checks it as it is typed, and keeps it on save (workflow test, 2026-09-26)', async () => {
+    if (!available) return;
+    await page!.locator('.react-flow__pane').click({ position: { x: 10, y: 10 } });
+    const result = page!.locator('textarea[aria-label="Result"]');
+    await result.fill('{{ nodes.nope.output }}');
+    await page!.waitForSelector('text=which is not a node');
+    await result.fill('Both: {{ nodes.first.output }}');
+    await expect.poll(() => page!.locator('text=which is not a node').count()).toBe(0);
+    await page!.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(async () => page!.evaluate(async () => (await (await fetch('/api/workflows/hello-twice')).json()).workflow.result), { timeout: 15_000 })
+      .toBe('Both: {{ nodes.first.output }}');
+  }, 90_000);
 });

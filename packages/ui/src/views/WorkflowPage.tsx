@@ -15,7 +15,7 @@ import { Outline } from '../workflows/Outline.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 import { RunsDrawer } from '../workflows/RunsDrawer.js';
 import { HistoryDrawer, type VersionView } from '../workflows/HistoryDrawer.js';
-import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, type History, type HistoryAction } from '../workflows/model.js';
+import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, type History, type HistoryAction } from '../workflows/model.js';
 
 /**
  * One workflow, on a canvas (spec §9.2–§9.5).
@@ -34,14 +34,15 @@ function blank(name: string): Workflow {
 }
 
 /** Problems from the server or the client, grouped by node and by field. */
-function group(problems: WorkflowProblem[]): { byNode: Record<string, string[]>; byField: Record<string, FieldProblem[]>; general: string[] } {
-  const byNode: Record<string, string[]> = {}; const byField: Record<string, FieldProblem[]> = {}; const general: string[] = [];
+function group(problems: WorkflowProblem[]): { byNode: Record<string, string[]>; byField: Record<string, FieldProblem[]>; general: string[]; result: string[] } {
+  const byNode: Record<string, string[]> = {}; const byField: Record<string, FieldProblem[]> = {}; const general: string[] = []; const result: string[] = [];
   for (const p of problems) {
+    if (!p.node && p.field === 'result') { result.push(p.message); continue; }
     if (!p.node) { general.push(p.message); continue; }
     (byNode[p.node] ??= []).push(p.message);
     (byField[p.node] ??= []).push({ field: p.field, message: p.message });
   }
-  return { byNode, byField, general };
+  return { byNode, byField, general, result };
 }
 
 /** `kind name "Label" [optional] [= default] [[a|b]]`, one per line. Unparseable lines are dropped. */
@@ -136,7 +137,11 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
       setDraft(blank(fromQuery && WORKFLOW_NAME.test(fromQuery) ? fromQuery : 'new-workflow'));
       return;
     }
-    if (stored.data) setDraft(stored.data.workflow);
+    if (stored.data) {
+      setDraft(stored.data.workflow);
+      // A run still going, started from a terminal or a schedule, is shown as it goes.
+      if (opensRuns(query.get('runs'), stored.data.lastRun)) setShowRuns(true);
+    }
   }, [stored.data, isNew]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Calls are judged by what the gateway says each workflow can return; the
@@ -459,6 +464,13 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
               <option value={1}>One at a time</option>
               {[2, 3, 4].map((n) => <option key={n} value={n}>{`Up to ${n}, when they do not depend on each other`}</option>)}
             </select>
+          </label>
+          <label className="clp-field"><span className="clp-field__label">Result</span>
+            <textarea className="clp-input wf-mono" rows={3} aria-label="Result" value={draft.result ?? ''} placeholder="{{ nodes.read.output }}"
+                      aria-invalid={problems.result.length > 0 || undefined}
+                      onChange={(e) => change(withResult(draft, e.target.value))} />
+            {problems.result.map((m) => <span key={m} className="clp-field__error">{m}</span>)}
+            <span className="clp-field__hint">What it hands back: to a workflow that runs it, to a scheduled run, to <code>cleo run</code>. Empty, it is the last node that said something.</span>
           </label>
         </aside>
       )}
