@@ -2,6 +2,7 @@ import { type ReactElement } from 'react';
 import { go } from '../nav.js';
 import { api, type AuditEntry } from '../api.js';
 import { Loading, Empty, Failed, useResource, detailLine, relative } from './shared.js';
+import { PageHead } from '../ui/controls.js';
 
 export function LogsView(): ReactElement {
   const { data, error, loading } = useResource(() => api.audit());
@@ -20,6 +21,8 @@ export function LogsView(): ReactElement {
 
   return (
     <div className="ledger ledger--wide">
+    {/* A title like every other screen (screen review, 2026-09-26). */}
+    <PageHead title="Logs" info="Every consequential action, append-only: what ran, what changed, and on whose say-so." />
     <table className="clp-table">
       <thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead>
       <tbody>

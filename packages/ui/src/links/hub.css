@@ -2,6 +2,10 @@
 .palette__hint { margin-left: auto; color: var(--text-3); font-size: var(--fs-small); }
 .links-hub { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin: 0 0 var(--sp-3); }
 .links-hub__sort { max-width: 220px; }
+/* The category picker sizes to its words: `.clp-input` is full width, and in
+   a row's meta it ran over the menu and off the page (screen review,
+   2026-09-26). */
+.hub-category { width: auto; flex: none; max-width: 11rem; }
 .links-hub__import { display: grid; gap: var(--sp-2); margin: 0 0 var(--sp-3); }
 .links-hub__import textarea { min-height: 120px; }
 .links-group__open { margin-left: auto; }

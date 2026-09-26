@@ -18,6 +18,9 @@
 .clp-btn--danger:hover{background:var(--terracotta-400)}
 .clp-btn:disabled,.clp-btn.is-disabled{opacity:.42;pointer-events:none}
 .clp-btn--full{width:100%}
+/* A .clp-btn with no variant drew the browser's grey button (screen review, 2026-09-26: Mornings, Settings). It reads as secondary. */
+.clp-btn:not(.clp-btn--primary):not(.clp-btn--secondary):not(.clp-btn--ghost):not(.clp-btn--danger){background:transparent;color:var(--text-1);border-color:var(--border-2)}
+.clp-btn:not(.clp-btn--primary):not(.clp-btn--secondary):not(.clp-btn--ghost):not(.clp-btn--danger):hover{border-color:var(--border-gold);background:var(--gold-wash)}
 .clp-btn__spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:clp-spin .9s linear infinite}
 .clp-iconbtn{display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:var(--r-sm);cursor:pointer;color:var(--text-2);background:transparent;transition:background var(--dur-1) var(--ease-out),border-color var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out)}
 .clp-iconbtn--sm{width:28px;height:28px}

@@ -14,6 +14,8 @@ a{color:var(--accent-text);text-decoration:none;transition:color var(--dur-1) va
 a:hover{color:var(--accent-hover);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
 ::selection{background:rgba(194,160,90,.32)}
 :focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+/* Controls take the page's typeface (screen review, 2026-09-26). A button left to the browser was set in Arial: Home's cards, the palette, the engine menu, the Library's file names. Each control keeps its own size. */
+button,input,select,textarea{font-family:inherit}
 .clp-display{font-family:var(--font-display);font-weight:400;letter-spacing:.02em}
 .clp-brand{font-family:var(--font-display);letter-spacing:var(--ls-brand);text-transform:uppercase}
 .clp-caps{font-size:var(--fs-label);font-weight:var(--fw-semi);text-transform:uppercase;letter-spacing:var(--ls-caps);color:var(--text-3)}

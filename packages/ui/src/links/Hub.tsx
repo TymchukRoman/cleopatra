@@ -54,7 +54,7 @@ export function CategoryPicker({ id, category, onChanged, onProblem }: {
   id: string; category: string; onChanged: () => void; onProblem: (text: string) => void;
 }): ReactElement {
   return (
-    <select className="clp-input clp-input--sm" aria-label="File under" value={category}
+    <select className="clp-input clp-input--sm hub-category" aria-label="File under" value={category}
             onChange={(e) => {
               api.setCategory(id, e.target.value).then(onChanged, (err: unknown) => onProblem(err instanceof Error ? err.message : String(err)));
             }}>

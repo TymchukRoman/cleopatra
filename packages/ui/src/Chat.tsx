@@ -76,7 +76,7 @@ function metaLine(
     ? `${routed.model}${routed.engine === 'claude-subscription' ? '' : ` on ${routed.engine}`} · `
     : '';
   return where
-    + `${m.turns} turn${m.turns === 1 ? 's' : ''} · ${(m.tokens ?? 0).toLocaleString()} tokens`
+    + `${m.turns} turn${m.turns === 1 ? '' : 's'} · ${(m.tokens ?? 0).toLocaleString()} tokens`
     + (m.stoppedBy && m.stoppedBy !== 'end' ? ` · stopped: ${m.stoppedBy}` : '');
 }
 

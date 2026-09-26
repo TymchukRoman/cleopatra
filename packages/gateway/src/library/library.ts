@@ -100,6 +100,10 @@ export function describeArtifact(path: string, name: string, bytes: number): str
   try {
     const { text, complete } = peek(path, bytes);
     if (!text.trim()) return undefined;
+    // A NUL byte means binary (screen review, 2026-09-26): the morning
+    // briefings are .wav files, and each was described as "502+ lines,
+    // 2,349+ words" of audio read as text.
+    if (text.includes('\u0000')) return undefined;
 
     const more = complete ? '' : '+';
 

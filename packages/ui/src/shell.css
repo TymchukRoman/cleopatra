@@ -614,6 +614,13 @@
    impossible to click, which is the one thing the control exists for. Set here
    rather than in the design system, which is vendored (D-45). */
 .clp-topbar { position: relative; z-index: 20; }
+/* A narrow window (screen review, 2026-09-26): the product's name leaves the
+   breadcrumb and the bar tightens, so the last control stays on the screen. */
+@media (max-width: 600px) {
+  .clp-topbar { padding: 0 12px; gap: 8px; }
+  .clp-topbar__side { gap: 6px; }
+  .clp-crumbs > span:first-child, .clp-crumbs > span:first-child + .clp-crumbs__sep { display: none; }
+}
 
 .engine-switch { position: relative; }
 .engine-switch__button { display: inline-flex; align-items: center; gap: var(--sp-2); background: none; border: 1px solid var(--border-2); border-radius: var(--r-sm); padding: 4px 10px; cursor: pointer; color: var(--text-2); font-size: 12px; }
@@ -858,6 +865,11 @@
 }
 .home__side--do { left: var(--sp-6); }
 .home__side--now { right: var(--sp-6); width: 268px; }
+/* A column taller than the stage scrolls by itself (screen review,
+   2026-09-26). `.home` hides overflow so the brain runs full-bleed, and the
+   end of "Lately" was cut off, unreachable, on any window under about 900
+   pixels. The padding keeps the cards' focus rings inside the scrolling box. */
+.home__side { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px; margin: -4px; }
 .home__side-title {
   color: var(--text-3); align-self: flex-start;
   padding: 2px var(--sp-2); border-radius: var(--r-sm);
@@ -941,6 +953,8 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   .home__stage { flex-direction: column; min-height: 420px; padding-bottom: 0; }
   .brain { position: relative; inset: auto; height: 320px; }
   .home__side { position: static; transform: none; width: 100%; }
+  /* Stacked, the columns keep a margin rather than running edge to edge. */
+  .home__side { align-self: stretch; width: auto; margin: 0 var(--sp-4); padding: 0; max-height: none; overflow: visible; }
   .home__state { position: static; transform: none; max-width: none; margin-top: var(--sp-4); }
 }
 
@@ -975,7 +989,11 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 /* What it does is the interesting column, so it gets the room and wraps rather
    than being clipped to an ellipsis nobody can expand. */
 .automation-does { max-width: 42ch; color: var(--text-2); font-size: 13px; }
-.automation-actions { display: flex; gap: var(--sp-2); align-items: center; justify-content: flex-end; }
+/* A table cell, not a flex box (screen review, 2026-09-26): `display: flex`
+   took the cell out of the row, so its border sat at its own height. */
+.automation-actions { white-space: nowrap; text-align: right; vertical-align: middle; }
+.automation-actions > * { vertical-align: middle; }
+.automation-actions > * + * { margin-left: var(--sp-2); }
 /* A paused automation still reads as present — greyed, not hidden, because the
    reason to look at this table is usually to turn one back on. */
 .clp-table tr[data-off='true'] td { opacity: .5; }
@@ -1273,6 +1291,7 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .link-bulk__tag .clp-input { flex: 1; }
 
 .link-select { accent-color: var(--accent); flex: none; cursor: pointer; }
+@media (pointer: coarse) { .link-select { width: 24px; height: 24px; } }
 .link-list > li.is-selected { background: var(--gold-wash); border-radius: var(--r-sm); }
 
 /* ── The shortcut sheet ─────────────────────────────────────────────────────
@@ -1345,6 +1364,7 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   color: var(--text-3); font-size: 1rem; line-height: 1; padding: 0 var(--sp-1);
 }
 .onboarding__hide:hover { color: var(--text-1); }
+@media (pointer: coarse) { .onboarding__hide { min-width: 32px; min-height: 32px; } }
 
 .onboarding__steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .onboarding__step {
@@ -1485,9 +1505,14 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
    source. Both are now the owner's, except the two that would fail silently. */
 
 .clp-table tr.is-paused { opacity: .6; }
+/* A table wider than a phone scrolls inside itself (screen review,
+   2026-09-26) rather than running its actions off the right edge. */
+@media (max-width: 700px) { .clp-table { display: block; overflow-x: auto; } }
 .clp-table tr.is-paused .clp-num:first-child { text-decoration: none; }
 
-.jobs-row__actions { display: flex; gap: var(--sp-2); white-space: nowrap; }
+.jobs-row__actions { white-space: nowrap; vertical-align: middle; }
+.jobs-row__actions > * { vertical-align: middle; }
+.jobs-row__actions > * + * { margin-left: var(--sp-2); }
 .jobs-row__error {
   display: block; margin-block-start: 2px;
   color: var(--danger); font-size: .76rem;
@@ -1641,6 +1666,9 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .settings-row__when { flex: none; font-size: 11px; color: var(--text-3); }
+/* On a phone the note wraps under the name instead of widening the page
+   (screen review, 2026-09-26). */
+@media (max-width: 600px) { .settings-row { flex-wrap: wrap; } }
 .settings-row .clp-num { flex: none; color: var(--text-1); }
 .settings-note { font-size: 12px; color: var(--text-3); line-height: 1.5; margin-top: var(--sp-2); }
 
@@ -1684,6 +1712,9 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 /* Armed: it says "Remove?" and needs the width for the word. Colour is never
    the only channel — the label changes too (D-19 §4). */
 .artifact__remove.is-armed { color: var(--danger); font-size: 12px; }
+/* On a phone the card is narrow, and "WORKSPACE" took a third of it. */
+@media (max-width: 600px) { .artifact__source { display: none; } }
+@media (pointer: coarse) { .artifact__remove { min-width: 32px; min-height: 32px; } }
 
 /* What an automation last said, under when it last ran. Clamped to one line
    with the full text in the title — the column is narrow and the answer is
