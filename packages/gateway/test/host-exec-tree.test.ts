@@ -62,3 +62,16 @@ describe.skipIf(!windows)('ending a command and everything it started', () => {
     expect((out as { stdout: string }).stdout).toContain('hello');
   });
 });
+
+describe.skipIf(!windows)('a result that arrives after the store has closed (round 3)', () => {
+  // Found by the suite: a command stopped at shutdown now answers a moment
+  // later, after the store is closed; writing its result to the ledger threw
+  // "The database connection is not open" as an uncaught exception.
+  it('is let go quietly instead of throwing', async () => {
+    const store = Store.open(':memory:');
+    const exec = new HostExec(store);
+    const running = exec.run({ command: 'ping -n 2 127.0.0.1', cwd: ws, taskId: null, timeoutMs: 30_000, verbatim: true });
+    store.close();
+    await expect(running).resolves.toMatchObject({ kind: 'ran' });
+  }, 30_000);
+});

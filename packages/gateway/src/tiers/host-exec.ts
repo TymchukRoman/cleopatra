@@ -138,11 +138,16 @@ export class HostExec {
           const code = error && 'code' in error ? error.code : 0;
           const exitCode = typeof code === 'number' ? code : error ? 1 : 0;
 
-          this.store.appendAudit({
-            taskId: req.taskId,
-            action: 'host.exec.result',
-            detail: { command: req.command, exitCode, killed: ended !== null || error?.killed === true },
-          });
+          // A command stopped at shutdown answers after the store has closed;
+          // its result has nowhere to go, and throwing here would take the
+          // process with it and leave the caller waiting forever (round 3).
+          try {
+            this.store.appendAudit({
+              taskId: req.taskId,
+              action: 'host.exec.result',
+              detail: { command: req.command, exitCode, killed: ended !== null || error?.killed === true },
+            });
+          } catch { /* the store is gone */ }
 
           if (ended === 'stopped' || req.signal?.aborted) {
             finish({ kind: 'failed', reason: 'Stopped.' });
