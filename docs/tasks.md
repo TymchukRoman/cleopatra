@@ -89,6 +89,12 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 366 | The desktop toast sink has no kill timer, and the heartbeat waits for notify: a hung PowerShell would stop the heartbeat | bug | open | round 3 audit; sinks.ts is new and uncommitted; bound it like host-exec |
 | 367 | A Discord voice-note download has no timeout (Telegram’s has 60 s) | bug | open | round 3 audit; in the uncommitted voice code in discord.ts: AbortSignal.timeout(60_000) |
 | 368 | Three source files held raw NUL bytes, so grep skipped them and git showed approvals.ts as binary | gap | done | written as escapes; approvals.ts normalised to LF with it |
+| 369 | Describing a workflow was a box of its own that a refresh closed; a draft finished with nothing to show it, and was forgotten after thirty minutes | bug | done | D-151; the first field of the New workflow form; drafts kept by the server (migration 65) and listed in Workflows until saved or dismissed |
+| 370 | A chat reply or a tool result still being made was lost to a page that reloaded mid-way | bug | done | chat turn and tool run named on their activity from the start; the tool keeps its last result |
+| 371 | Tooltips went under the top bar on every screen | bug | done | drawn over everything, at the side of the control with room |
+| 372 | The workflow page: text toolbar, thirteen add-node buttons, an outline that led with the kind in capitals | gap | done | icon toolbar; one small add form (type, name, Add after the selected node); name first in the outline |
+| 373 | Save to the Library, run after run, and the files a workflow made on its page | feature | done | the file node renamed, with replace / append / a new dated file each run; content defaults to the node it follows |
+| 374 | Only setup made the workspace; without it every shell step failed with exit code 1 | bug | done | made at start; the preview keeps its own |
 
 ## Removed — 2026-09-25 (D-148)
 

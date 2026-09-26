@@ -151,6 +151,12 @@ export const Node = z.discriminatedUnion('kind', [
     path: Template.min(1).max(200),
     content: Template.optional(),
     from: NodeRef.optional(),
+    /**
+     * Save to the Library, run after run (owner report, round 3): each run
+     * replaces the file, adds to it, or keeps a new one named for the day
+     * and the time.
+     */
+    mode: z.enum(['replace', 'append', 'new']).default('replace'),
   }) }),
   /**
    * Reads one value out of an earlier node output without running anything

@@ -335,6 +335,13 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, workflow
       {node.kind === 'artifact' && (
         <>
           {templateArea('File name', 'path', 1)}
+          <Field label="Each run" field="params.mode" problems={problems} hint={`In the Library under workflows/${workflow.name}/; the page lists what it made.`}>
+            <select className="clp-input" aria-label="Each run" value={node.params.mode ?? 'replace'} onChange={(e) => setParam('mode', e.target.value)}>
+              <option value="new">Keeps a new file, named for the day and the time</option>
+              <option value="replace">Replaces the file</option>
+              <option value="append">Adds to the end of the file</option>
+            </select>
+          </Field>
           <Field label="Copy the file from" field="params.from" problems={problems} hint="A node that produced a file. Leave empty to write the content below.">
             <select className="clp-input" value={node.params.from ?? ''} aria-label="Copy the file from" onChange={(e) => setParam('from', e.target.value || undefined)}>
               <option value="">Write the content</option>

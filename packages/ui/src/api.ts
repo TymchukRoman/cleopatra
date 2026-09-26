@@ -1248,6 +1248,8 @@ export const workflows = {
   /** Again from a node of a finished run. */
   rerun: (runId: string, from: string) => json<{ run: RunView; activityId: string }>(`/api/workflow-runs/${runId}/rerun`, { method: 'POST', body: JSON.stringify({ from }) }),
   versions: (name: string) => json<{ versions: { version: number; source: string; savedAt: string }[] }>(`/api/workflows/${name}/versions`),
+  /** What it saved to the Library, newest first (round 3). */
+  files: (name: string) => json<{ files: Artifact[] }>(`/api/workflows/${encodeURIComponent(name)}/files`),
   version: (name: string, version: number) => json<{ version: number; workflow: import('@cleo/shared').Workflow | null; problems: WorkflowProblem[] }>(`/api/workflows/${name}/versions/${version}`),
   restore: (name: string, version: number) =>
     json<{ workflow: import('@cleo/shared').Workflow; version: number; approvals: { id: string; payload: { node?: string } }[] }>(`/api/workflows/${name}/versions/${version}/restore`, { method: 'POST' }),

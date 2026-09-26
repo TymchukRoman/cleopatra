@@ -21,7 +21,7 @@ const KINDS: Record<NodeKind, string> = {
   http: '{"kind":"http","params":{"endpoint":"<endpoint name>","path":"optional/continuation","query":{"key":"value"},"saveAs":"text","retries":2}} — calls an endpoint; the answer (JSON or text) is untrusted. The endpoint address is complete: leave "path" and "query" out unless they add to it (path never starts with /). saveAs is "text" or "file".',
   notify: '{"kind":"notify","params":{"text":"..."}} — a message to the owner (Telegram).',
   overlay: '{"kind":"overlay","params":{"overlay":"<panel title>","overlayKind":"metrics","text":"CPU: {{ nodes.x.number }} %","mode":"replace"}} — a panel over the owner\'s windows; kinds metrics (label: value lines), list, todo, note; mode append adds.',
-  artifact: '{"kind":"artifact","params":{"path":"report.txt","content":"..."}} — keeps a file in the owner\'s Library.',
+  artifact: '{"kind":"artifact","params":{"path":"report.md","content":"{{ nodes.<id>.output }}","mode":"new"}} — saves to the owner\'s Library; mode "new" keeps a file per run named for the day and time, "replace" overwrites one, "append" adds a line per run.',
   extract: '{"kind":"extract","params":{"from":"<node id>","json":"items[0].name"}} — one value out of an earlier output; or {"regex":"Battery: ([0-9]+)","group":1}; or a list as lines: {"json":"feed.results","each":"{#}. {name} — {artistName}"} ({#} position, {.} item, {a.b} field, up to 50). Runs nothing.',
   workflow: '{"kind":"workflow","params":{"workflow":"<a workflow listed below>","args":{"<input>":"..."}}} — runs another workflow; its result is this output.',
   wait: '{"kind":"wait","params":{"seconds":60}} — pauses.',

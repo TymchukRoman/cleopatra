@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react';
 import { validateWorkflow, Workflow as WorkflowSchema, WORKFLOW_NAME, type Workflow, type Node, type NodeKind, type Port } from '@cleo/shared';
 import {
-  workflows as api, endpoints as endpointsApi, tools as toolsApi, WorkflowProblems, FieldErrors,
-  type RunView, type WorkflowProblem, type DraftView,
+  workflows as api, endpoints as endpointsApi, tools as toolsApi, library, WorkflowProblems, FieldErrors,
+  type Artifact, type RunView, type WorkflowProblem, type DraftView,
 } from '../api.js';
+import { FilesMade } from '../workflows/FilesMade.js';
 import { useActivities } from '../activity.js';
 import { Icon } from '../design/icons.js';
 import { IconAction, PageHead, Meta, Tip } from '../ui/controls.js';
@@ -183,6 +184,20 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   // and the activity feed nudges the poll so the canvas moves as it does.
   const running = feed.runningOfKind('workflow').find((a) => a.taskId === `workflow-run:${runId}`);
   const currentRun = runs.find((r) => r.id === runId) ?? null;
+
+  /*
+   * What it saved to the Library (owner report, round 3), listed while it has
+   * a node that saves there, and read again when a run ends.
+   */
+  const keeps = draft?.nodes.some((n) => n.kind === 'artifact') ?? false;
+  const [saved, setSaved] = useState<Artifact[] | null>(null);
+  const runKey = `${currentRun?.id ?? ''}:${currentRun?.status ?? ''}`;
+  useEffect(() => {
+    if (isNew || !keeps) { setSaved(null); return; }
+    let alive = true;
+    void api.files(bare!).then(({ files: found }) => { if (alive) setSaved(found); }, () => {});
+    return () => { alive = false; };
+  }, [bare, isNew, keeps, runKey]);
   const runningNodeId = currentRun?.status === 'running' ? currentRun.currentNode ?? null : null;
   const lastStep = running?.steps.at(-1)?.text ?? null;
 
@@ -534,6 +549,14 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           <h3 className="wf-side__head">In this workflow</h3>
           <Outline workflow={draft} selected={selected} onSelect={setSelected} />
         </div>
+        {saved && (
+          <div className="wf-side__group">
+            <h3 className="wf-side__head">Saved to the Library{saved.length > 0 ? ` · ${saved.length}` : ''}</h3>
+            <FilesMade files={saved}
+                       onOpen={(f) => void library.open({ path: f.path, source: f.source })
+                         .catch((err: unknown) => setNote(`Could not open it: ${err instanceof Error ? err.message : String(err)}`))} />
+          </div>
+        )}
       </aside>
       <Canvas workflow={draft} problems={problems.byNode} results={currentRun?.nodes ?? {}} runningNode={runningNodeId}
               awaitingNode={currentRun?.awaitingNode ?? null} selected={selected} onSelect={setSelected} onChange={change} />

@@ -232,3 +232,13 @@ describe('history and run plans (round 2)', () => {
     expect(((await stale.json()) as { error: string }).error).toBe('The workflow was saved since this run. Run it again from the start.');
   });
 });
+
+describe('the files a workflow saved to the Library (owner report, round 3)', () => {
+  it('are listed for a workflow that exists, and a name that is not one is a 404', async () => {
+    expect((await session('PUT', '/api/workflows/demo', { spec: spec() })).status).toBeLessThan(300);
+    const listed = await session('GET', '/api/workflows/demo/files');
+    expect(listed.status).toBe(200);
+    expect(Array.isArray((await listed.json() as { files: unknown[] }).files)).toBe(true);
+    expect((await session('GET', '/api/workflows/nope/files')).status).toBe(404);
+  });
+});

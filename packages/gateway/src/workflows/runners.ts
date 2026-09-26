@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { classifyCommand } from '../tiers/danger.js';
 import type { HostExec, HostExecRequest, HostExecOutcome } from '../tiers/host-exec.js';
@@ -357,21 +357,39 @@ export function safeArtifactName(rendered: string): string {
   return cleaned || 'artifact';
 }
 
-export function artifactRunner(deps: { workspace: string }): StepRunner {
+/** `songs.md` kept as `songs-2026-09-26-0800.md`, and `-2` after it when that is taken (round 3). */
+export function datedName(dir: string, name: string, at: Date): string {
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  const stamp = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}`;
+  let candidate = `${stem}-${stamp}${ext}`;
+  for (let i = 2; existsSync(join(dir, candidate)); i++) candidate = `${stem}-${stamp}-${i}${ext}`;
+  return candidate;
+}
+
+export function artifactRunner(deps: { workspace: string; now?: () => Date }): StepRunner {
   return { async run(ctx) {
     const node = ctx.node;
     if (node.kind !== 'artifact') throw new Error(`artifactRunner given a ${node.kind} node`);
     const dir = join(deps.workspace, 'workflows', ctx.workflow.name);
     mkdirSync(dir, { recursive: true });
-    const name = safeArtifactName(ctx.render(node.params.path));
+    const mode = node.params.mode ?? 'replace';
+    const asked = safeArtifactName(ctx.render(node.params.path));
+    const name = mode === 'new' ? datedName(dir, asked, deps.now?.() ?? new Date()) : asked;
     const target = confineToRoot(dir, name, 'the workflow folder');
 
     if (node.params.from !== undefined) {
       const source = ctx.result(node.params.from)?.file;
       if (!source) return { kind: 'ran', ok: false, output: '', error: `"${node.params.from}" produced no file to keep.` };
-      copyFileSync(source, target);
+      if (mode === 'append') appendFileSync(target, readFileSync(source));
+      else copyFileSync(source, target);
     } else {
-      writeFileSync(target, ctx.render(node.params.content ?? ''), 'utf8');
+      const text = ctx.render(node.params.content ?? '');
+      // A line a run, so what is added never runs into what was there.
+      if (mode === 'append') appendFileSync(target, text.endsWith('\n') ? text : `${text}\n`, 'utf8');
+      else writeFileSync(target, text, 'utf8');
     }
     const shown = relative(deps.workspace, target).split(sep).join('/');
     return { kind: 'ran', ok: true, output: shown, file: target };

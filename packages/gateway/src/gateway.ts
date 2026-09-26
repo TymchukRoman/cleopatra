@@ -2207,7 +2207,7 @@ ${text}
     // Workflows (D-149): the first routes to live outside this file.
     registerWorkflowRoutes(app, {
       book: workflowBook, engine: workflowEngine, store: store.workflows, approvalFlow,
-      runsDir: join(deps.stateDir, 'workflow-runs'),
+      runsDir: join(deps.stateDir, 'workflow-runs'), workspace: WORKSPACE_DIR,
     });
     // Drafts from a prompt (D-151): session routes only, and they save nothing.
     registerDraftRoutes(app, { drafts: workflowDrafts, book: workflowBook });

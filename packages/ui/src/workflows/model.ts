@@ -24,7 +24,7 @@ export const KIND_INFO: Record<NodeKind, { label: string; sentence: string; glyp
   http: { label: 'Call an endpoint', sentence: 'A registered endpoint by name. Reads happen; writes are approved. The answer is untrusted.', glyph: 'globe' },
   notify: { label: 'Notify me', sentence: 'A message to your channels, with values from earlier nodes.', glyph: 'send' },
   overlay: { label: 'Show on an overlay', sentence: 'Writes lines to a panel over your other windows, made the first time: numbers, a list, to-dos or a note. Each run replaces them or adds to them.', glyph: 'overlay' },
-  artifact: { label: 'Keep a file', sentence: 'Writes text, or copies a file an earlier node produced, into the Library.', glyph: 'book' },
+  artifact: { label: 'Save to the Library', sentence: 'Writes what earlier nodes made into a file you find in the Library: text you give, or a file a node produced. Each run replaces it, adds to it, or keeps a new one.', glyph: 'book' },
   extract: { label: 'Read a value', sentence: 'Takes one value out of an earlier output by JSON path or pattern. Nothing runs; it is as trusted as what it reads.', glyph: 'filter' },
   workflow: { label: 'Run a workflow', sentence: 'Runs another of your workflows with values from this one; its result becomes this node output. It is as trusted as what it can return.', glyph: 'flow' },
   wait: { label: 'Wait', sentence: 'Pauses for a number of seconds.', glyph: 'clock' },
@@ -49,7 +49,10 @@ export function addNodeAfter(w: Workflow, kind: NodeKind, label: string, after: 
   const taken = (p: { x: number; y: number }): boolean =>
     w.nodes.some((n) => Math.abs(n.position.x - p.x) < 120 && Math.abs(n.position.y - p.y) < 70);
   while (taken(at)) at.y += 140;
-  const fresh = { id, kind, label: name, position: at, params: defaultParams(kind) } as Node;
+  const params = defaultParams(kind);
+  // Saved to the Library after a node: what that node made (round 3).
+  if (kind === 'artifact' && selected && selected.kind !== 'start') Object.assign(params, { content: `{{ nodes.${selected.id}.output }}` });
+  const fresh = { id, kind, label: name, position: at, params } as Node;
   const joins: Edge[] = selected && portsOf(selected.kind).includes('out') ? [{ from: selected.id, port: 'out', to: id }] : [];
   return { workflow: { ...w, nodes: [...w.nodes, fresh], edges: [...w.edges, ...joins] }, id };
 }
@@ -74,7 +77,7 @@ export function defaultParams(kind: NodeKind): Node['params'] {
     case 'http': return { endpoint: '', saveAs: 'text', timeoutSeconds: 30, onError: 'stop', ...NO_RETRIES };
     case 'notify': return { text: '' };
     case 'overlay': return { overlay: '', overlayKind: 'metrics', text: '', mode: 'replace' };
-    case 'artifact': return { path: '', content: '' };
+    case 'artifact': return { path: '{{ workflow.name }}.md', content: '', mode: 'new' };
     case 'extract': return { from: '', json: 'value', group: 0, onError: 'stop' };
     case 'workflow': return { workflow: '', args: {}, onError: 'stop' };
     case 'wait': return { seconds: 5 };
@@ -93,7 +96,7 @@ export function summaryOf(node: Node): string {
     case 'http': return node.params.path ? `${node.params.endpoint} / ${node.params.path}` : node.params.endpoint;
     case 'notify': return node.params.text.split('\n')[0] ?? '';
     case 'overlay': return `${node.params.overlay} · ${node.params.mode === 'append' ? 'adds' : 'replaces'}`;
-    case 'artifact': return node.params.path;
+    case 'artifact': return `${node.params.path}${node.params.mode === 'new' ? ' · new each run' : node.params.mode === 'append' ? ' · added to' : ''}`;
     case 'extract': return `${node.params.from} · ${node.params.json ?? node.params.regex ?? ''}`;
     case 'workflow': return node.params.workflow;
     case 'wait': return `${node.params.seconds}s`;

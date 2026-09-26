@@ -186,3 +186,26 @@ describe('adding a node after the one selected (owner report, round 3)', () => {
     expect(workflow.edges.filter((e) => e.to === id)).toEqual([]);
   });
 });
+
+describe('Save to the Library (owner report, round 3)', () => {
+  it('is what the file node is called, and says it', () => {
+    expect(KIND_INFO.artifact.label).toBe('Save to the Library');
+    expect(KIND_INFO.artifact.sentence).toMatch(/Library/);
+  });
+
+  it('added after a node, saves that node\'s result, in a new file each run named for the workflow', () => {
+    const v = validateWorkflow({
+      name: 'top-songs', description: 'x',
+      nodes: [
+        { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } },
+        { id: 'lines', kind: 'wait', label: 'Lines', position: { x: 260, y: 0 }, params: { seconds: 1 } },
+      ],
+      edges: [{ from: 'start', port: 'out', to: 'lines' }],
+    });
+    const { workflow, id } = addNodeAfter(v.workflow!, 'artifact', 'Keep the list', 'lines');
+    const added = workflow.nodes.find((n) => n.id === id)!;
+    expect(added.params).toMatchObject({ path: '{{ workflow.name }}.md', content: '{{ nodes.lines.output }}', mode: 'new' });
+    expect(validateWorkflow(workflow).ok).toBe(true);
+    expect(summaryOf(added)).toContain('new each run');
+  });
+});

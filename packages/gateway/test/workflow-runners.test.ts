@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateWorkflow, type Workflow, type WorkflowRun, type Node } from '@cleo/shared';
@@ -320,5 +320,37 @@ describe('http path and query (round 2)', () => {
     const out = await httpRunner(deps()).run(ctx(w, node));
     expect(out).toMatchObject({ kind: 'ran', ok: true });
     expect(seen[0]).toBe('https://hub.local/on/hall?level=80');
+  });
+});
+
+describe('saving to the Library, run after run (owner report, round 3)', () => {
+  // "A node that takes the result of the earlier steps and writes it to a
+  // file shown in the Library": each run replaces it, adds to it, or keeps
+  // a new one.
+  const at = new Date(2026, 8, 26, 8, 0);
+  const save = (mode: string, content: string) => workflow({ id: 's', kind: 'artifact', label: 's', position: { x: 0, y: 0 }, params: { path: 'songs.md', content, mode } });
+
+  it('appends each run to the same file, a line at a time', async () => {
+    for (const text of ['first', 'second']) {
+      const { w, node } = save('append', text);
+      expect(await artifactRunner({ workspace, now: () => at }).run(ctx(w, node))).toMatchObject({ kind: 'ran', ok: true, output: 'workflows/demo/songs.md' });
+    }
+    expect(readFileSync(join(workspace, 'workflows', 'demo', 'songs.md'), 'utf8')).toBe('first\nsecond\n');
+  });
+
+  it('keeps a new file each run, named for the day and the time, never over another', async () => {
+    const { w, node } = save('new', 'one');
+    expect(await artifactRunner({ workspace, now: () => at }).run(ctx(w, node))).toMatchObject({ output: 'workflows/demo/songs-2026-09-26-0800.md' });
+    expect(await artifactRunner({ workspace, now: () => at }).run(ctx(w, node))).toMatchObject({ output: 'workflows/demo/songs-2026-09-26-0800-2.md' });
+    expect(readFileSync(join(workspace, 'workflows', 'demo', 'songs-2026-09-26-0800.md'), 'utf8')).toBe('one');
+  });
+
+  it('replaces the file when nothing else is said, as it always did', async () => {
+    const { w, node } = workflow({ id: 's', kind: 'artifact', label: 's', position: { x: 0, y: 0 }, params: { path: 'songs.md', content: 'new' } });
+    expect(node.kind === 'artifact' && node.params.mode).toBe('replace');
+    mkdirSync(join(workspace, 'workflows', 'demo'), { recursive: true });
+    writeFileSync(join(workspace, 'workflows', 'demo', 'songs.md'), 'old');
+    await artifactRunner({ workspace }).run(ctx(w, node));
+    expect(readFileSync(join(workspace, 'workflows', 'demo', 'songs.md'), 'utf8')).toBe('new');
   });
 });

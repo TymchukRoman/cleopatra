@@ -90,3 +90,23 @@ describe('the Workflows screen', () => {
     expect(eps).toContain('apple-top-songs');
   }, 90_000);
 });
+
+describe('saving to the Library (owner report, round 3)', () => {
+  it('adds the node from the small form after the one selected, and the page lists what the run saved', async () => {
+    if (!available) return;
+    await page!.goto(`${preview!.url}/#/workflows/hello-twice`);
+    await page!.locator('.wf-outline__button[data-node="second"]').click();
+    await page!.locator('select[aria-label="Node type"]').selectOption('artifact');
+    await page!.locator('input[aria-label="Node name"]').fill('Keep it');
+    await page!.getByRole('button', { name: 'Add after Second hello' }).click();
+    await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 10_000 }).toBe(4);
+    expect(await page!.locator('textarea[aria-label="Content"]').inputValue()).toBe('{{ nodes.second.output }}');
+    await page!.getByRole('button', { name: 'Save', exact: true }).click();
+    await page!.waitForSelector('text=Nothing saved yet', { timeout: 15_000 });
+    await page!.locator('button[aria-label="Run"]').click();
+    if (process.platform !== 'win32') return;
+    const saved = page!.locator('ul[aria-label="Files it saved"] li');
+    await expect.poll(() => saved.count(), { timeout: 30_000 }).toBe(1);
+    expect(await saved.first().textContent()).toMatch(/hello-twice-\d{4}-\d{2}-\d{2}-\d{4}\.md/);
+  }, 120_000);
+});

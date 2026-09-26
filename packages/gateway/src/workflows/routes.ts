@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { workflowFiles } from './files.js';
 import { z } from 'zod';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,6 +21,8 @@ export interface WorkflowRouteDeps {
   store: WorkflowStore;
   approvalFlow: { deliver(approvalId: string): Promise<void> };
   runsDir: string;
+  /** Where Save to the Library writes, for the files a workflow made (round 3). */
+  workspace?: string | undefined;
 }
 
 const RunBody = z.object({
@@ -54,6 +57,13 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
   }));
 
   app.get('/api/workflows/templates', async () => ({ templates: WORKFLOW_TEMPLATES }));
+
+  // What a workflow saved to the Library, newest first, for its page (round 3).
+  app.get('/api/workflows/:name/files', async (req, reply) => {
+    const { name } = req.params as { name: string };
+    if (!book.list().some((w) => w.name === name)) return reply.code(404).send({ error: 'No workflow by that name.' });
+    return { files: deps.workspace ? workflowFiles(deps.workspace, name) : [] };
+  });
 
   app.post('/api/workflows/validate', async (req) => {
     const body = req.body as { spec?: unknown } | undefined;
