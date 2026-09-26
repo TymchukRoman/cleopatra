@@ -58,6 +58,15 @@ export interface CompleteOptions {
   system?: string;
   user: string;
   maxTokens?: number;
+  /**
+   * Longer than a classification (workflow author spec §7): drafting a whole
+   * workflow takes the local model a minute or more.
+   */
+  timeoutMs?: number;
+  /** Ask ollama to answer with one JSON object. */
+  json?: boolean;
+  /** A stop from the caller ends the request. */
+  signal?: AbortSignal;
 }
 
 export class LocalModel {
@@ -110,8 +119,12 @@ export class LocalModel {
           // Deterministic on purpose: these are classifications, not writing.
           temperature: 0,
           stream: false,
+          ...(input.json ? { response_format: { type: 'json_object' } } : {}),
         }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(input.timeoutMs ?? TIMEOUT_MS),
+          ...(input.signal ? [input.signal] : []),
+        ]),
       });
     } catch (err) {
       throw new LocalModelUnavailable(err instanceof Error ? err.message : String(err));
