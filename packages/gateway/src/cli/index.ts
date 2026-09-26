@@ -473,12 +473,13 @@ ${result.message}
             if (argv.length > 1) { console.error(`No workflow called "${parsed.name}". \`cleo workflow list\` shows what there is.`); process.exit(2); }
             console.error(`(no workflow called "${parsed.name}" — running it as a prompt)`);
           }
-          if (known) process.exit(await runWorkflow(client, parsed, cliIo));
+          // The exit code, not process.exit(): see "how the CLI ends" in cli-workflow.test.ts.
+          if (known) { process.exitCode = await runWorkflow(client, parsed, cliIo); return; }
         }
       }
       return runCommand(argv);
     }
-    case 'workflow': process.exit(await workflowCommand(argv, needGateway(), cliIo));
+    case 'workflow': process.exitCode = await workflowCommand(argv, needGateway(), cliIo); return;
     default: usage();
   }
 }

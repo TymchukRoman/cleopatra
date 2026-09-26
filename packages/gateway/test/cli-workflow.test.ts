@@ -81,10 +81,63 @@ describe('cleo run <workflow>', () => {
     expect(o.err).toContain('  --word   Word is needed.');
   });
 
+  // Found by running real workflows from a terminal (2026-09-26).
+  const spec = {
+    name: 'demo', description: 'x', inputs: [],
+    nodes: [
+      { id: 'start', kind: 'start', label: 'Start', position: { x: 0, y: 0 }, params: { trigger: { kind: 'manual' } } },
+      { id: 'sum', kind: 'shell', label: 'Sum', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo 3' } },
+      { id: 'words', kind: 'shell', label: 'Words', position: { x: 0, y: 0 }, params: { language: 'cmd', script: 'echo 4' } },
+    ],
+    edges: [{ from: 'start', port: 'out', to: 'sum' }, { from: 'sum', port: 'out', to: 'words' }],
+    limits: { wallClockMinutes: 30, concurrency: 1 },
+  };
+  const node = (output: string, ok = true) => ({ ok, skipped: false, output, number: null, exitCode: 0, file: null, untrusted: false, port: ok ? 'out' : null, error: ok ? null : 'Docker is not running.', startedAt: 't', endedAt: 't' });
+  const finished = (nodes: Record<string, unknown>) => fakeClient({
+    'GET /api/workflows/demo': () => ({ workflow: spec }),
+    'POST /api/workflows/demo/run': () => ({ run }),
+    'GET /api/workflow-runs/r1': () => ({ run: { ...run, status: 'done', nodes } }),
+  });
+
+  it('on done it prints what the workflow handed back', async () => {
+    const o = io();
+    expect(await runWorkflow(finished({ start: node(''), sum: node('3'), words: node('4 words') }), parseRunArgs(['demo']), o)).toBe(0);
+    expect(o.out.slice(-2)).toEqual(['✓ done', '4 words']);
+  });
+
+  it('says so when steps failed and it carried on past them', async () => {
+    const o = io();
+    expect(await runWorkflow(finished({ start: node(''), sum: node('', false), words: node('', false) }), parseRunArgs(['demo']), o)).toBe(0);
+    expect(o.out.at(-1)).toBe('✓ done, but 2 steps failed and it carried on: sum, words');
+  });
+
+  it('with --json, what it prints is the run as JSON and nothing else', async () => {
+    const o = io();
+    expect(await runWorkflow(finished({ start: node(''), sum: node('3'), words: node('4 words') }), parseRunArgs(['demo', '--json']), o)).toBe(0);
+    expect(o.out).toHaveLength(1);
+    expect(JSON.parse(o.out[0]!)).toMatchObject({ id: 'r1', status: 'done' });
+  });
+
   it('an unknown workflow says so and exits 2', async () => {
     const o = io();
     expect(await runWorkflow(fakeClient({}), parseRunArgs(['nope']), o)).toBe(2);
     expect(o.err[0]).toContain('No workflow called "nope"');
+  });
+});
+
+describe('how the CLI ends (workflow test, 2026-09-26)', () => {
+  // Node 25 on Windows aborts in libuv ("Assertion failed: !(handle->flags &
+  // UV_HANDLE_CLOSING)", exit 127) when process.exit() lands while a
+  // keep-alive socket from a GET-then-POST is closing: every run that ended
+  // at once printed "✓ done" and exited 127. Setting the exit code and
+  // returning lets the process end by itself, and it ends as fast.
+  it('sets the exit code after talking to the gateway instead of calling process.exit', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../src/cli/index.ts', import.meta.url), 'utf8');
+    expect(source).not.toContain('process.exit(await runWorkflow');
+    expect(source).not.toContain('process.exit(await workflowCommand');
+    expect(source).toContain('process.exitCode = await runWorkflow');
+    expect(source).toContain('process.exitCode = await workflowCommand');
   });
 });
 

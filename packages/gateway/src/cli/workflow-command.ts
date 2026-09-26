@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { WORKFLOW_NAME, type WorkflowRun, type Problem } from '@cleo/shared';
+import { WORKFLOW_NAME, resultText, type Workflow, type WorkflowRun, type Problem } from '@cleo/shared';
 
 /**
  * `cleo run <workflow>` and `cleo workflow …` (D-149, spec §6).
@@ -62,7 +62,7 @@ function say(io: Io, run: WorkflowRun, seen: Set<string>): void {
 }
 
 export async function runWorkflow(client: ClientLike, parsed: RunArgs, io: Io): Promise<number> {
-  let stored: { workflow?: { inputs?: { kind: string; name: string }[] } };
+  let stored: { workflow?: Workflow };
   try {
     stored = await client.request('GET', `/api/workflows/${parsed.name}`);
   } catch (err) {
@@ -96,7 +96,8 @@ export async function runWorkflow(client: ClientLike, parsed: RunArgs, io: Io): 
 
   const seen = new Set<string>();
   let run = started.run;
-  io.print(`Running ${parsed.name} — run ${run.id}`);
+  // With --json, what goes out is the run and nothing else, so it can be piped.
+  if (!parsed.json) io.print(`Running ${parsed.name} — run ${run.id}`);
   for (;;) {
     run = (await client.request<{ run: WorkflowRun }>('GET', `/api/workflow-runs/${run.id}`)).run;
     if (!parsed.json) say(io, run, seen);
@@ -111,8 +112,19 @@ export async function runWorkflow(client: ClientLike, parsed: RunArgs, io: Io): 
     if (run.status === 'running') { await io.sleep(500); continue; }
     break;
   }
-  if (parsed.json) io.print(JSON.stringify(run, null, 2));
-  if (run.status === 'done') { io.print('✓ done'); return EXIT.done; }
+  if (parsed.json) {
+    io.print(JSON.stringify(run, null, 2));
+    return run.status === 'done' ? EXIT.done : run.status === 'failed' || run.status === 'blocked' || run.status === 'stopped' ? EXIT[run.status] : 3;
+  }
+  if (run.status === 'done') {
+    // A step that failed and was carried past still leaves the run done; say so.
+    const failed = Object.entries(run.nodes).filter(([, r]) => !r.ok && !r.skipped).map(([id]) => id);
+    io.print(failed.length === 0 ? '✓ done' : `✓ done, but ${failed.length} step${failed.length === 1 ? '' : 's'} failed and it carried on: ${failed.join(', ')}`);
+    // What it handed back: its result, or the last node that said something.
+    const result = Array.isArray(stored.workflow?.nodes) ? resultText(run, stored.workflow).trimEnd() : '';
+    if (result) io.print(result);
+    return EXIT.done;
+  }
   io.warn(`✗ ${run.status}${run.error ? ` — ${run.error}` : ''}`);
   return run.status === 'failed' || run.status === 'blocked' || run.status === 'stopped' ? EXIT[run.status] : 3;
 }
