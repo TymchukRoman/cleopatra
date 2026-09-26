@@ -18,6 +18,10 @@ import type { GrantBook } from './grants.js';
  * is stored when there is one.
  */
 
+export type CheckResult =
+  | { ok: false; problems: Problem[] }
+  | { ok: true; workflow: Workflow; staticPayloads: ReturnType<typeof validateWorkflow>['staticPayloads'] };
+
 export type SaveResult =
   | { ok: false; problems: Problem[]; taken?: true }
   | { ok: true; workflow: Workflow; version: number; approvals: Approval[]; grants: { pending: string[]; refused: string[] } };
@@ -120,6 +124,28 @@ export class WorkflowBook {
     return validateWorkflow(raw, this.taintContext());
   }
 
+  /**
+   * Everything a save would say, without saving (workflow test, 2026-09-26).
+   *
+   * `cleo workflow validate` passed a workflow whose endpoint was not
+   * registered, and the save that followed refused it. And a call to a
+   * workflow that did not exist yet was judged by what it could return,
+   * which is nothing trusted, so the author read that a value "came from
+   * outside" and went looking at trust. It is missing, and it says so; the
+   * save is refused for that either way.
+   */
+  check(raw: unknown): CheckResult {
+    const parsed = WorkflowSchema.safeParse(raw);
+    const missing = new Set(parsed.success
+      ? parsed.data.nodes.flatMap((n) => (n.kind === 'workflow' && !this.peek(n.params.workflow) ? [n.params.workflow] : []))
+      : []);
+    const strict = this.taintContext();
+    const v = validateWorkflow(raw, { ...strict, childOutputTrusted: (n, i) => missing.has(n) || strict.childOutputTrusted!(n, i) });
+    const problems = [...v.problems, ...(parsed.success ? this.bindingProblems(parsed.data) : [])];
+    if (!v.ok || !v.workflow || problems.length > 0) return { ok: false, problems };
+    return { ok: true, workflow: v.workflow, staticPayloads: v.staticPayloads };
+  }
+
   /** The chain of calls from `from` that reaches `target`, or null. */
   private callPath(from: string, target: string, stack: string[]): string[] | null {
     if (stack.includes(from) || stack.length > MAX_CALL_DEPTH + 1) return null;
@@ -135,17 +161,15 @@ export class WorkflowBook {
   }
 
   save(raw: unknown, source: 'ui' | 'chat' | 'cli', opts: { create?: boolean } = {}): SaveResult {
-    const v = this.validate(raw);
-    if (!v.ok || !v.workflow) return { ok: false, problems: v.problems };
-    const w = v.workflow;
-
-    if (opts.create && this.deps.store.get(w.name)) {
+    const name = WorkflowSchema.safeParse(raw).data?.name;
+    if (opts.create && name !== undefined && this.deps.store.get(name)) {
       return { ok: false, taken: true, problems: [{ node: null, field: 'name',
-        message: `A workflow called "${w.name}" already exists. Open it to change it, or pick another name.` }] };
+        message: `A workflow called "${name}" already exists. Open it to change it, or pick another name.` }] };
     }
 
-    const problems = this.bindingProblems(w);
-    if (problems.length > 0) return { ok: false, problems };
+    const v = this.check(raw);
+    if (!v.ok) return { ok: false, problems: v.problems };
+    const w = v.workflow;
 
     const row = this.deps.store.put({ name: w.name, spec: JSON.stringify(w), source });
     const approvals = this.deps.grants.reconcile(w, this.deps.grants.needs(w, v.staticPayloads));

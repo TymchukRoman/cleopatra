@@ -57,9 +57,10 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
 
   app.post('/api/workflows/validate', async (req) => {
     const body = req.body as { spec?: unknown } | undefined;
-    // Through the book, so a call is judged by what the called workflow is now.
-    const v = book.validate(body?.spec);
-    return { problems: v.problems, approvalsNeeded: v.ok ? v.staticPayloads.map((p) => p.node) : [] };
+    // Through the book, so it says everything a save would: a call is judged
+    // by what the called workflow is now, and an endpoint must be registered.
+    const v = book.check(body?.spec);
+    return { problems: v.ok ? [] : v.problems, approvalsNeeded: v.ok ? v.staticPayloads.map((p) => p.node) : [] };
   });
 
   app.get('/api/workflows/:name', async (req, reply) => {

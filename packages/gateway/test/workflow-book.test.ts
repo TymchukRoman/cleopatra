@@ -62,6 +62,42 @@ describe('saving', () => {
   });
 });
 
+describe('checking without saving (workflow test, 2026-09-26)', () => {
+  // `cleo workflow validate` said a workflow was valid, and the save that
+  // followed refused it: its endpoint had not been registered. A check says
+  // everything a save would.
+  it('names what only the gateway knows, and stores nothing', () => {
+    const out = book.check(spec({
+      nodes: [start({ kind: 'schedule', expression: '0 9 * * *' }), { id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'ghost' } }],
+      edges: [{ from: 'start', port: 'out', to: 'h' }],
+      inputs: [{ kind: 'text', name: 'repo', label: 'Repository' }],
+    }));
+    expect(out.ok).toBe(false);
+    expect(out.ok ? [] : out.problems.map((p) => p.message)).toEqual([
+      'There is no endpoint called "ghost". Register it on the Tools screen first.',
+      'A scheduled run has nobody to ask, so "Repository" needs a default or must be optional.',
+    ]);
+    expect(store.workflows.get('demo')).toBeNull();
+    expect(jobBook.get(scheduleJobName('demo'))).toBeNull();
+  });
+
+  it('a graph that goes round in a loop is still checked, and says both things', () => {
+    const out = book.check(spec({
+      nodes: [start(), shell('a'), { id: 'h', kind: 'http', label: 'h', position: { x: 0, y: 0 }, params: { endpoint: 'ghost' } }],
+      edges: [{ from: 'start', port: 'out', to: 'a' }, { from: 'a', port: 'out', to: 'h' }, { from: 'h', port: 'out', to: 'a' }],
+    }));
+    const said = out.ok ? [] : out.problems.map((p) => p.message).join(' | ');
+    expect(said).toMatch(/cycle|loop|round/i);
+    expect(said).toContain('There is no endpoint called "ghost"');
+  });
+
+  it('a workflow the save would take checks clean, with what it would ask to approve', () => {
+    const out = book.check(spec({ nodes: [start(), shell('a', 'npm install x')] }));
+    expect(out.ok).toBe(true);
+    expect(out.ok ? out.staticPayloads.map((p) => p.node) : null).toEqual(['a']);
+  });
+});
+
 describe('the schedule on the Start node', () => {
   it('makes an automation that runs the workflow, and removes it when the trigger goes manual', () => {
     const out = book.save(spec({ nodes: [start({ kind: 'schedule', expression: '0 9 * * 1', deliver: 'both' }), shell('a')] }), 'ui');
@@ -153,6 +189,15 @@ describe('calling another workflow (round 2)', () => {
       'c: There is no workflow called "ghost".',
       'd: "child" needs "Word" (word); give it a value here.',
     ]);
+  });
+
+  it('a call to a workflow that is not there says so, and not that its result came from outside (workflow test, 2026-09-26)', () => {
+    // morning-brief was checked before pc-health was saved, and was told its
+    // prompt used a value "from outside": a missing workflow can return
+    // nothing, so the only problem is that it is missing.
+    const prompt = { id: 'brief', kind: 'prompt', label: 'brief', position: { x: 0, y: 0 }, params: { profile: 'host', prompt: 'Sum up {{ nodes.c.output }}' } };
+    const out = book.save(spec({ nodes: [start(), call('c', 'ghost'), prompt], edges: [{ from: 'start', port: 'out', to: 'c' }, { from: 'c', port: 'out', to: 'brief' }] }), 'ui');
+    expect(messages(out)).toEqual(['c: There is no workflow called "ghost".']);
   });
 
   it('refuses calls that go round in a circle', () => {
