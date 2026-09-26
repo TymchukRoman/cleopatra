@@ -55,6 +55,13 @@ export class ApprovalFlow {
 
     const card = renderCartouche(approval, DEFAULT_APPROVAL_TTL_MS);
     const cards = await this.deps.notifier.notify(card, 'tier3');
+    // Decided while the card was on its way (round 3 audit): the decision
+    // found nothing to settle, so settle this card now and do not keep it.
+    const now = this.deps.approvals.get(approvalId);
+    if (now && now.status !== 'pending') {
+      await this.deps.notifier.resolve(cards, renderResolved(now));
+      return;
+    }
     this.delivered.set(approvalId, cards);
 
     if (cards.length === 0) {
