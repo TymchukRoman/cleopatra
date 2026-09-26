@@ -61,3 +61,20 @@ describe('many workflows, and a broken one (round 2)', () => {
     expect(html).toMatch(/aria-label="Run old"[^>]*disabled/);
   });
 });
+
+describe('a scheduled workflow in the list (round 3)', () => {
+  // It said "every day at 09:00" and nothing about when that next was.
+  const rows = (over: Record<string, unknown>) => renderToStaticMarkup(
+    <WorkflowRows workflows={[summary(over as never)]} onRun={noop} onOpen={noop} onRuns={noop} onDuplicate={noop} onDelete={noop} onSchedule={noop} />,
+  );
+
+  it('says when it runs next', () => {
+    const html = rows({ trigger: 'every day at 09:00', schedule: { job: 'wf-pc-temperature', enabled: true, nextRun: '2026-09-28T06:00:00.000Z' } });
+    expect(html).toMatch(/next [A-Z][a-z]{2} \d\d:\d\d/);
+  });
+
+  it('says nothing about a next run when its schedule is off', () => {
+    const html = rows({ trigger: 'every day at 09:00, schedule switched off', schedule: { job: 'wf-pc-temperature', enabled: false, nextRun: '2026-09-28T06:00:00.000Z' } });
+    expect(html).not.toMatch(/next [A-Z]/);
+  });
+});

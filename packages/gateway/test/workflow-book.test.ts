@@ -242,6 +242,23 @@ describe('what the list says about a schedule that will not fire (row 318)', () 
     expect(book.get('demo')?.trigger).toMatch(/switched off/);
   });
 
+  it('says when a scheduled one runs next, and whether its schedule is on (round 3)', () => {
+    // The list said "every day at 09:00" and nothing about when that next
+    // was; pausing the schedule meant finding the workflow's job on Jobs.
+    const withNext = new WorkflowBook({
+      store: store.workflows, jobBook, endpoints: new EndpointBook(store),
+      grants: new GrantBook({ store: store.workflows, approvals: new ApprovalBook(store, { ttlWakingMs: DEFAULT_APPROVAL_TTL_MS }), endpoints: new EndpointBook(store), workspace: 'C:\ws', onApprovalRaised: () => {} }),
+      tools: { get: () => null }, onScheduleChanged: () => {},
+      nextRun: (job) => (job === scheduleJobName('demo') ? '2026-09-28T06:00:00.000Z' : null),
+    });
+    withNext.save(scheduled(), 'ui');
+    expect(withNext.list()[0]?.schedule).toEqual({ job: 'wf-demo', enabled: true, nextRun: '2026-09-28T06:00:00.000Z' });
+    jobBook.setEnabled(scheduleJobName('demo'), false);
+    expect(withNext.list()[0]?.schedule).toMatchObject({ enabled: false });
+    withNext.save(spec(), 'ui');
+    expect(withNext.list()[0]?.schedule).toBeNull();
+  });
+
   it('says a schedule held by Pause all is paused', () => {
     store.setSetting('paused', 'true');
     book.save(scheduled(), 'ui');

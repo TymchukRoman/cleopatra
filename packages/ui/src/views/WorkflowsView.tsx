@@ -1,5 +1,5 @@
 import { Suspense, lazy, useMemo, useState, type ReactElement } from 'react';
-import { workflows as api, type WorkflowSummary } from '../api.js';
+import { workflows as api, agenda, type WorkflowSummary } from '../api.js';
 import { Icon } from '../design/icons.js';
 import { Clip, IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
 import { Empty, Failed, Loading, useResource, when } from './shared.js';
@@ -21,10 +21,12 @@ export function filterWorkflows(list: WorkflowSummary[], text: string): Workflow
   return list.filter((w) => `${w.name}\n${w.description}\n${w.trigger}`.toLowerCase().includes(q));
 }
 
-export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, onDelete }: {
+export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, onDelete, onSchedule }: {
   workflows: WorkflowSummary[];
   onRun: (name: string) => void; onOpen: (name: string) => void; onRuns: (name: string) => void;
   onDuplicate: (name: string) => void; onDelete: (name: string) => void;
+  /** Pause or resume a scheduled one's automation, here rather than on Jobs (round 3). */
+  onSchedule?: (job: string, enabled: boolean) => void;
 }): ReactElement {
   return (
     <ul className="rows" aria-label="Workflows">
@@ -44,6 +46,7 @@ export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, on
             </button>
             <div className="row__meta">
               <Meta tone="quiet">{w.trigger}</Meta>
+              {w.schedule?.enabled && w.schedule.nextRun && <Meta tone="quiet" title="When its schedule runs it next">next {when(w.schedule.nextRun)}</Meta>}
               <Meta tone="quiet" num>{w.inputs} input{w.inputs === 1 ? '' : 's'}</Meta>
               {w.lastRun && (
                 <Meta tone={w.lastRun.status === 'done' ? 'ok' : w.lastRun.status === 'running' ? undefined : 'danger'}>
@@ -58,6 +61,9 @@ export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, on
               <RowMenu label={`Actions for ${w.name}`} items={[
                 { label: 'Open', icon: Icon.edit({ size: 15 }), onSelect: () => onOpen(w.name) },
                 { label: 'Runs', icon: Icon.clock({ size: 15 }), onSelect: () => onRuns(w.name) },
+                ...(w.schedule && onSchedule
+                  ? [{ label: w.schedule.enabled ? 'Pause schedule' : 'Resume schedule', icon: Icon.clock({ size: 15 }), onSelect: () => onSchedule(w.schedule!.job, !w.schedule!.enabled) }]
+                  : []),
                 { label: 'Duplicate', icon: Icon.branch({ size: 15 }), onSelect: () => onDuplicate(w.name) },
                 { label: 'Delete', icon: Icon.trash({ size: 15 }), danger: true, separated: true, onSelect: () => onDelete(w.name) },
               ]} />
@@ -120,6 +126,7 @@ export function WorkflowsView(): ReactElement {
             const copy = { ...stored.workflow, name: `${name}-copy`.slice(0, 40) };
             await api.put(copy.name, copy, true);
           }, `${name} duplicated.`)}
+          onSchedule={(job, enabled) => void act(() => agenda.setAutomationEnabled(job, enabled), enabled ? 'Its schedule is on again.' : 'Its schedule is paused; it still runs when you run it.')}
           onDelete={(name) => {
             if (window.confirm(`Delete the workflow "${name}"? Its runs and its schedule go with it.`)) {
               void act(() => api.remove(name), `${name} deleted.`);

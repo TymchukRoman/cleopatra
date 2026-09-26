@@ -1146,6 +1146,7 @@ ${text}
       store: store.workflows, grants: workflowGrants, jobBook, endpoints: endpointBook,
       tools: generatedTools, onScheduleChanged: () => scheduler.syncCustomJobs(),
       paused: () => store.getSetting('paused') === 'true',
+      nextRun: (job) => scheduler.list().find((j) => j.name === job)?.nextRun ?? null,
     });
     const workflowRunsDir = join(options.stateDir, 'workflow-runs');
     const book = workflowBook;

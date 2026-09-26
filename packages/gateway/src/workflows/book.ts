@@ -51,6 +51,11 @@ export interface WorkflowSummary {
   problems: string[];
   /** Whether a call to it returns only trusted content (round 2). */
   outputTrusted: boolean;
+  /**
+   * For one on a schedule: its automation, whether that is on, and when it
+   * next runs (round 3). Null when it runs by hand.
+   */
+  schedule: { job: string; enabled: boolean; nextRun: string | null } | null;
 }
 
 function rawDescription(spec: string): string {
@@ -67,6 +72,8 @@ export interface WorkflowBookDeps {
   onScheduleChanged: () => void;
   /** Whether Pause all is on, which holds a workflow's schedule too (row 318). */
   paused?: () => boolean;
+  /** When a job next runs, from the scheduler (round 3). */
+  nextRun?: (job: string) => string | null;
 }
 
 export function scheduleJobName(workflow: string): string {
@@ -294,12 +301,20 @@ export class WorkflowBook {
    * A schedule switched off on the Jobs screen, or held by Pause all, read as
    * live here: "every day at 09:00" while nothing was going to run.
    */
+  private scheduleOf(workflow: Workflow): WorkflowSummary['schedule'] {
+    const start = workflow.nodes.find((n) => n.kind === 'start');
+    if (!start || start.kind !== 'start' || start.params.trigger.kind !== 'schedule') return null;
+    const job = scheduleJobName(workflow.name);
+    const row = this.deps.jobBook.get(job);
+    return { job, enabled: row ? row.enabled : true, nextRun: this.deps.nextRun?.(job) ?? null };
+  }
+
   private triggerOf(workflow: Workflow): string {
     const words = describeTrigger(workflow);
     const start = workflow.nodes.find((n) => n.kind === 'start');
     if (!start || start.kind !== 'start' || start.params.trigger.kind !== 'schedule') return words;
     const job = this.deps.jobBook.get(scheduleJobName(workflow.name));
-    if (job && !job.enabled) return `${words}, switched off on the Jobs screen`;
+    if (job && !job.enabled) return `${words}, schedule switched off`;
     if (this.deps.paused?.()) return `${words}, paused with everything else`;
     return words;
   }
@@ -315,7 +330,7 @@ export class WorkflowBook {
           name: row.name, description: rawDescription(row.spec), version: row.version, source: row.source,
           trigger: 'does not run until it is fixed', inputs: 0, grants: this.deps.grants.stateFor(row.name),
           lastRun, updatedAt: row.updatedAt, problems: problems.map((p) => (p.node ? `${p.node}: ${p.message}` : p.message)),
-          outputTrusted: false,
+          outputTrusted: false, schedule: null,
         };
       }
       return {
@@ -323,6 +338,7 @@ export class WorkflowBook {
         trigger: stored.trigger, inputs: stored.workflow.inputs.length, grants: stored.grants,
         lastRun, updatedAt: row.updatedAt, problems: [],
         outputTrusted: untrustedNodes(stored.workflow, this.taintContext()).size === 0,
+        schedule: this.scheduleOf(stored.workflow),
       };
     });
   }

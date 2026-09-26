@@ -1173,6 +1173,8 @@ export interface WorkflowSummary {
   problems?: string[];
   /** Whether a call to it returns only trusted content. */
   outputTrusted?: boolean;
+  /** For one on a schedule: its automation, whether that is on, and when it next runs (round 3). */
+  schedule?: { job: string; enabled: boolean; nextRun: string | null } | null;
 }
 export interface NodeResultView {
   ok: boolean; skipped: boolean; output: string; number: number | null; exitCode: number | null; file: string | null;
