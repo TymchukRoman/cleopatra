@@ -50,7 +50,7 @@ describe('the workflow routes', () => {
     const schema = await (await session('GET', '/api/workflows/schema')).json() as { schema: { type: string } };
     expect(schema.schema.type).toBe('object');
     const templates = await (await session('GET', '/api/workflows/templates')).json() as { templates: { id: string }[] };
-    expect(templates.templates.map((t) => t.id)).toEqual(['pc-temperature', 'imagegen']);
+    expect(templates.templates.map((t) => t.id)).toEqual(['pc-temperature', 'imagegen', 'top-songs', 'pc-health', 'weather-now', 'release-watch', 'hn-front-page', 'net-check']);
   });
 
   it('validate reports problems keyed by node and saves nothing', async () => {

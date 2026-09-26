@@ -77,4 +77,16 @@ describe('the Workflows screen', () => {
     await expect.poll(async () => page!.evaluate(async () => (await (await fetch('/api/workflows/hello-twice')).json()).workflow.result), { timeout: 15_000 })
       .toBe('Both: {{ nodes.first.output }}');
   }, 90_000);
+
+  it('starts from a template that brings its endpoint, and Save registers both (round 3)', async () => {
+    if (!available) return;
+    await page!.goto(`${preview!.url}/#/workflows/new`);
+    await page!.waitForSelector('select[aria-label="Start from a template"]', { timeout: 15_000 });
+    await page!.selectOption('select[aria-label="Start from a template"]', 'top-songs');
+    await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 10_000 }).toBe(5);
+    await page!.getByRole('button', { name: 'Save', exact: true }).click();
+    await page!.waitForURL(/workflows\/top-songs/, { timeout: 15_000 });
+    const eps = await page!.evaluate(async () => (await (await fetch('/api/endpoints')).json()).endpoints.map((e: { name: string }) => e.name));
+    expect(eps).toContain('apple-top-songs');
+  }, 90_000);
 });

@@ -284,6 +284,25 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   const registered = catalog.data.endpoints;
   const proposed = proposals.filter((e) => !registered.includes(e.name));
 
+  /**
+   * A template, as a new workflow: its own name unless the owner typed one
+   * (or one of that name exists, then -2, -3…), and the endpoints it calls
+   * proposed for Save to register, as a draft's are (round 3).
+   */
+  function startFrom(t: NonNullable<typeof catalog.data>['templates'][number]): void {
+    if (!draft) return;
+    const taken = new Set(catalog.data?.workflows.map((w) => w.name) ?? []);
+    const stem = draft.name === 'new-workflow' ? (t.workflow as { name: string }).name : draft.name;
+    let name = stem;
+    for (let i = 2; taken.has(name); i++) name = `${stem.slice(0, 40 - String(i).length - 1)}-${i}`;
+    const v = validateWorkflow({ ...(t.workflow as object), name });
+    if (!v.ok || !v.workflow) { setNote(`That template does not validate: ${v.problems[0]?.message ?? 'unknown'}`); return; }
+    change(v.workflow);
+    const brought = t.endpoints ?? [];
+    setProposals(brought);
+    setNote(`Started from "${t.title}". ${t.about}${brought.length ? ` It reads from ${brought.map((e) => e.name).join(', ')}, registered when you save.` : ''}`);
+  }
+
   /** A change drafted from a prompt lands as one step the owner can undo. */
   function applyChange(d: DraftView): void {
     const { workflow } = draftWorkflow(d.result);
@@ -476,15 +495,15 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
           </label>
           {isNew && draft.nodes.length === 1 && (
-            <div className="wf-toolbar__templates" role="group" aria-label="Start from a template">
+            <label className="wf-toolbar__templates">
               <span className="wf-toolbar__label">Start from</span>
-              {catalog.data.templates.map((t) => (
-                <button key={t.id} type="button" className="clp-btn clp-btn--secondary clp-btn--sm" title={t.about}
-                        onClick={() => { const v = validateWorkflow({ ...(t.workflow as object), name: draft.name }); if (v.ok && v.workflow) change(v.workflow); }}>
-                  {t.title}
-                </button>
-              ))}
-            </div>
+              {/* A list, not a row of buttons: there are eight (round 3). */}
+              <select className="clp-input clp-input--sm" aria-label="Start from a template" value=""
+                      onChange={(e) => { const t = catalog.data?.templates.find((x) => x.id === e.target.value); if (t) startFrom(t); }}>
+                <option value="">a template…</option>
+                {catalog.data.templates.map((t) => <option key={t.id} value={t.id} title={t.about}>{t.title}</option>)}
+              </select>
+            </label>
           )}
         </div>
         {note && <p className="clp-field__hint" role="status">{note}</p>}

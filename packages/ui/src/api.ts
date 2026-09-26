@@ -1252,7 +1252,7 @@ export const workflows = {
   stop: (id: string) => json<{ ok: true }>(`/api/workflow-runs/${id}/stop`, { method: 'POST' }),
   output: (id: string, node: string) => json<{ output: string; file: string | null }>(`/api/workflow-runs/${id}/output/${node}`),
   schema: () => json<{ schema: unknown }>('/api/workflows/schema'),
-  templates: () => json<{ templates: { id: string; title: string; about: string; workflow: unknown }[] }>('/api/workflows/templates'),
+  templates: () => json<{ templates: { id: string; title: string; about: string; workflow: unknown; endpoints?: { name: string; url: string; description: string }[] }[] }>('/api/workflows/templates'),
   /** Drafts from a prompt (D-151): start one, look again, stop it. Nothing is saved. */
   drafts: {
     start: (body: { prompt: string; name?: string; spec?: unknown }) =>

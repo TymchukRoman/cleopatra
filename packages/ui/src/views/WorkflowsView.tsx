@@ -101,7 +101,7 @@ export function WorkflowsView(): ReactElement {
       {error && <Failed reason={error} />}
       {data && data.workflows.length === 0 && (
         <Empty title="No workflows yet" mark="shabti" action={{ label: 'Start from a template', onSelect: () => go('workflows', 'new') }}>
-          A workflow is a graph of nodes that runs on this machine. Start from the PC temperature report or the image generator, or draw one from nothing.
+          A workflow is a graph of nodes that runs on this machine. Describe one and Cleo drafts it, start from a template (top songs, PC health, weather, a release watch…), or draw one from nothing.
         </Empty>
       )}
       {data && data.workflows.length > 3 && (
