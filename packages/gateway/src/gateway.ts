@@ -5406,9 +5406,19 @@ ${text}
       }
 
       // Recorded as an activity as well as returned. A tool run is short enough
-      // to await, but it still belongs in "what happened today".
-      const activity = activities.start({ kind: 'tool.run', label: `Running ${name}` });
+      // to await, but it still belongs in "what happened today". Named from
+      // the start, so a page reloaded mid-run sees it is going (round 3).
+      const activity = activities.start({ kind: 'tool.run', label: `Running ${name}`, ref: name });
       const result = await generatedTools.run(name, values);
+      /*
+       * Kept, not only returned (owner report, round 3): the answer went back
+       * to the request that asked and nowhere else, so a page refreshed or
+       * closed during the run lost it though the run went on. The text is
+       * capped; a file result stays in tool-runs and is downloaded by run id.
+       */
+      store.setSetting(`tool.lastRun.${name}`, JSON.stringify({
+        ...result, ...(result.text !== undefined ? { text: result.text.slice(0, 64_000) } : {}), at: new Date().toISOString(),
+      }));
       store.appendAudit({
         taskId: null, action: 'tool.run',
         detail: { tool: name, ok: result.ok, durationMs: result.durationMs },
@@ -5422,6 +5432,15 @@ ${text}
         activities.fail(activity.id, result.error ?? 'It did not run.');
       }
       return { result, activityId: activity.id };
+    });
+
+    /** The last run of a tool, for a page that did not start it (round 3). */
+    app.get('/api/tools/:name/last', async (req, reply) => {
+      const { name } = req.params as { name: string };
+      if (!generatedTools.get(name)) return reply.code(404).send({ error: 'No such tool.' });
+      const kept = store.getSetting(`tool.lastRun.${name}`);
+      if (!kept) return { result: null };
+      try { return { result: JSON.parse(kept) as unknown }; } catch { return { result: null }; }
     });
 
     /** The result of a run, handed back as a download. */

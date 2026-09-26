@@ -1,9 +1,10 @@
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useActivities } from '../activity.js';
 import {
   tools as api, FieldErrors,
   type GeneratedTool, type ToolInputSpec, type ToolRunResult,
 } from '../api.js';
-import { Loading, Failed, useResource } from './shared.js';
+import { Loading, Failed, useResource, when } from './shared.js';
 import { go } from '../nav.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 
@@ -65,6 +66,30 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ToolRunResult | null>(null);
+  /** When the result on screen was made, for one this page did not start. */
+  const [madeAt, setMadeAt] = useState<string | null>(null);
+
+  /*
+   * The last run, kept by the server (owner report, round 3): a run outlives
+   * the page that started it, and its answer used to go back to that page
+   * alone. A run still going after a reload shows as running, and its answer
+   * is read in when it ends.
+   */
+  const feed = useActivities();
+  const elsewhere = !busy ? feed.running.find((a) => a.kind === 'tool.run' && a.ref === tool.name) ?? null : null;
+  const watching = useRef(false);
+  function readLast(): void {
+    void api.last(tool.name).then(({ result: kept }) => {
+      if (!kept) return;
+      setResult(kept);
+      setMadeAt(kept.at);
+    }, () => {});
+  }
+  useEffect(readLast, [tool.name]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (elsewhere) { watching.current = true; return; }
+    if (watching.current) { watching.current = false; readLast(); }
+  }, [elsewhere?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -75,6 +100,7 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
 
     setBusy(true);
     setResult(null);
+    setMadeAt(null);
     try {
       const payload: Record<string, unknown> = { ...values };
       for (const [name, file] of Object.entries(files)) payload[name] = await readAsBase64(file);
@@ -121,16 +147,17 @@ function ToolRunner({ tool }: { tool: GeneratedTool }): ReactElement {
         onFile={(name, file) => { touched(name); setFiles((f) => ({ ...f, [name]: file })); }}
       />
 
-      <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={busy}>
-        {busy ? 'Running…' : 'Run'}
+      <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={busy || elsewhere !== null}>
+        {busy || elsewhere ? 'Running…' : 'Run'}
       </button>
+      {elsewhere && <p className="clp-field__hint" role="status">It is running; the result appears here when it is done.</p>}
 
       {result && !result.ok && !result.fields && (
         <p className="clp-field__error">{result.error}</p>
       )}
       {result?.ok && (
         <div className="tool-result">
-          <span className="clp-num">Done in {(result.durationMs / 1000).toFixed(1)}s.</span>
+          <span className="clp-num">{madeAt ? `Last run ${when(madeAt)}, done` : 'Done'} in {(result.durationMs / 1000).toFixed(1)}s.</span>
           {tool.produces === 'text'
             ? <pre className="clp-code">{result.text}</pre>
             : (

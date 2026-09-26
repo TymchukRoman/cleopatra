@@ -965,6 +965,8 @@ export const tools = {
       method: 'PATCH', body: JSON.stringify(patch),
     }),
   resultUrl: (name: string, runId: string) => `/api/tools/${name}/result/${runId}`,
+  /** The last run, kept by the server, for a page that did not start it (round 3). */
+  last: (name: string) => json<{ result: (ToolRunResult & { at: string }) | null }>(`/api/tools/${name}/last`),
 };
 
 /** What a chat may be told to use (issue 3). Built from what actually exists. */
