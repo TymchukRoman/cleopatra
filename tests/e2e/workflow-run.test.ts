@@ -56,8 +56,8 @@ describe('the Workflows screen', () => {
   it('runs it, and the drawer shows both outputs or an honest failure', async () => {
     if (!available) return;
     await page!.locator('button[aria-label="Run"]').click();
-    await page!.waitForSelector('.wf-drawer', { timeout: 15_000 });
-    await expect.poll(async () => page!.locator('.wf-drawer__head .row-meta').first().textContent(), { timeout: 30_000 })
+    await page!.waitForSelector('aside.wf-runs', { timeout: 15_000 });
+    await expect.poll(async () => page!.locator('.wf-runs__head .row-meta').first().textContent(), { timeout: 30_000 })
       .toMatch(/done|failed/);
     expect(await page!.locator('.wf-result').count()).toBeGreaterThanOrEqual(2);
     if (process.platform === 'win32') {

@@ -83,11 +83,15 @@ describe('changing a workflow with a prompt', () => {
     await page!.goto(`${preview!.url}/#/workflows/hello-twice`);
     await page!.waitForSelector('.wf-canvas .react-flow__node', { timeout: 15_000 });
     await page!.locator('button[aria-label="Change with AI"]').click();
-    await page!.locator('textarea[aria-label="What should change?"]').fill('run this every Monday morning');
+    // A modal now (owner report, round 3), not a strip under the canvas.
+    const dialog = page!.locator('[role="dialog"][aria-label="Change with AI"]');
+    await dialog.waitFor({ timeout: 10_000 });
+    await dialog.locator('textarea[aria-label="What should change?"]').fill('run this every Monday morning');
     await page!.getByRole('button', { name: 'Change it' }).click();
     const note = page!.locator('section[aria-label="Drafted by Cleo"]');
     await expect.poll(() => note.textContent(), { timeout: 30_000 }).toContain('What changed');
     expect(await note.textContent()).toContain('Runs every Monday at 09:00');
+    expect(await dialog.count()).toBe(0);
     expect((await api<{ workflow: { nodes: { params: { trigger?: { kind: string } } }[] } }>('/api/workflows/hello-twice')).workflow.nodes[0]!.params.trigger?.kind).toBe('manual');
 
     await page!.getByRole('button', { name: 'Undo' }).click();

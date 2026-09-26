@@ -125,21 +125,25 @@ describe('the workflow editor', () => {
   }, 90_000);
 });
 
-describe('the runs under the canvas (workflow test, 2026-09-26)', () => {
-  // Opening the runs shrank the canvas and left the graph where it was, so
-  // on the owner's screen most of pc-health sat below the canvas's edge, and
-  // the results pushed the page into a scroll.
-  it('fits the graph again into the smaller canvas, and the runs scroll in their own space', async () => {
+describe('the runs in the right-hand panel (owner report, round 3)', () => {
+  // They opened under the canvas and took its height; on the owner's screen
+  // most of pc-health sat below the canvas's edge. They take the right-hand
+  // panel now, beside the canvas, which keeps its height.
+  it('opens beside the canvas, leaves it its height, and scrolls in its own space', async () => {
     if (!available) return;
     const page = await open(1920, 800, '#/workflows/hello-twice');
     await page.waitForSelector('.wf-canvas .react-flow__node', { timeout: 15_000 });
     await page.waitForTimeout(400);
+    const before = await box(page, '.wf-canvas');
     await page.locator('button[aria-label="Run"]').click();
-    await page.waitForSelector('section.wf-drawer', { timeout: 15_000 });
+    await page.waitForSelector('aside.wf-runs', { timeout: 15_000 });
     await expect.poll(() => page.locator('.wf-result').count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
     await page.waitForTimeout(800);
 
     const canvas = await box(page, '.wf-canvas');
+    const runs = await box(page, 'aside.wf-runs');
+    expect(Math.abs(canvas.height - before.height)).toBeLessThan(2);
+    expect(runs.x).toBeGreaterThanOrEqual(canvas.x + canvas.width - 1);
     const nodes = await Promise.all((await page.locator('.wf-canvas .react-flow__node').all()).map(async (n) => (await n.boundingBox())!));
     const top = Math.min(...nodes.map((b) => b.y));
     const bottom = Math.max(...nodes.map((b) => b.y + b.height));

@@ -11,7 +11,7 @@ import { Meta } from '../ui/controls.js';
 
 const POLL_MS = 1_500;
 
-export function DraftComposer({ mode, name, spec, onReady, onClose }: {
+export function DraftComposer({ mode, name, spec, onReady, onClose, onStarted }: {
   mode: 'create' | 'change';
   /** The workflow being changed. */
   name?: string;
@@ -19,6 +19,8 @@ export function DraftComposer({ mode, name, spec, onReady, onClose }: {
   spec?: () => unknown;
   onReady: (draft: DraftView) => void;
   onClose?: () => void;
+  /** A draft was asked for: it goes on if the box closes (round 3). */
+  onStarted?: () => void;
 }): ReactElement {
   const [prompt, setPrompt] = useState('');
   const [draft, setDraft] = useState<DraftView | null>(null);
@@ -77,6 +79,7 @@ export function DraftComposer({ mode, name, spec, onReady, onClose }: {
       const { draft: started } = await api.drafts.start({ prompt: prompt.trim(), ...(mode === 'change' ? { name, spec: spec?.() } : {}) });
       setNow(Date.now());
       setDraft(started);
+      onStarted?.();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   }
 

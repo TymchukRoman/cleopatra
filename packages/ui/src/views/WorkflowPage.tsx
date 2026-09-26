@@ -5,6 +5,7 @@ import {
   type Artifact, type RunView, type WorkflowProblem, type DraftView,
 } from '../api.js';
 import { FilesMade } from '../workflows/FilesMade.js';
+import { Modal } from '../ui/Modal.js';
 import { useActivities } from '../activity.js';
 import { Icon } from '../design/icons.js';
 import { IconAction, PageHead, Meta, Tip } from '../ui/controls.js';
@@ -155,6 +156,13 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     setProposals((ps) => [...add, ...ps.filter((p) => !add.some((a) => a.name === p.name))]);
   };
   const [composing, setComposing] = useState(false);
+  /*
+   * A change asked for and not yet looked at (round 3): Change with AI is a
+   * modal now, and closing it while Cleo drafts leaves the draft going on
+   * the server. The page watches for it and opens the box again when it is
+   * ready.
+   */
+  const [changePending, setChangePending] = useState(false);
   const draftId = query.get('draft');
   const [versions, setVersions] = useState<VersionView[]>([]);
   const feed = useActivities();
@@ -275,6 +283,20 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     return () => { alive = false; };
   }, [bare, isNew]);
 
+  useEffect(() => {
+    if (composing || !changePending || isNew) return;
+    let alive = true;
+    const look = (): void => {
+      void api.drafts.latest(bare).then(({ draft: found }) => {
+        if (!alive) return;
+        if (!found) setChangePending(false);
+        else if (found.status === 'ready') setComposing(true);
+      }, () => {});
+    };
+    const timer = setInterval(look, 3_000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [composing, changePending, isNew, bare]);
+
   // A new workflow drafted from a prompt (D-151) opens here, unsaved.
   useEffect(() => {
     if (!isNew || !draftId) return;
@@ -333,12 +355,23 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     setDrafted(d);
     propose(d);
     setComposing(false);
+    setChangePending(false);
     if (!workflow) { setNote('The draft did not come out as a workflow the canvas can show; what went wrong is listed below.'); return; }
     change(workflow);
     setSelected(null);
     setNote(null);
   }
 
+  /*
+   * Picking a node, or the empty canvas, asks for its settings (round 3): the
+   * runs or the history make way, and Runs brings them back with the node
+   * marked.
+   */
+  function pick(id: string | null): void {
+    setSelected(id);
+    setShowRuns(false);
+    setShowHistory(false);
+  }
   function addNode(kind: NodeKind, label: string): void {
     if (!draft) return;
     const { workflow, id } = addNodeAfter(draft, kind, label, selected);
@@ -399,7 +432,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
       const args: Record<string, string> = { ...values };
       for (const [k, f] of Object.entries(files)) args[k] = await readFile(f);
       const { run: started } = await api.run(draft.name, args, stopAfter ? { stopAfter } : {});
-      setRuns((rs) => [started, ...rs]); setRunId(started.id); setShowRun(false); setShowRuns(true); setStopAfter(null);
+      setRuns((rs) => [started, ...rs]); setRunId(started.id); setShowRun(false); setShowHistory(false); setShowRuns(true); setStopAfter(null);
     } catch (err) {
       if (err instanceof FieldErrors) setFieldProblems(err.fields);
       else setNote(err instanceof Error ? err.message : String(err));
@@ -421,7 +454,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     setStarting(true);
     try {
       const { run: started } = await api.run(draft.name, {}, { stopAfter: nodeId });
-      setRuns((rs) => [started, ...rs]); setRunId(started.id); setShowRuns(true);
+      setRuns((rs) => [started, ...rs]); setRunId(started.id); setShowHistory(false); setShowRuns(true);
     } catch (err) {
       setNote(err instanceof Error ? err.message : String(err));
     } finally {
@@ -461,6 +494,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
 
   async function openHistory(): Promise<void> {
     if (!draft || isNew) return;
+    setShowRuns(false);
     setShowHistory((s) => !s);
     try { setVersions((await api.versions(draft.name)).versions); }
     catch (err) { setNote(`Could not load the history: ${err instanceof Error ? err.message : String(err)}`); }
@@ -499,8 +533,8 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           {grants.pending.length > 0 && <Meta tone="warn">waiting for approval: {grants.pending.join(', ')}</Meta>}
           {grants.refused.length > 0 && <Meta tone="danger">refused: {grants.refused.join(', ')}</Meta>}
           <IconAction label="Run" icon={Icon.run({ size: 16 })} disabled={!canRun || starting} onSelect={() => (draft.inputs.length > 0 ? setShowRun(true) : void run())} />
-          <IconAction label="Change with AI" icon={Icon.wand({ size: 16 })} onSelect={() => setComposing((s) => !s)} on={composing} />
-          <IconAction label="Runs" icon={Icon.clock({ size: 16 })} onSelect={() => setShowRuns((s) => !s)} on={showRuns} />
+          <IconAction label={changePending && !composing ? 'Change with AI (drafting)' : 'Change with AI'} icon={Icon.wand({ size: 16 })} onSelect={() => setComposing((s) => !s)} on={composing || changePending} />
+          <IconAction label="Runs" icon={Icon.clock({ size: 16 })} onSelect={() => { setShowHistory(false); setShowRuns((s) => !s); }} on={showRuns} />
           {!isNew && <IconAction label="History" icon={Icon.logs({ size: 16 })} onSelect={() => void openHistory()} on={showHistory} />}
           <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" disabled={saving || !live?.ok} onClick={() => void save()}>{saving ? 'Saving…' : 'Save'}</button>
         </PageHead>
@@ -547,7 +581,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
         </div>
         <div className="wf-side__group">
           <h3 className="wf-side__head">In this workflow</h3>
-          <Outline workflow={draft} selected={selected} onSelect={setSelected} />
+          <Outline workflow={draft} selected={selected} onSelect={pick} />
         </div>
         {saved && (
           <div className="wf-side__group">
@@ -559,8 +593,17 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
         )}
       </aside>
       <Canvas workflow={draft} problems={problems.byNode} results={currentRun?.nodes ?? {}} runningNode={runningNodeId}
-              awaitingNode={currentRun?.awaitingNode ?? null} selected={selected} onSelect={setSelected} onChange={change} />
-      {node ? (
+              awaitingNode={currentRun?.awaitingNode ?? null} selected={selected} onSelect={pick} onChange={change} />
+      {/* The right-hand column: the runs, the history, or a node's settings (round 3). */}
+      {showRuns ? (
+        <RunsDrawer runs={runs} selected={currentRun} onSelect={setRunId} focus={selected} onClose={() => setShowRuns(false)}
+                    onStop={(id) => void api.stop(id).then(() => loadRuns(), (err: unknown) => setNote(`Could not stop it: ${err instanceof Error ? err.message : String(err)}`))}
+                    onOutput={async (id, n) => (await api.output(id, n)).output}
+                    onRetryFrom={(id, n) => void retryFrom(id, n)} />
+      ) : showHistory ? (
+        <HistoryDrawer versions={versions} current={stored.data?.version ?? null} onLook={(v) => void lookAt(v)} onRestore={(v) => void restoreVersion(v)}
+                       onClose={() => setShowHistory(false)} />
+      ) : node ? (
         <NodePanel workflow={draft} node={node} problems={problems.byField[node.id] ?? []} endpoints={[...catalog.data.endpoints, ...proposed.map((e) => e.name)]} tools={catalog.data.tools}
                    workflows={catalog.data.workflows.map((w) => w.name)}
                    onChange={(next) => change({ ...draft, nodes: draft.nodes.map((n) => (n.id === next.id ? next : n)) })}
@@ -597,29 +640,24 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
       )}
       </div>
 
+      {/* Tasks that interrupt the page are modals (owner report, round 3). */}
       {showRun && (
-        <div className="wf-drawer" role="dialog" aria-label="Run with inputs">
-          <InputsForm inputs={draft.inputs} values={values} files={files} problems={fieldProblems}
-                      onChange={(n, v) => setValues((s) => ({ ...s, [n]: v }))} onFile={(n, f) => setFiles((s) => ({ ...s, [n]: f }))} />
-          <div className="wf-drawer__head">
-            <button type="button" className="clp-btn clp-btn--primary clp-btn--md" disabled={starting} onClick={() => void run()}>{starting ? 'Starting…' : stopAfter ? `Run up to ${stopAfter}` : 'Run'}</button>
-            <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" onClick={() => { setShowRun(false); setStopAfter(null); }}>Cancel</button>
+        <Modal title="Run with inputs" onClose={() => { setShowRun(false); setStopAfter(null); }}>
+          <div className="wf-run-form">
+            <InputsForm inputs={draft.inputs} values={values} files={files} problems={fieldProblems}
+                        onChange={(n, v) => setValues((s) => ({ ...s, [n]: v }))} onFile={(n, f) => setFiles((s) => ({ ...s, [n]: f }))} />
+            <div className="wf-run-form__acts">
+              <button type="button" className="clp-btn clp-btn--ghost clp-btn--md" onClick={() => { setShowRun(false); setStopAfter(null); }}>Cancel</button>
+              <button type="button" className="clp-btn clp-btn--primary clp-btn--md" disabled={starting} onClick={() => void run()}>{starting ? 'Starting…' : stopAfter ? `Run up to ${stopAfter}` : 'Run'}</button>
+            </div>
           </div>
-        </div>
-      )}
-      {showRuns && (
-        <RunsDrawer runs={runs} selected={currentRun} onSelect={setRunId}
-                    onStop={(id) => void api.stop(id).then(() => loadRuns(), (err: unknown) => setNote(`Could not stop it: ${err instanceof Error ? err.message : String(err)}`))}
-                    onOutput={async (id, n) => (await api.output(id, n)).output}
-                    onRetryFrom={(id, n) => void retryFrom(id, n)} />
+        </Modal>
       )}
       {composing && (
-        <section className="wf-drawer" aria-label="Change with AI">
-          <DraftComposer mode="change" name={draft.name} spec={() => draftRef.current} onReady={applyChange} onClose={() => setComposing(false)} />
-        </section>
-      )}
-      {showHistory && (
-        <HistoryDrawer versions={versions} current={stored.data?.version ?? null} onLook={(v) => void lookAt(v)} onRestore={(v) => void restoreVersion(v)} />
+        <Modal title="Change with AI" size="lg" onClose={() => setComposing(false)}>
+          <DraftComposer mode="change" name={draft.name} spec={() => draftRef.current} onReady={applyChange}
+                         onStarted={() => setChangePending(true)} onClose={() => setComposing(false)} />
+        </Modal>
       )}
     </section>
   );

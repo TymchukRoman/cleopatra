@@ -1,4 +1,6 @@
 import { type ReactElement, type ReactNode } from 'react';
+import { Icon } from '../design/icons.js';
+import { IconAction } from '../ui/controls.js';
 import { EFFORTS, portsOf, outgoing, boundInput, OVERLAY_KINDS, OVERLAY_KIND_LABEL, type Workflow, type Node, type Condition } from '@cleo/shared';
 import { KIND_INFO, referencesFor } from './model.js';
 
@@ -466,8 +468,8 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, workflow
             <ul className="wf-then__list">
               {outgoing(workflow, node.id).filter((e) => e.port === port).map((e) => (
                 <li key={e.to}>
-                  <span>{e.to}</span>
-                  <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" aria-label={`Disconnect ${port} from ${e.to}`} onClick={() => onDisconnect(port, e.to)}>remove</button>
+                  <span className="wf-then__to clp-num">{e.to}</span>
+                  <IconAction label={`Disconnect ${port} from ${e.to}`} icon={Icon.close({ size: 13 })} onSelect={() => onDisconnect(port, e.to)} />
                 </li>
               ))}
             </ul>
@@ -480,13 +482,13 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, workflow
       </fieldset>
 
       {node.kind !== 'start' && (
-        <div className="wf-panel__actions">
+        <footer className="wf-panel__actions">
           {onRunUntil && (
             <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" title="Runs this node and what it needs, nothing after it. The result appears under Runs."
-                    onClick={onRunUntil}>Run up to here</button>
+                    onClick={onRunUntil}>{Icon.run({ size: 13 })}<span>Run up to here</span></button>
           )}
-          <button type="button" className="clp-btn clp-btn--danger clp-btn--sm wf-panel__delete" onClick={onDelete}>Delete this node</button>
-        </div>
+          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm wf-panel__delete" onClick={onDelete}>{Icon.trash({ size: 13 })}<span>Delete node</span></button>
+        </footer>
       )}
     </aside>
   );

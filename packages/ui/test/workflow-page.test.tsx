@@ -91,3 +91,36 @@ describe('round 2: retry, run up to, history', () => {
     expect(html).toContain('Restore');
   });
 });
+
+describe('runs and history on the right (owner report, round 3)', () => {
+  // The runs opened under the canvas, a wide strip that took height from the
+  // graph; they sit in the right-hand panel now, like a node's settings.
+  const run: RunView = {
+    id: 'r9', name: 'demo', version: 1, trigger: 'ui', args: {}, status: 'done',
+    nodes: {
+      a: { ok: true, skipped: false, output: 'first', number: null, exitCode: 0, file: null, untrusted: false, port: 'out', error: null, startedAt: '2026-09-25T10:00:00.000Z', endedAt: '2026-09-25T10:00:01.000Z' },
+      b: { ok: true, skipped: false, output: 'second', number: null, exitCode: 0, file: null, untrusted: false, port: 'out', error: null, startedAt: '2026-09-25T10:00:01.000Z', endedAt: '2026-09-25T10:00:03.500Z' },
+    },
+    error: null, awaitingNode: null, awaitingApprovalId: null, pausedMs: 0, startedAt: '2026-09-25T10:00:00.000Z', endedAt: '2026-09-25T10:00:03.500Z',
+  };
+
+  it('the runs are a right-hand panel that closes, listing each run with how long it took', () => {
+    const html = renderToStaticMarkup(<RunsDrawer runs={[run]} selected={run} onSelect={noop} onStop={noop} onOutput={async () => ''} onClose={noop} />);
+    expect(html).toMatch(/^<aside class="wf-panel wf-runs"/);
+    expect(html).toContain('aria-label="Close runs"');
+    expect(html).toContain('3.5s');
+  });
+
+  it('marks the result of the node selected on the canvas', () => {
+    const html = renderToStaticMarkup(<RunsDrawer runs={[run]} selected={run} onSelect={noop} onStop={noop} onOutput={async () => ''} focus="b" />);
+    expect(html).toMatch(/wf-result is-focused[^>]*data-node="b"/);
+    expect(html).not.toMatch(/wf-result is-focused[^>]*data-node="a"/);
+  });
+
+  it('the history is a right-hand panel that closes too', async () => {
+    const { HistoryDrawer } = await import('../src/workflows/HistoryDrawer.js');
+    const html = renderToStaticMarkup(<HistoryDrawer current={1} versions={[{ version: 1, source: 'ui', savedAt: '2026-09-25T10:00:00.000Z' }]} onLook={noop} onRestore={noop} onClose={noop} />);
+    expect(html).toMatch(/^<aside class="wf-panel wf-history"/);
+    expect(html).toContain('aria-label="Close history"');
+  });
+});
