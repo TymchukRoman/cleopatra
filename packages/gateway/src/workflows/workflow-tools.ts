@@ -22,7 +22,7 @@ import type { DraftRequest, DraftResult } from './author.js';
 export const WORKFLOW_RULES = [
   'A workflow is a graph: nodes joined by edges from a port. Every node except start needs an edge leading to it.',
   'Ports: most nodes have "out"; "if" has "true" and "false"; "repeat" has "each" (the body, run per pass) and "done".',
-  'Templates are references only: {{ inputs.name }}, {{ nodes.<id>.output|number|exitCode|file }}, {{ nodes.<repeat>.outputs|numbers|count }}, {{ run.id }}, {{ run.startedAt }}, {{ workflow.name }}, {{ now }}. No functions.',
+  'Templates are references only: {{ inputs.name }}, {{ nodes.<id>.output|number|exitCode|file }}, {{ nodes.<repeat>.outputs|numbers|count }}, {{ run.id }}, {{ run.startedAt }}, {{ workflow.name }}, {{ now }} (an ISO instant), {{ today }} (the local date, 2026-09-26) and {{ time }} (the local hour and minute, 08:30). No functions.',
   'Trust: http nodes and prompt nodes with profile web or sandbox produce untrusted output; a script or tool that reads one does too. A shell node or a host prompt may never reference an untrusted value — the save is refused.',
   'Approval: a shell script or a write to an endpoint whose text is fixed and dangerous is approved once by the owner when the workflow is saved; a step whose text contains a template is approved at run time, and the run waits.',
   'A step inside a repeat cannot wait for approval; keep its text static.',

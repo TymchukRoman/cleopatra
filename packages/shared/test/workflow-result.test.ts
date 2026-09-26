@@ -101,3 +101,26 @@ describe('a template that tries to read something and cannot (measured on qwen3,
     expect(referenceProblems(w)).toEqual([]);
   });
 });
+
+describe('the day and the time, as the owner reads them (round 3)', () => {
+  // {{ now }} is an ISO instant in UTC: right for a file name a machine
+  // sorts, wrong for "Top 10 today" in a message. {{ today }} and {{ time }}
+  // are the local date and the local hour and minute.
+  it('are things a template can read, in a node and in the result', () => {
+    const w = Workflow.parse({
+      name: 'pc-health', description: 'x', inputs: [],
+      nodes: [start, shell('read'), { id: 'say', kind: 'notify', label: 'Say', position: { x: 0, y: 0 }, params: { text: 'On {{ today }} at {{ time }}' } }],
+      edges: [edge('start', 'read'), edge('read', 'say')],
+      result: '{{ today }} {{ time }}',
+    });
+    expect(referenceProblems(w)).toEqual([]);
+  });
+
+  it('render in the result from when the run ended, in local time', () => {
+    const w = pcHealth('{{ today }} {{ time }}');
+    const out = resultText({ ...ran, endedAt: '2026-09-26T08:30:00.000Z' }, w);
+    const local = new Date('2026-09-26T08:30:00.000Z');
+    const pad = (n: number) => String(n).padStart(2, '0');
+    expect(out).toBe(`${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())} ${pad(local.getHours())}:${pad(local.getMinutes())}`);
+  });
+});

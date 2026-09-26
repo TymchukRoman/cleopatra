@@ -579,7 +579,23 @@ function findBackEdge(w: Workflow): Edge | null {
 const REFERENCE = /\{\{\s*([a-z][a-z0-9_]*(?:\.[a-z][a-zA-Z0-9_]*)*)\s*\}\}/g;
 const NODE_FIELDS = ['output', 'number', 'exitCode', 'file'] as const;
 const REPEAT_FIELDS = ['outputs', 'numbers', 'count'] as const;
-const RUN_FACTS = ['run.id', 'run.startedAt', 'workflow.name', 'now'] as const;
+const RUN_FACTS = ['run.id', 'run.startedAt', 'workflow.name', 'now', 'today', 'time'] as const;
+
+/**
+ * The day and the time as the owner reads them (round 3): `{{ now }}` is an
+ * ISO instant in UTC, right for a file name a machine sorts and wrong for
+ * "Top 10 today" in a message. Local to the machine that runs her, which is
+ * the owner's.
+ */
+export function localDay(at: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
+export function localTime(at: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
 
 /**
  * A fresh regex per call. REFERENCE is global, and a global regex carries
@@ -1067,6 +1083,8 @@ export function resultText(run: WorkflowRun, w: Workflow): string {
   if (w.result !== undefined && w.result.trim() !== '') {
     return renderTemplate(w.result, (ref) => {
       if (ref === 'now') return run.endedAt ?? run.startedAt;
+      if (ref === 'today') return localDay(new Date(run.endedAt ?? run.startedAt));
+      if (ref === 'time') return localTime(new Date(run.endedAt ?? run.startedAt));
       if (ref === 'run.id') return run.id;
       if (ref === 'run.startedAt') return run.startedAt;
       if (ref === 'workflow.name') return w.name;

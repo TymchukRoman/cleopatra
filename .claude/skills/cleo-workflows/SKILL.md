@@ -21,7 +21,8 @@ directory — loopback only, workflow routes only.
    - Ports: `out`; `if` has `true`/`false`; `repeat` has `each` (the body,
      once per pass) and `done`.
    - Templates are references only: `{{ inputs.x }}`, `{{ nodes.<id>.output }}`,
-     `{{ nodes.<repeat>.outputs }}`, `{{ now }}`. No functions.
+     `{{ nodes.<repeat>.outputs }}`, `{{ now }}` (UTC instant), `{{ today }}` and `{{ time }}`
+     (local date and time, for messages). No functions.
 3. `cleo workflow validate <name>.json` — fix every problem it names. It says
    everything a save would: a missing endpoint, tool or called workflow too.
 4. `cleo workflow put <name>.json` — saves. It lists the steps that need the

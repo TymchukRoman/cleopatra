@@ -6,7 +6,7 @@ import {
   type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition, type RunPlan,
   topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes, taintProblems, ancestorsOf,
   firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES, REPEAT_BOUNDS, boundInput,
-  MAX_CALL_DEPTH, untrustedArgs, resultText, nodeField, type TaintContext,
+  MAX_CALL_DEPTH, untrustedArgs, resultText, nodeField, localDay, localTime, type TaintContext,
 } from '@cleo/shared';
 import { extractValue } from './extract.js';
 import { validateValues, type ToolInput } from '../tools-creator/spec.js';
@@ -459,6 +459,8 @@ export class WorkflowEngine {
   private resolver(state: WalkState, view: View): (ref: string) => string | null {
     return (ref) => {
       if (ref === 'now') return this.iso();
+      if (ref === 'today') return localDay(new Date(this.now()));
+      if (ref === 'time') return localTime(new Date(this.now()));
       if (ref === 'run.id') return state.run.id;
       if (ref === 'run.startedAt') return state.run.startedAt;
       if (ref === 'workflow.name') return state.workflow.name;

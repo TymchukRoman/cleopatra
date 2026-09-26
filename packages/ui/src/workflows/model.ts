@@ -96,7 +96,7 @@ export function fromFlow(base: Workflow, nodes: FlowNode[], edges: FlowEdge[]): 
   };
 }
 
-const RUN_FACTS = ['run.id', 'run.startedAt', 'workflow.name', 'now'];
+const RUN_FACTS = ['run.id', 'run.startedAt', 'workflow.name', 'now', 'today', 'time'];
 
 /** Every reference that is valid for this node, in the order the picker shows them. */
 export function referencesFor(w: Workflow, nodeId: string): string[] {

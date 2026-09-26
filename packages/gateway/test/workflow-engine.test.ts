@@ -99,6 +99,16 @@ describe('the walk', () => {
   });
 });
 
+describe('the day and the time (round 3)', () => {
+  it('renders {{ today }} and {{ time }} from the run\'s clock, in local time', async () => {
+    const w = wf([start, notify('say', 'On {{ today }} at {{ time }}')], [edge('start', 'say')]);
+    await engine().start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    const at = new Date(clock);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    expect(calls.at(-1)?.rendered).toBe(`On ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} at ${pad(at.getHours())}:${pad(at.getMinutes())}`);
+  });
+});
+
 describe('repeat', () => {
   const rep = (params: Record<string, unknown>) => ({ id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params });
 
