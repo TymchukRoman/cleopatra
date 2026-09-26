@@ -127,12 +127,16 @@ import { registerLinkHubRoutes } from './links/hub-routes.js';
 import { registerLinkTools } from './links/link-tools.js';
 import { openPath } from './util/open.js';
 import { CachedProbe } from './capabilities/cached-probe.js';
-import { WorkflowBook } from './workflows/book.js';
+import { WorkflowBook, describeTrigger } from './workflows/book.js';
 import { GrantBook } from './workflows/grants.js';
 import { buildRunners } from './workflows/runners.js';
 import { registerWorkflowRoutes } from './workflows/routes.js';
 import { workflowDecisionHandler } from './workflows/decisions.js';
 import { registerWorkflowTools } from './workflows/workflow-tools.js';
+import { WorkflowAuthor, type AuthorModel } from './workflows/author.js';
+import { chooseAuthorEngine, localAuthorModel, claudeAuthorModel } from './workflows/author-models.js';
+import { cannedAuthorModel } from './workflows/author-canned.js';
+import { DraftBook, registerDraftRoutes } from './workflows/drafts.js';
 import { OperatorToken } from './http/operator-token.js';
 import { OverlayHost, headlessSpawn, type SpawnHost } from './overlays/host.js';
 import { registerOverlayRoutes } from './overlays/routes.js';
@@ -422,6 +426,8 @@ export interface GatewayOptions {
   waitForLockMs?: number;
   /** Replaces the overlay host's spawn (D-150). Tests only: no window opens. */
   overlaySpawn?: SpawnHost;
+  /** Replaces the model the workflow author drafts with (D-151). Tests only. */
+  authorModel?: () => AuthorModel | null;
 }
 
 /**
@@ -505,6 +511,8 @@ interface AppDeps {
   operatorToken: OperatorToken;
   /** Overlays (D-150): the host process, and its token's check. */
   overlayHost: OverlayHost;
+  /** Workflows drafted from a prompt (D-151), in the background. */
+  workflowDrafts: DraftBook;
   /**
    * ollama, as something the owner can act on rather than only observe.
    *
@@ -1166,6 +1174,24 @@ ${text}
       registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
       notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },
     });
+    // The workflow author (D-151): a prompt in, a checked draft out, nothing
+    // saved and nothing run. Its model has no tools on either engine.
+    const workflowAuthor = new WorkflowAuthor({
+      model: options.authorModel ?? (() => {
+        if (process.env['CLEOPATRA_AUTHOR_CANNED'] === '1') return cannedAuthorModel();
+        const engine = chooseAuthorEngine({
+          mode: store.getSetting('engine.mode') ?? 'subscription',
+          claudeReady: capabilities.get('engine.claude').state.status === 'ready',
+          localReady: engines.get('local').capability().status === 'ready',
+        });
+        if (engine === 'claude') return claudeAuthorModel(agent, () => `workflow-draft:${randomUUID()}`);
+        return engine === 'local' ? localAuthorModel(localModel) : null;
+      }),
+      book: workflowBook, endpoints: endpointBook,
+      tools: () => generatedTools.list().map((t) => ({ name: t.name, inputs: t.inputs.map((i) => i.name) })),
+      triggerText: describeTrigger,
+    });
+    const workflowDrafts = new DraftBook({ author: workflowAuthor, activities });
     // "Bookmark this" from chat (round 2); host-work only, typed answer only.
     registerLinkTools({ registry: toolRegistry, links });
     // Overlays from chat (D-150); host-work only, typed answers only.
@@ -1205,7 +1231,7 @@ ${text}
       toolGenerator,
       activities, chats, sync, engines, governor, jobBook, endpointBook,
       stateDir: options.stateDir,
-      workflowBook, workflowEngine, operatorToken, overlayHost,
+      workflowBook, workflowEngine, operatorToken, overlayHost, workflowDrafts,
     }, actualPortRef, lifecycleRef);
 
     const port = options.port ?? 8787;
@@ -1473,7 +1499,7 @@ ${text}
       activities, chats, sync,
       skills, engines, governor, jobBook, watcher, notifier,
       ollamaStarter, engineConfig,
-      workflowBook, workflowEngine, operatorToken, overlayHost,
+      workflowBook, workflowEngine, operatorToken, overlayHost, workflowDrafts,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -2152,6 +2178,8 @@ ${text}
       book: workflowBook, engine: workflowEngine, store: store.workflows, approvalFlow,
       runsDir: join(deps.stateDir, 'workflow-runs'),
     });
+    // Drafts from a prompt (D-151): session routes only, and they save nothing.
+    registerDraftRoutes(app, { drafts: workflowDrafts, book: workflowBook });
     // The navigation hub: open all, count opens, correct a category, import (round 2).
     registerLinkHubRoutes(app, { store });
     // Overlays (D-150): the owner's routes, and the host process's own.
