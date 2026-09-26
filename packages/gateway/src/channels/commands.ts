@@ -7,7 +7,11 @@
  * than propagating.
  */
 
-export type CommandHandler = (args: string[], raw: string) => Promise<string>;
+/**
+ * `reply` sends a later message to the chat that asked, for a command whose
+ * answer comes after it has returned (/run, round 3).
+ */
+export type CommandHandler = (args: string[], raw: string, reply?: (text: string) => Promise<void>) => Promise<string>;
 
 interface Command {
   name: string;
@@ -30,7 +34,7 @@ export class CommandRouter {
     return [...this.commands.values()].map(({ name, description }) => ({ name, description }));
   }
 
-  async dispatch(text: string): Promise<string> {
+  async dispatch(text: string, reply?: (text: string) => Promise<void>): Promise<string> {
     const trimmed = text.trim();
     const [head = '', ...args] = trimmed.split(/\s+/);
 
@@ -44,7 +48,7 @@ export class CommandRouter {
     }
 
     try {
-      return await command.handler(args, trimmed);
+      return await command.handler(args, trimmed, reply);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return `/${name} failed: ${message}`;

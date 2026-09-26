@@ -53,7 +53,7 @@ export function makeMessageHandler(deps: PipelineDeps) {
 
     // 2. Slash commands never reach a model.
     if (deps.commands.isCommand(msg.text)) {
-      await msg.replyTo(await deps.commands.dispatch(msg.text));
+      await msg.replyTo(await deps.commands.dispatch(msg.text, msg.replyTo));
       return;
     }
 

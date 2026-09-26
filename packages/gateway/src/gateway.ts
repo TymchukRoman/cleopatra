@@ -133,6 +133,7 @@ import { buildRunners } from './workflows/runners.js';
 import { registerWorkflowRoutes } from './workflows/routes.js';
 import { workflowDecisionHandler } from './workflows/decisions.js';
 import { registerWorkflowTools } from './workflows/workflow-tools.js';
+import { registerRunCommand } from './workflows/run-command.js';
 import { WorkflowAuthor, type AuthorModel } from './workflows/author.js';
 import { chooseAuthorEngine, localAuthorModel, claudeAuthorModel } from './workflows/author-models.js';
 import { cannedAuthorModel } from './workflows/author-canned.js';
@@ -1216,6 +1217,8 @@ ${text}
     const commands = Gateway.buildCommands({
       store, capabilities, agent, scheduler, approvals, reverts, trackers, log,
     });
+    // /run from Telegram or Discord: a workflow with no model in the way (round 3).
+    if (workflowBook && workflowEngine) registerRunCommand(commands, { book: workflowBook, engine: workflowEngine });
 
     const lifecycleRef: { value: Lifecycle | null } = { value: null };
 

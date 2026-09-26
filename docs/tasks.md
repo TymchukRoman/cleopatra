@@ -77,6 +77,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 354 | Discord rejections write two rows each with no limit | gap | open | Discord is not configured here; count per sender per day |
 | 355 | Start-up decrypts each secret in its own PowerShell call (about 0.2 s each) | gap | open | one call for all |
 | 356 | Make a new workflow from chat in the owner’s words, through the author | feature | done | D-151; build_workflow, host-work, tier 2 with Undo; create_workflow asked a local model for the whole spec |
+| 357 | Run a workflow from Telegram or Discord without a model, and get its result back there | feature | done | D-149; `/run`, answered at once, the result to the same chat; a step needing approval still parks |
 
 ## Removed — 2026-09-25 (D-148)
 

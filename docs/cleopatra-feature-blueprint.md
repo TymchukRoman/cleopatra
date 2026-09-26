@@ -79,6 +79,8 @@ rather than belt-and-braces. (→ Decisions D-01, D-02; Tech-stack §1)
 - **Slash commands that bypass the model.** `/status`, `/jobs`, `/approve <id>`,
   `/deny <id>`, `/pause`, `/killswitch` handled directly by the harness — deterministic,
   injection-proof, and they work even when the model endpoint is down. (→ Concerns §16)
+  `/run <workflow> [name=value]` starts one of the owner's workflows the same way and
+  sends its result back to the chat that asked; `/run` alone lists them. (→ D-149)
 - **Streaming/chunked replies** for long outputs, plus typing indicators. Small
   touch, huge perceived quality.
 - **Media in and out.** Receive images (vision), documents, and voice notes with
