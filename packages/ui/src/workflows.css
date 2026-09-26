@@ -166,3 +166,16 @@
 .wf-drafted__group ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 2px; font-size: var(--fs-small); color: var(--text-2); }
 .wf-drafted__endpoint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .wf-drafted__url { font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
+
+/* Workflows being made (owner report, round 3): above the saved ones, with a
+   live dot while Cleo drafts and a gold edge once one waits to be looked at. */
+.wf-drafts { margin-bottom: var(--sp-3, 12px); }
+.wf-draft--ready { box-shadow: inset 2px 0 0 var(--gold-300); }
+.wf-draft--failed .row__sub, .wf-draft--stopped .row__sub { color: var(--text-3); }
+.wf-draft__pulse {
+  display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%;
+  background: var(--gold-300); box-shadow: 0 0 8px var(--gold-300); vertical-align: middle;
+  animation: wf-draft-pulse 1.4s ease-in-out infinite;
+}
+@keyframes wf-draft-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .wf-draft__pulse { animation: none; } }

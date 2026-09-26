@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Icon } from '../design/icons.js';
-import { agenda, endpoints, links, todos, daily, watches } from '../api.js';
+import { agenda, endpoints, links, todos, daily, watches, workflows } from '../api.js';
 
 /**
  * One place to make anything (the CreationManager).
@@ -61,6 +61,13 @@ export interface EntityForm {
   /** Under the title in the modal header. One line, no more. */
   hint: string;
   fields: Field[];
+  /**
+   * What is still needed, when that depends on what else is filled in
+   * (round 3): a described workflow needs no name. Overrides `required`.
+   */
+  needs?: (values: Values) => string[];
+  /** Its submit goes somewhere of its own (an editor, a list); the box closes behind it. */
+  leaves?: boolean;
   submit: (values: Values) => Promise<void>;
   /** Where to look afterwards, so "created" is not a dead end. */
   destination?: string;
@@ -331,16 +338,40 @@ export const ENTITY_FORMS: EntityForm[] = [
     label: 'Workflow',
     group: 'Run',
     icon: Icon.flow,
-    hint: 'A program of nodes that runs on this PC. You draw it next.',
+    hint: 'A program of nodes that runs on this PC. Describe it and Cleo drafts it, or draw it yourself.',
     destination: 'workflows',
+    leaves: true,
     fields: [
-      { name: 'name', label: 'Called', kind: 'text', required: true, placeholder: 'pc-temperature',
-        hint: 'Lowercase letters, digits and hyphens. It is what `cleo run` takes.' },
-      { name: 'description', label: 'What it does', kind: 'text', required: true },
+      /*
+       * Describing it is the first field of the one form (owner report,
+       * round 3): it was a box of its own on the Workflows screen, which a
+       * refresh closed while the draft went on without it.
+       */
+      { name: 'prompt', label: 'Describe it', kind: 'textarea', rows: 4,
+        placeholder: 'Check the music charts every morning and send me the top 10.',
+        hint: 'Cleo drafts it on the server and it waits in Workflows until you look at it and save it, even if you close this. Leave it empty to draw it yourself.' },
+      { name: 'name', label: 'Called', kind: 'text', placeholder: 'pc-temperature', half: true,
+        hint: 'Lowercase letters, digits and hyphens: what `cleo run` takes.' },
+      { name: 'description', label: 'What it does', kind: 'text', half: true },
     ],
+    needs(v) {
+      if ((v.prompt ?? '').trim()) return [];
+      return [
+        ...((v.name ?? '').trim() ? [] : ['Called']),
+        ...((v.description ?? '').trim() ? [] : ['What it does']),
+      ];
+    },
     async submit(v) {
-      const name = v.name!.trim().toLowerCase();
-      if (!/^[a-z][a-z0-9-]{1,39}$/.test(name)) throw new Error('A name is lowercase letters, digits and hyphens, 2–40 characters.');
+      const prompt = (v.prompt ?? '').trim();
+      const name = (v.name ?? '').trim().toLowerCase();
+      if (name && !/^[a-z][a-z0-9-]{1,39}$/.test(name)) throw new Error('A name is lowercase letters, digits and hyphens, 2–40 characters.');
+      if (prompt) {
+        const description = (v.description ?? '').trim();
+        const said = [prompt, name ? `Call it "${name}".` : '', description ? `What it does: ${description}` : ''].filter(Boolean).join('\n');
+        await workflows.drafts.start({ prompt: said.slice(0, 2_000) });
+        window.location.hash = '#/workflows';
+        return;
+      }
       window.location.hash = `#/workflows/new?name=${encodeURIComponent(name)}`;
     },
   },
@@ -404,6 +435,7 @@ export function initialValues(form: EntityForm, seed: Values = {}): Values {
 
 /** The names of the required fields that are still empty. */
 export function missing(form: EntityForm, values: Values): string[] {
+  if (form.needs) return form.needs(values);
   return form.fields
     .filter((f) => f.required && !(values[f.name] ?? '').trim())
     .map((f) => f.label);

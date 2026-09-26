@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { InputsForm } from '../src/workflows/InputsForm.js';
 import { RunsDrawer } from '../src/workflows/RunsDrawer.js';
-import { formFor } from '../src/create/forms.js';
+import { formFor, missing } from '../src/create/forms.js';
 import type { RunView } from '../src/api.js';
 
 const noop = () => {};
@@ -49,10 +49,19 @@ describe('the runs drawer', () => {
 });
 
 describe('the creation entry', () => {
-  it('exists, in the Run group, and only asks for a name and a description', () => {
+  it('exists, in the Run group, and asks for a description first, or a name and what it does', () => {
     const form = formFor('workflow')!;
     expect(form.group).toBe('Run');
-    expect(form.fields.map((f) => f.name)).toEqual(['name', 'description']);
+    expect(form.fields.map((f) => f.name)).toEqual(['prompt', 'name', 'description']);
+  });
+
+  it('needs nothing else once it is described, and a name and what it does when it is not (owner report, round 3)', () => {
+    // Describing a workflow was a box of its own on the Workflows screen;
+    // it is the first field of the one form now.
+    const form = formFor('workflow')!;
+    expect(missing(form, { prompt: 'Top 10 songs every morning', name: '', description: '' })).toEqual([]);
+    expect(missing(form, { prompt: '', name: '', description: '' })).toEqual(['Called', 'What it does']);
+    expect(missing(form, { prompt: ' ', name: 'x-y', description: 'z' })).toEqual([]);
   });
 });
 

@@ -1263,5 +1263,9 @@ export const workflows = {
     /** The newest for this screen still being made, or ready and not yet opened. */
     latest: (workflow?: string) => json<{ draft: DraftView | null }>(`/api/workflow-drafts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`),
     stop: (id: string) => json<{ ok: true }>(`/api/workflow-drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** Every workflow being made, or made and not yet saved (round 3). */
+    all: () => json<{ drafts: DraftView[] }>('/api/workflow-drafts?all=1'),
+    /** Saved, or not wanted: gone from the list. */
+    dismiss: (id: string) => json<{ ok: true }>(`/api/workflow-drafts/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }),
   },
 };

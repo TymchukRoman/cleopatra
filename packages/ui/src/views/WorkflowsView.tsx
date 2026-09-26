@@ -1,13 +1,11 @@
-import { Suspense, lazy, useMemo, useState, type ReactElement } from 'react';
-import { workflows as api, agenda, type WorkflowSummary } from '../api.js';
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { workflows as api, agenda, type DraftView, type WorkflowSummary } from '../api.js';
 import { Icon } from '../design/icons.js';
 import { Clip, IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
 import { Empty, Failed, Loading, useResource, when } from './shared.js';
 import { useCreate } from '../create/CreationManager.js';
 import { go } from '../nav.js';
 import { freeName } from '../workflows/names.js';
-// Loaded when the box opens: the main bundle stays under its 500 kB line.
-const DraftComposer = lazy(() => import('../workflows/Author.js').then((m) => ({ default: m.DraftComposer })));
 
 /**
  * The Workflows screen (D-149, spec §9.1).
@@ -76,13 +74,85 @@ export function WorkflowRows({ workflows, onRun, onOpen, onRuns, onDuplicate, on
   );
 }
 
+/**
+ * Workflows being made, and made but not yet saved (owner report, round 3).
+ *
+ * A draft is the server's work: it goes on whether or not this screen is
+ * open, and waits here until it is saved or dismissed. It was a box of its
+ * own that a refresh closed, so a draft finished with nothing to show it.
+ */
+export function DraftRows({ drafts, onOpen, onStop, onDismiss, onRetry }: {
+  drafts: DraftView[];
+  onOpen: (id: string) => void; onStop: (id: string) => void; onDismiss: (id: string) => void;
+  onRetry: (draft: DraftView) => void;
+}): ReactElement | null {
+  if (drafts.length === 0) return null;
+  return (
+    <ul className="rows wf-drafts" aria-label="Workflows being made">
+      {drafts.map((d) => {
+        const made = (d.result?.workflow ?? null) as { name?: unknown; description?: unknown } | null;
+        const name = d.status === 'ready' && typeof made?.name === 'string' ? made.name : null;
+        const title = name ?? d.prompt;
+        const sub = name && typeof made?.description === 'string' ? made.description : d.prompt;
+        const problems = d.result?.problems.length ?? 0;
+        return (
+          <li className={`row wf-draft wf-draft--${d.status}`} key={d.id}>
+            {d.status === 'ready' ? (
+              <button type="button" className="row__open row__main" onClick={() => onOpen(d.id)}>
+                <span className="row__title clp-num"><Clip>{title}</Clip></span>
+                <span className="row__sub"><Clip>{sub}</Clip></span>
+              </button>
+            ) : (
+              <div className="row__main">
+                <span className="row__title"><Clip>{title}</Clip></span>
+                <span className="row__sub"><Clip>{d.status === 'working' ? (d.steps.at(-1) ?? 'Starting') : (d.error ?? d.status)}</Clip></span>
+              </div>
+            )}
+            <div className="row__meta">
+              {d.status === 'working' && <Meta tone="quiet"><span className="wf-draft__pulse" aria-hidden="true" />drafting · started {when(d.startedAt)}</Meta>}
+              {d.status === 'ready' && <Meta tone="ok">ready to look at</Meta>}
+              {d.status === 'ready' && (d.result?.assumptions.length ?? 0) > 0 && <Meta tone="quiet" title={d.result!.assumptions.join('\n')}>{d.result!.assumptions.length} assumed</Meta>}
+              {d.status === 'ready' && problems > 0 && <Meta tone="warn">{problems} to fix</Meta>}
+              {(d.status === 'failed' || d.status === 'stopped') && <Meta tone="danger">{d.status}</Meta>}
+            </div>
+            <div className="row__acts">
+              {d.status === 'working' && <IconAction label="Stop drafting" icon={Icon.close({ size: 15 })} onSelect={() => onStop(d.id)} />}
+              {d.status === 'ready' && <IconAction label={`Open ${title}`} icon={Icon.edit({ size: 15 })} onSelect={() => onOpen(d.id)} />}
+              {(d.status === 'failed' || d.status === 'stopped') && <IconAction label="Try again" icon={Icon.refresh({ size: 15 })} onSelect={() => onRetry(d)} />}
+              {d.status !== 'working' && <IconAction label={`Dismiss ${title}`} icon={Icon.trash({ size: 15 })} onSelect={() => onDismiss(d.id)} />}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The drafts, looked at again every two seconds while one is being made. */
+function useDrafts(created: unknown): { drafts: DraftView[]; reload: () => void } {
+  const [drafts, setDrafts] = useState<DraftView[]>([]);
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    let alive = true;
+    void api.drafts.all().then(({ drafts: found }) => { if (alive) setDrafts(found); }, () => {});
+    return () => { alive = false; };
+  }, [tick, created]);
+  const working = drafts.some((d) => d.status === 'working');
+  useEffect(() => {
+    if (!working) return;
+    const timer = setTimeout(reload, 2_000);
+    return () => clearTimeout(timer);
+  }, [working, drafts, reload]);
+  return { drafts, reload };
+}
+
 export function WorkflowsView(): ReactElement {
   const create = useCreate();
   const { data, error, loading, reload } = useResource(() => api.list(), [create.created]);
   const [note, setNote] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
-  // Describe a workflow (D-151): the box that drafts one from a prompt.
-  const [describing, setDescribing] = useState(false);
+  const { drafts, reload: reloadDrafts } = useDrafts(create.created);
   const shown = useMemo(() => filterWorkflows(data?.workflows ?? [], filter), [data, filter]);
 
   async function act(what: () => Promise<unknown>, said: string): Promise<void> {
@@ -95,20 +165,23 @@ export function WorkflowsView(): ReactElement {
         title="Workflows"
         info="Programs of nodes that run on this PC — from here, from a terminal, or on a schedule. Each node is a script, a sandboxed computation, a prompt, an endpoint call or a message; a canvas shows how they connect."
       >
-        <IconAction label="Describe a workflow" icon={Icon.wand({ size: 16 })} onSelect={() => setDescribing((s) => !s)} on={describing} />
-        <IconAction label="New workflow" icon={Icon.plus({ size: 16 })} onSelect={() => create.open({ entity: 'workflow' })} />
+        <IconAction label="New workflow, described or drawn" icon={Icon.plus({ size: 16 })} onSelect={() => create.open({ entity: 'workflow' })} />
       </PageHead>
-      {describing && (
-        <Suspense fallback={<Loading rows={2} />}>
-          <DraftComposer mode="create" onReady={(d) => go('workflows', `new?draft=${d.id}`)} onClose={() => setDescribing(false)} />
-        </Suspense>
-      )}
       {note && <p className="clp-field__hint" role="status">{note}</p>}
+      <DraftRows
+        drafts={drafts}
+        onOpen={(id) => go('workflows', `new?draft=${id}`)}
+        onStop={(id) => void api.drafts.stop(id).then(reloadDrafts, (err: unknown) => setNote(err instanceof Error ? err.message : String(err)))}
+        onDismiss={(id) => void api.drafts.dismiss(id).then(reloadDrafts, (err: unknown) => setNote(err instanceof Error ? err.message : String(err)))}
+        onRetry={(d) => void api.drafts.start({ prompt: d.prompt })
+          .then(() => api.drafts.dismiss(d.id))
+          .then(reloadDrafts, (err: unknown) => setNote(err instanceof Error ? err.message : String(err)))}
+      />
       {loading && <Loading rows={4} />}
       {error && <Failed reason={error} />}
-      {data && data.workflows.length === 0 && (
-        <Empty title="No workflows yet" mark="shabti" action={{ label: 'Start from a template', onSelect: () => go('workflows', 'new') }}>
-          A workflow is a graph of nodes that runs on this machine. Describe one and Cleo drafts it, start from a template (top songs, PC health, weather, a release watch…), or draw one from nothing.
+      {data && data.workflows.length === 0 && drafts.length === 0 && (
+        <Empty title="No workflows yet" mark="shabti" action={{ label: 'New workflow', onSelect: () => create.open({ entity: 'workflow' }) }}>
+          A workflow is a graph of nodes that runs on this machine. Describe one under New workflow and Cleo drafts it, start from a template (top songs, PC health, weather, a release watch…), or draw one from nothing.
         </Empty>
       )}
       {data && data.workflows.length > 3 && (

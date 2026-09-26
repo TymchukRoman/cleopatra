@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { WorkflowRows } from '../src/views/WorkflowsView.js';
+import { DraftRows, WorkflowRows } from '../src/views/WorkflowsView.js';
 import { DESTINATIONS } from '../src/nav.js';
 import { GO_KEYS } from '../src/keys.js';
 import { Icon } from '../src/design/icons.js';
@@ -76,5 +76,40 @@ describe('a scheduled workflow in the list (round 3)', () => {
   it('says nothing about a next run when its schedule is off', () => {
     const html = rows({ trigger: 'every day at 09:00, schedule switched off', schedule: { job: 'wf-pc-temperature', enabled: false, nextRun: '2026-09-28T06:00:00.000Z' } });
     expect(html).not.toMatch(/next [A-Z]/);
+  });
+});
+
+describe('workflows being made (owner report, round 3)', () => {
+  // A draft made in the background waits in the list, not in a box that a
+  // refresh closed: being made, made and waiting to be looked at, or failed.
+  const base = { kind: 'create' as const, workflow: null, steps: [] as string[], startedAt: '2026-09-26T10:00:00Z', endedAt: null, error: null, result: null };
+  const rows = (drafts: Parameters<typeof DraftRows>[0]['drafts']) => renderToStaticMarkup(
+    <DraftRows drafts={drafts} onOpen={noop} onStop={noop} onDismiss={noop} onRetry={noop} />,
+  );
+
+  it('shows one being made with its last step, and a Stop', () => {
+    const html = rows([{ ...base, id: 'd1', status: 'working', prompt: 'Top 10 songs every morning', steps: ['Asking the local model', 'Checking the draft'] }]);
+    expect(html).toContain('Top 10 songs every morning');
+    expect(html).toContain('Checking the draft');
+    expect(html).toContain('aria-label="Stop drafting"');
+  });
+
+  it('shows a made one by its name, ready to look at, with Open and Dismiss', () => {
+    const html = rows([{ ...base, id: 'd2', status: 'ready', prompt: 'Top 10 songs', endedAt: '2026-09-26T10:01:00Z',
+      result: { ok: true, workflow: { name: 'top-songs', description: 'The ten songs.' }, problems: [], assumptions: ['The US chart'], endpoints: [], changes: [], rounds: 1, engine: 'local' } }]);
+    expect(html).toContain('top-songs');
+    expect(html).toContain('ready to look at');
+    expect(html).toContain('aria-label="Open top-songs"');
+    expect(html).toContain('aria-label="Dismiss top-songs"');
+  });
+
+  it('shows a failed one with why, and a way to try again', () => {
+    const html = rows([{ ...base, id: 'd3', status: 'failed', prompt: 'x', error: 'No model is ready to draft with.' }]);
+    expect(html).toContain('No model is ready to draft with.');
+    expect(html).toContain('aria-label="Try again"');
+  });
+
+  it('draws nothing when there are none', () => {
+    expect(rows([])).toBe('');
   });
 });

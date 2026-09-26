@@ -35,12 +35,15 @@ afterAll(async () => {
 const api = async <T>(path: string): Promise<T> => page!.evaluate(async (p) => (await fetch(p)).json(), path) as Promise<T>;
 
 describe('describing a workflow', () => {
-  it('drafts one from a prompt, opens it unsaved with what it assumed, and Save registers its endpoint first', async () => {
+  it('drafts one from the New workflow form, lists it, opens it unsaved with what it assumed, and Save registers its endpoint first', async () => {
     if (!available) return;
     await page!.goto(`${preview!.url}/#/workflows`);
-    await page!.locator('button[aria-label="Describe a workflow"]').click();
-    await page!.locator('textarea[aria-label="What should it do?"]').fill('Create a workflow that will: check music charts -> give a top 10 songs of the day');
-    await page!.getByRole('button', { name: 'Draft it' }).click();
+    // One form (owner report, round 3): describing it is its first field.
+    await page!.locator('button[aria-label="New workflow, described or drawn"]').click();
+    await page!.getByLabel('Describe it').fill('Create a workflow that will: check music charts -> give a top 10 songs of the day');
+    await page!.getByRole('button', { name: 'Make it' }).click();
+    const open = page!.locator('ul[aria-label="Workflows being made"] button[aria-label="Open top-songs"]');
+    await open.click({ timeout: 30_000 });
     await page!.waitForURL(/new\?draft=/, { timeout: 30_000 });
     await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 15_000 }).toBe(4);
     const note = page!.locator('section[aria-label="Drafted by Cleo"]');
@@ -54,19 +57,21 @@ describe('describing a workflow', () => {
     expect(endpoints.endpoints).toMatchObject([{ name: 'apple-top-songs', method: 'GET' }]);
     const stored = await api<{ workflow: { nodes: { kind: string; params: { each?: string } }[] } }>('/api/workflows/top-songs');
     expect(stored.workflow.nodes.find((n) => n.kind === 'extract')?.params.each).toBe('{#}. {name} — {artistName}');
+    // Saved, so no longer among those being made.
+    expect((await api<{ drafts: unknown[] }>('/api/workflow-drafts?all=1')).drafts).toEqual([]);
   }, 120_000);
 });
 
-describe('a draft made while the screen was elsewhere (review, 2026-09-26)', () => {
-  it('is offered when the box opens again, and opens', async () => {
+describe('a draft made while the screen was elsewhere (owner report, round 3)', () => {
+  it('is in the Workflows list after a refresh, and opens', async () => {
     if (!available) return;
     await page!.goto(`${preview!.url}/#/home`);
     await page!.evaluate(async () => {
       await fetch('/api/workflow-drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'top 10 songs, again' }) });
     });
     await page!.goto(`${preview!.url}/#/workflows`);
-    await page!.locator('button[aria-label="Describe a workflow"]').click();
-    await page!.getByRole('button', { name: 'Open it' }).click({ timeout: 15_000 });
+    await page!.reload();
+    await page!.locator('ul[aria-label="Workflows being made"] button[aria-label^="Open "]').first().click({ timeout: 15_000 });
     await page!.waitForURL(/new\?draft=/, { timeout: 15_000 });
     await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 15_000 }).toBe(4);
   }, 120_000);

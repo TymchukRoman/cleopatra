@@ -250,6 +250,16 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   }
   useEffect(() => { if (showRuns) void loadRuns(); }, [showRuns]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A change still being drafted, or drafted and not yet looked at, reopens
+  // its box (owner report, round 3): a refresh closed it while the draft
+  // went on without it.
+  useEffect(() => {
+    if (isNew) return;
+    let alive = true;
+    void api.drafts.latest(bare).then(({ draft: found }) => { if (alive && found) setComposing(true); }, () => {});
+    return () => { alive = false; };
+  }, [bare, isNew]);
+
   // A new workflow drafted from a prompt (D-151) opens here, unsaved.
   useEffect(() => {
     if (!isNew || !draftId) return;
@@ -350,6 +360,8 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
         if (plan.add.length > 0) catalog.reload();
       }
       const out = await api.put(draft.name, draft, isNew);
+      // Saved from a draft: it leaves the list of those being made (round 3).
+      if (isNew && draftId) void api.drafts.dismiss(draftId).catch(() => {});
       setDrafted(null);
       setProposals([]);
       setServerProblems([]);
