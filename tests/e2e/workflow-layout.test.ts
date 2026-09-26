@@ -118,7 +118,9 @@ describe('the workflow editor', () => {
     if (!available) return;
     const page = await open(390, 844, '#/workflows/hello-twice');
     await page.waitForSelector('.wf-canvas .react-flow__node', { timeout: 15_000 });
-    expect(await page.locator('.wf-canvas .react-flow__minimap').isVisible()).toBe(false);
+    // Polled: the rule that hides it is in the page's own stylesheet, which a
+    // loaded machine can apply a moment after the canvas has drawn (round 3).
+    await expect.poll(() => page.locator('.wf-canvas .react-flow__minimap').isVisible(), { timeout: 5_000 }).toBe(false);
     await page.close();
   }, 90_000);
 });
