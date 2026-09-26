@@ -1191,7 +1191,7 @@ ${text}
       tools: () => generatedTools.list().map((t) => ({ name: t.name, inputs: t.inputs.map((i) => i.name) })),
       triggerText: describeTrigger,
     });
-    const workflowDrafts = new DraftBook({ author: workflowAuthor, activities });
+    const workflowDrafts = new DraftBook({ author: workflowAuthor, activities, store: store.workflows });
     registerWorkflowTools({
       registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
       notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },

@@ -102,3 +102,24 @@ describe('drafting through the gateway', () => {
     expect(allowed.status).toBe(200);
   });
 });
+
+describe('drafts the Workflows list shows (owner report, round 3)', () => {
+  // "I ran the creation, refreshed the page: the loading disappeared and
+  // the item never appeared in the list."
+  it('lists a made one until it is dismissed, and it outlives a restart', async () => {
+    const { draft } = await (await session('POST', '/api/workflow-drafts', { prompt: 'check music charts -> give a top 10 songs of the day' })).json() as { draft: { id: string } };
+    await until(draft.id);
+    const listed = await (await session('GET', '/api/workflow-drafts?all=1')).json() as { drafts: { id: string; status: string }[] };
+    expect(listed.drafts).toMatchObject([{ id: draft.id, status: 'ready' }]);
+
+    await gateway!.stop();
+    gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true, noSchedule: true, authorModel: () => cannedAuthorModel() });
+    base = gateway.baseUrl();
+    const signIn = await fetch(`${base}/api/session`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ password: 'correct-horse-battery' }) });
+    cookie = signIn.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    expect((await (await session('GET', '/api/workflow-drafts?all=1')).json() as { drafts: { id: string }[] }).drafts.map((d) => d.id)).toEqual([draft.id]);
+
+    expect((await session('POST', `/api/workflow-drafts/${draft.id}/dismiss`)).status).toBe(200);
+    expect((await (await session('GET', '/api/workflow-drafts?all=1')).json() as { drafts: unknown[] }).drafts).toEqual([]);
+  });
+});

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { Store } from '../src/store/store.js';
 import { DraftBook } from '../src/workflows/drafts.js';
 import { DraftStopped, NoModelReady, type DraftRequest, type DraftResult } from '../src/workflows/author.js';
 
@@ -114,19 +115,58 @@ describe('a draft in the background', () => {
     expect(drafts.latest({ kind: 'create' })).toBeNull();
   });
 
-  it('forgets a finished draft after thirty minutes, and keeps twenty at most', async () => {
+  it('keeps a finished draft until it is dismissed, however long it waits (owner report, round 3)', async () => {
+    // A draft made while the screen was closed, or refreshed, finished and
+    // was forgotten thirty minutes later: nothing ever showed it.
     let now = 0;
     const drafts = new DraftBook({ author: { draft: async () => result() }, now: () => now });
     const first = drafts.start({ prompt: 'one' });
     if (!('draft' in first)) throw new Error('busy');
     await settle();
-    now += 31 * 60_000;
+    now += 3 * 24 * 60 * 60_000;
     drafts.start({ prompt: 'two' });
-    expect(drafts.get(first.draft.id)).toBeNull();
-    const ids: string[] = [];
-    for (let i = 0; i < 25; i++) { await settle(); const s = drafts.start({ prompt: `p${i}` }); if ('draft' in s) ids.push(s.draft.id); }
     await settle();
-    expect(drafts.get(ids[0]!)).toBeNull();
-    expect(drafts.get(ids.at(-1)!)).not.toBeNull();
+    expect(drafts.get(first.draft.id)).toMatchObject({ status: 'ready' });
+    expect(drafts.list().map((d) => d.prompt)).toEqual(['two', 'one']);
+    expect(drafts.dismiss(first.draft.id)).toBe(true);
+    expect(drafts.get(first.draft.id)).toBeNull();
+    expect(drafts.list().map((d) => d.prompt)).toEqual(['two']);
+  });
+});
+
+describe('drafts kept in the store (owner report, round 3)', () => {
+  // "I refreshed the page: the loading disappeared and the item never
+  // appeared." A draft is the server's work: it is written down as it goes,
+  // listed for any screen that asks, and survives a restart.
+  it('lists what is being made and what is ready, from a fresh book on the same store', async () => {
+    const store = Store.open(':memory:');
+    const a = held();
+    const drafts = new DraftBook({ author: a.author, store: store.workflows });
+    const started = drafts.start({ prompt: 'top songs every morning' });
+    if (!('draft' in started)) throw new Error('busy');
+    expect(drafts.list()).toMatchObject([{ id: started.draft.id, status: 'working', steps: ['Asking the local model'] }]);
+    a.finish(result());
+    await settle();
+    expect(new DraftBook({ author: a.author, store: store.workflows }).list()).toMatchObject([{ id: started.draft.id, status: 'ready', result: { ok: true } }]);
+  });
+
+  it('marks one that was being made when she stopped, rather than losing it', () => {
+    const store = Store.open(':memory:');
+    const drafts = new DraftBook({ author: held().author, store: store.workflows });
+    const started = drafts.start({ prompt: 'x' });
+    if (!('draft' in started)) throw new Error('busy');
+    const after = new DraftBook({ author: held().author, store: store.workflows });
+    expect(after.list()).toMatchObject([{ id: started.draft.id, status: 'stopped', error: expect.stringMatching(/restart/) }]);
+    expect('draft' in after.start({ prompt: 'y' })).toBe(true);
+  });
+
+  it('a dismissed one is gone from the store too', async () => {
+    const store = Store.open(':memory:');
+    const drafts = new DraftBook({ author: { draft: async () => result() }, store: store.workflows });
+    const started = drafts.start({ prompt: 'x' });
+    if (!('draft' in started)) throw new Error('busy');
+    await settle();
+    drafts.dismiss(started.draft.id);
+    expect(new DraftBook({ author: held().author, store: store.workflows }).list()).toEqual([]);
   });
 });

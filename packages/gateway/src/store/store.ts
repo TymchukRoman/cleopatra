@@ -1622,6 +1622,30 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    /**
+     * Workflow drafts (D-151, owner report round 3): the server's work, so
+     * written down as it goes. Held in memory, a draft finished while the
+     * screen was refreshed or closed was forgotten thirty minutes later and
+     * nothing ever showed it.
+     */
+    version: 65,
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_drafts (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        workflow TEXT,
+        prompt TEXT NOT NULL,
+        status TEXT NOT NULL,
+        steps TEXT NOT NULL DEFAULT '[]',
+        result TEXT,
+        error TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        taken INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();

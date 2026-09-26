@@ -20,6 +20,13 @@ export interface GrantRow {
 
 const now = (): string => new Date().toISOString();
 
+/** A workflow draft as it is kept (D-151, round 3); `result` is the author's answer. */
+export interface DraftRow {
+  id: string; kind: 'create' | 'change'; workflow: string | null; prompt: string;
+  status: 'working' | 'ready' | 'failed' | 'stopped'; steps: string[];
+  result: unknown; error: string | null; startedAt: string; endedAt: string | null; taken: boolean;
+}
+
 function rowToWorkflow(r: Record<string, unknown>): WorkflowRow {
   return {
     name: String(r['name']), spec: String(r['spec']), version: Number(r['version']),
@@ -193,6 +200,34 @@ export class WorkflowStore {
       if (r && !r.skipped && r.ok) return { runId: row.id, output: r.output };
     }
     return null;
+  }
+
+  /** Writes a draft as it stands, every time it changes (round 3). */
+  putDraft(d: DraftRow): void {
+    this.db.prepare(`
+      INSERT INTO workflow_drafts (id, kind, workflow, prompt, status, steps, result, error, started_at, ended_at, taken)
+      VALUES (@id, @kind, @workflow, @prompt, @status, @steps, @result, @error, @startedAt, @endedAt, @taken)
+      ON CONFLICT(id) DO UPDATE SET status = excluded.status, steps = excluded.steps, result = excluded.result,
+        error = excluded.error, ended_at = excluded.ended_at, taken = excluded.taken
+    `).run({
+      ...d, steps: JSON.stringify(d.steps), result: d.result === null || d.result === undefined ? null : JSON.stringify(d.result), taken: d.taken ? 1 : 0,
+    });
+  }
+
+  /** Every kept draft, oldest first. */
+  listDrafts(): DraftRow[] {
+    return (this.db.prepare('SELECT * FROM workflow_drafts ORDER BY started_at, rowid').all() as Record<string, unknown>[]).map((r) => ({
+      id: String(r['id']), kind: String(r['kind']) === 'change' ? 'change' : 'create',
+      workflow: (r['workflow'] as string | null) ?? null, prompt: String(r['prompt']),
+      status: String(r['status']) as DraftRow['status'], steps: json<string[]>(r['steps'], []),
+      result: typeof r['result'] === 'string' ? json<unknown>(r['result'], null) : null,
+      error: (r['error'] as string | null) ?? null, startedAt: String(r['started_at']),
+      endedAt: (r['ended_at'] as string | null) ?? null, taken: Number(r['taken']) === 1,
+    }));
+  }
+
+  deleteDraft(id: string): void {
+    this.db.prepare('DELETE FROM workflow_drafts WHERE id = ?').run(id);
   }
 
   /** Run ids of one workflow, so a caller can remove their directories with the rows. */
