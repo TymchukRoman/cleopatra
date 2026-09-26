@@ -113,9 +113,15 @@ describe('when the gateway misbehaves', () => {
     await page!.waitForSelector('.link-row', { timeout: 15_000 });
     // The next read of the list is slow, so a flash would be long enough to see.
     let slowed = false;
-    await page!.route('**/api/links', async (route) => {
-      if (route.request().method() === 'GET' && !slowed) { slowed = true; await new Promise((r) => setTimeout(r, 1_500)); }
-      await route.continue();
+    // The slowed request is still waiting when the checks run; unrouting then
+    // made its continue() throw "already handled", as an unhandled rejection.
+    let pending: Promise<void> = Promise.resolve();
+    await page!.route('**/api/links', (route) => {
+      pending = (async () => {
+        if (route.request().method() === 'GET' && !slowed) { slowed = true; await new Promise((r) => setTimeout(r, 1_500)); }
+        await route.continue();
+      })();
+      return pending;
     });
     await page!.locator('.links-hub button', { hasText: 'Import' }).click();
     await page!.locator('textarea[aria-label="Bookmarks or addresses"]').fill('https://flash-check.example/');
@@ -123,6 +129,7 @@ describe('when the gateway misbehaves', () => {
     await page!.waitForTimeout(700);   // mid-reload
     expect(await page!.locator('.clp-skeleton').count()).toBe(0);
     expect(await page!.locator('.link-row').count()).toBeGreaterThan(0);
+    await pending;
     await page!.unroute('**/api/links');
   }, 60_000);
 

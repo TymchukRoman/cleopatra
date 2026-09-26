@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store/store.js';
@@ -103,7 +103,11 @@ describe('stopping a running command (final review, Important 2)', () => {
 
 describe('a command that prints too much (review minors)', () => {
   it('is stopped with a sentence, not an exit code of NaN or a claim that it timed out', async () => {
-    const cmd = process.platform === 'win32' ? 'for /L %i in (1,1,30000) do @echo 0123456789' : 'yes 0123456789 | head -n 30000';
+    // A file shown in one go, not a 30,000-step echo loop: under the full
+    // suite's load the loop was slow enough to hit the timeout first, and
+    // the test then failed on "Timed out" instead of on the size.
+    writeFileSync(join(cwd, 'big.txt'), '0123456789\n'.repeat(30_000));
+    const cmd = process.platform === 'win32' ? 'type big.txt' : 'cat big.txt';
     const out = await host.run({ command: cmd, cwd, taskId: 't1', timeoutMs: 20_000 });
     expect(out).toEqual({ kind: 'failed', reason: 'It printed more than 200 KB, so it was stopped. Narrow what it prints.' });
   }, 25_000);
