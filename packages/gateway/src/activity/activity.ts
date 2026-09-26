@@ -41,6 +41,12 @@ export interface StartInput {
    * approving is a great deal easier when you can see what asked.
    */
   taskId?: string | null;
+  /**
+   * What it is about, known from the start (owner report, round 3): a chat
+   * turn names its conversation, so a page reloaded mid-turn can tell the
+   * turn going on is this one's.
+   */
+  ref?: string | null;
 }
 
 export interface FinishInput {
@@ -91,7 +97,7 @@ export class ActivityBook {
       label: input.label,
       state: 'running',
       detail: null,
-      ref: null,
+      ref: input.ref ?? null,
       steps: [],
       receipt: null,
       taskId: input.taskId ?? null,

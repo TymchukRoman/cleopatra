@@ -119,3 +119,15 @@ describe('the ledger stays bounded', () => {
     expect(activities.get(a.id)?.steps).toHaveLength(0);
   });
 });
+
+describe('what an activity is about, from the start (owner report, round 3)', () => {
+  // A chat turn named its conversation only when it finished, so a page
+  // reloaded mid-turn could not tell the turn going on was this one's.
+  it('carries a ref given when it starts, and keeps it through its steps', () => {
+    const book = new ActivityBook(Store.open(':memory:'));
+    const row = book.start({ kind: 'chat', label: 'hello', taskId: 't1', ref: 'conversation-1' });
+    expect(row.ref).toBe('conversation-1');
+    book.step(row.id, 'Thinking');
+    expect(book.get(row.id)?.ref).toBe('conversation-1');
+  });
+});

@@ -1,0 +1,14 @@
+/* A turn still going on the server after a reload (owner report, round 3). */
+.chat-elsewhere {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 8px 12px;
+  border: 1px solid var(--border-2); border-radius: var(--r-md); background: var(--surface-2);
+  color: var(--text-2); font-size: 13px;
+}
+.chat-elsewhere__text { flex: 1 1 auto; min-width: 0; }
+.chat-elsewhere__dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--gold-300); box-shadow: 0 0 8px var(--gold-300);
+  animation: chat-elsewhere-pulse 1.4s ease-in-out infinite;
+}
+@keyframes chat-elsewhere-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .chat-elsewhere__dot { animation: none; } }

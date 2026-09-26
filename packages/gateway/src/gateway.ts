@@ -1991,6 +1991,8 @@ ${text}
               label: prompt.slice(0, 80),
               // So an approval raised mid-run can be shown beside its cause.
               taskId,
+              // So a page reloaded mid-turn knows this turn is its own (round 3).
+              ref: conversation.id,
             });
 
             /**

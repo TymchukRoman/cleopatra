@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { speak, speechSupported, stopSpeaking } from './speech.js';
-import { conversations as api, type Conversation } from './api.js';
+import { api as core, conversations as api, type Conversation } from './api.js';
+import { useActivities } from './activity.js';
+import { turnElsewhere } from './chat-elsewhere.js';
+import './chat-elsewhere.css';
 import { Markdown } from './Markdown.js';
 import { Transcript, type TranscriptEvent } from './Transcript.js';
 import { ChatOptions } from './ChatOptions.js';
@@ -114,6 +117,21 @@ export function Chat({ engineReady, conversationId }: {
   const endRef = useRef<HTMLDivElement | null>(null);
   /** Read inside socket callbacks, which close over the first render's state. */
   const activeRef = useRef<string | null>(conversationId);
+
+  /**
+   * A turn of this conversation still going on the server, asked before a
+   * reload or from another window (owner report, round 3): shown with its
+   * step and a Stop, and its answer read in when it ends. The page that
+   * asked was the only one that ever heard the answer arrive.
+   */
+  const feed = useActivities();
+  const elsewhere = turnElsewhere(feed.running, active, busy);
+  const watchingRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (elsewhere) { watchingRef.current = elsewhere.id; return; }
+    if (watchingRef.current && activeRef.current) { watchingRef.current = null; loadHistory(activeRef.current); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [elsewhere?.id]);
   /**
    * What was last sent, so cancelling can put it back in the box.
    *
@@ -619,6 +637,21 @@ export function Chat({ engineReady, conversationId }: {
           onChange={(choice) => { optionsRef.current = choice; }}
         />
 
+        {elsewhere && (
+          <div className="chat-elsewhere" role="status">
+            <span className="chat-elsewhere__dot" aria-hidden="true" />
+            <span className="chat-elsewhere__text">
+              Cleo is still answering this{elsewhere.steps.at(-1) ? ` — ${elsewhere.steps.at(-1)!.text}` : ''}. The answer appears here when it is done.
+            </span>
+            {elsewhere.taskId && (
+              <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm"
+                onClick={() => void core.stopTask(elsewhere.taskId!).catch(() => {})}>
+                Stop
+              </button>
+            )}
+          </div>
+        )}
+
         <form className="chat-compose" onSubmit={send}>
           {/*
             * A textarea, not an input (issue 2).
@@ -655,7 +688,7 @@ export function Chat({ engineReady, conversationId }: {
               // Enter for itself. Sending here would eat the character.
               if (e.nativeEvent.isComposing) return;
               e.preventDefault();
-              if (draft.trim() && !busy) send(e);
+              if (draft.trim() && !busy && !elsewhere) send(e);
             }}
           />
           {busy ? (
@@ -664,7 +697,7 @@ export function Chat({ engineReady, conversationId }: {
             </button>
           ) : (
             <button className="clp-btn clp-btn--primary clp-btn--md" type="submit"
-              disabled={!draft.trim() || !engineReady || link !== 'open'}
+              disabled={!draft.trim() || !engineReady || link !== 'open' || elsewhere !== null}
             >
               {link === 'signed-out' ? 'Signed out' : link === 'reconnecting' ? 'Reconnecting' : 'Send'}
             </button>
