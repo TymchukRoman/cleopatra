@@ -599,6 +599,27 @@ export function templateReferences(text: string): string[] {
   return out;
 }
 
+/**
+ * A {{ … }} that starts like a reference and is not one — "nodes.re-ad.output",
+ * "inputs.My Name" (measured on qwen3, 2026-09-26). It is not a reference, so
+ * nothing else looks at it, and a run prints the braces. Braces that are not
+ * trying to read anything are left alone.
+ */
+const ATTEMPT = /\{\{\s*((?:nodes|inputs|run|workflow|now)\b[^{}]*?)\s*\}\}/g;
+const WHOLE_REFERENCE = new RegExp(`^${REFERENCE.source}$`);
+
+export function malformedReferences(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(new RegExp(ATTEMPT.source, 'g'))) {
+    if (WHOLE_REFERENCE.test(m[0])) continue;
+    const ref = m[1]!.trim();
+    if (!out.includes(ref)) out.push(ref);
+  }
+  return out;
+}
+
+const malformedMessage = (ref: string): string => `"{{ ${ref} }}" is not something a template can read. Write it like {{ nodes.read.output }}.`;
+
 export function hasTemplates(text: string): boolean {
   return references().test(text);
 }
@@ -657,6 +678,7 @@ export function referenceProblems(w: Workflow): Problem[] {
 
   for (const node of w.nodes) {
     for (const { field, text } of templatedFields(node)) {
+      for (const ref of malformedReferences(text)) problems.push(problem(node.id, field, malformedMessage(ref)));
       for (const ref of templateReferences(text)) {
         const parts = ref.split('.');
         const quoted = `"{{ ${ref} }}"`;
@@ -745,7 +767,7 @@ export function referenceProblems(w: Workflow): Problem[] {
  */
 function resultProblems(w: Workflow, nodes: Map<string, Node>, inputs: Set<string>, enclosing: Map<string, string>): Problem[] {
   if (w.result === undefined) return [];
-  const problems: Problem[] = [];
+  const problems: Problem[] = malformedReferences(w.result).map((ref) => problem(null, 'result', malformedMessage(ref)));
   for (const ref of templateReferences(w.result)) {
     const parts = ref.split('.');
     const quoted = `"{{ ${ref} }}"`;

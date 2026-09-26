@@ -75,3 +75,29 @@ describe('what a workflow hands back', () => {
     expect(referenceProblems({ ...w, result: '{{ nodes.loop.outputs }}' }).filter((p) => p.field === 'result')).toEqual([]);
   });
 });
+
+describe('a template that tries to read something and cannot (measured on qwen3, 2026-09-26)', () => {
+  // The author mended the id extract-songs to extract_songs, and the result
+  // still said {{ nodes.extract-songs.output }}: not a reference at all, so
+  // nothing flagged it, and `cleo run` printed the braces.
+  it('is a problem on the field, in a node or in the result', () => {
+    const w = Workflow.parse({
+      name: 'pc-health', description: 'x', inputs: [],
+      nodes: [start, shell('read'), { id: 'say', kind: 'notify', label: 'Say', position: { x: 0, y: 0 }, params: { text: 'Got {{ nodes.re-ad.output }}' } }],
+      edges: [edge('start', 'read'), edge('read', 'say')],
+      result: '{{ inputs.My Name }}',
+    });
+    const found = referenceProblems(w);
+    expect(found.find((p) => p.node === 'say')?.message).toBe('"{{ nodes.re-ad.output }}" is not something a template can read. Write it like {{ nodes.read.output }}.');
+    expect(found.find((p) => p.field === 'result')?.message).toMatch(/inputs\.My Name/);
+  });
+
+  it('leaves braces alone that are not trying to read anything', () => {
+    const w = Workflow.parse({
+      name: 'pc-health', description: 'x', inputs: [],
+      nodes: [start, shell('read'), { id: 'say', kind: 'notify', label: 'Say', position: { x: 0, y: 0 }, params: { text: 'Literal {{ like this }} and {{ nodes.read.output }}' } }],
+      edges: [edge('start', 'read'), edge('read', 'say')],
+    });
+    expect(referenceProblems(w)).toEqual([]);
+  });
+});

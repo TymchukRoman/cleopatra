@@ -47,6 +47,11 @@ describe('normalising a draft', () => {
     expect(v.problems).toEqual([]);
   });
 
+  it('rewrites the result as well (measured: the result kept nodes.extract-songs)', () => {
+    const withResult = normalizeDraft({ ...structuredClone(drafted), result: 'Songs: {{ nodes.Top-Ten.output }}' }) as { result: string };
+    expect(withResult.result).toBe('Songs: {{ nodes.top_ten.output }}');
+  });
+
   it('keeps two ids that slug alike apart', () => {
     const two = normalizeDraft({ name: 'x-y', description: 'x', nodes: [
       { id: 'start', kind: 'start', label: 'Start', params: { trigger: { kind: 'manual' } } },

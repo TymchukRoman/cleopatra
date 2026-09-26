@@ -130,6 +130,7 @@ export function normalizeDraft(raw: unknown, opts: { name?: string } = {}): unkn
     n['params'] = params;
   }
 
+  if (typeof out['result'] === 'string') out['result'] = rewriteTemplates(out['result'], ids);
   if (!hasPlaces(nodes)) layOut(nodes, edges);
   out['nodes'] = nodes;
   out['edges'] = edges;
