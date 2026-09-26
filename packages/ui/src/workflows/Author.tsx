@@ -24,8 +24,30 @@ export function DraftComposer({ mode, name, spec, onReady, onClose }: {
   const [draft, setDraft] = useState<DraftView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // A draft made while this box was closed or the screen was elsewhere
+  // (review, 2026-09-26): picked up if still going, offered if ready.
+  const [waiting, setWaiting] = useState<DraftView | null>(null);
   const ready = useRef(onReady); ready.current = onReady;
   const working = draft?.status === 'working';
+
+  useEffect(() => {
+    let alive = true;
+    void api.drafts.latest(mode === 'change' ? name : undefined).then(({ draft: found }) => {
+      if (!alive || !found) return;
+      if (found.status === 'working') setDraft(found);
+      else if (found.status === 'ready') setWaiting(found);
+    }, () => {});
+    return () => { alive = false; };
+  }, [mode, name]);
+
+  async function openWaiting(): Promise<void> {
+    if (!waiting) return;
+    try {
+      const { draft: taken } = await api.drafts.get(waiting.id);
+      setWaiting(null);
+      ready.current(taken);
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); setWaiting(null); }
+  }
 
   // Look again while it is being made; a minute or three on the local model.
   useEffect(() => {
@@ -98,6 +120,13 @@ export function DraftComposer({ mode, name, spec, onReady, onClose }: {
           </>
         )}
       </div>
+      {waiting && (
+        <div className="wf-author__acts" role="status">
+          <span className="clp-field__hint">A draft you asked for ("{waiting.prompt.slice(0, 80)}{waiting.prompt.length > 80 ? '…' : ''}") is ready.</span>
+          <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" onClick={() => void openWaiting()}>Open it</button>
+          <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" onClick={() => { void api.drafts.get(waiting.id).catch(() => {}); setWaiting(null); }}>Dismiss</button>
+        </div>
+      )}
       {error && <p className="clp-field__error" role="alert">{error}</p>}
     </div>
   );

@@ -2164,6 +2164,13 @@ ${text}
 
     app.post('/api/tasks/:id/stop', async (req, reply) => {
       const { id } = req.params as { id: string };
+      // A card's Stop carries the task id of what it narrates; a draft and a
+      // workflow run are stopped by their own books (review, 2026-09-26).
+      if (id.startsWith('workflow-draft:')) {
+        if (!workflowDrafts.stop(id.slice('workflow-draft:'.length))) return reply.code(409).send({ error: 'That draft is not being made.' });
+        return { ok: true };
+      }
+      if (id.startsWith('workflow-run:') && workflowEngine.stop(id.slice('workflow-run:'.length))) return { ok: true };
       if (!agent.stop(id)) return reply.code(409).send({ error: 'That task is not running.' });
       return { ok: true };
     });

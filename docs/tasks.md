@@ -55,6 +55,8 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 332 | A `{{ … }}` that tries to read and cannot passed every check and printed its braces | bug | done | D-149 |
 | 333 | Change a workflow from chat through the author | feature | open | D-151, not built in the first version |
 | 334 | `cleo workflow draft "<prompt>"` from a terminal | feature | open | D-151, not built in the first version |
+| 335 | Stop on a workflow run’s card on Home answered 409 | bug | done | D-149; routed by task id prefix |
+| 336 | Each Claude round of the workflow author is kept as an episode that `recall` returns | bug | open | D-151; a turn flag not to remember, when Claude is signed in to test it |
 
 ## Removed — 2026-09-25 (D-148)
 

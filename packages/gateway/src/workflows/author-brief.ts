@@ -89,6 +89,15 @@ export function changeRequest(prompt: string, current: unknown): string {
   return `The workflow as it is now:\n${JSON.stringify(current)}\n\nWhat the owner wants changed:\n${prompt}`;
 }
 
-export function repairRequest(previous: unknown, problems: string[]): string {
-  return `Your workflow:\n${JSON.stringify(previous)}\n\nIt has these problems:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nFix every one and answer with the whole JSON object again, in the same shape.`;
+export function repairRequest(previous: unknown, problems: string[], carry: { endpoints?: { name: string; url: string }[]; assumptions?: string[] } = {}): string {
+  // The model remembers nothing between rounds; what it settled is repeated.
+  const endpoints = carry.endpoints ?? [];
+  const assumptions = carry.assumptions ?? [];
+  return [
+    `Your workflow:\n${JSON.stringify(previous)}`,
+    `It has these problems:\n${problems.map((p) => `- ${p}`).join('\n')}`,
+    ...(endpoints.length ? [`The endpoints you proposed (keep them in "endpoints" while a node uses them):\n${endpoints.map((e) => `- ${e.name}: GET ${e.url}`).join('\n')}`] : []),
+    ...(assumptions.length ? [`What you assumed (keep it in "assumptions"):\n${assumptions.map((a) => `- ${a}`).join('\n')}`] : []),
+    'Fix every one and answer with the whole JSON object again, in the same shape.',
+  ].join('\n\n');
 }

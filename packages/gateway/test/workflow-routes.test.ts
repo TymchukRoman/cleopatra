@@ -123,6 +123,24 @@ describe('a saved workflow that no longer validates (workflow author, 2026-09-26
   });
 });
 
+describe('stopping a run from its card on Home (review, 2026-09-26)', () => {
+  // The card's Stop posts to /api/tasks/<its task id>/stop, and a workflow
+  // run's task id is workflow-run:<id>: the agent did not know it, so it 409'd.
+  it('stops the run', async () => {
+    const waiting = { ...spec(), nodes: [spec().nodes[0], { id: 'hold', kind: 'wait', label: 'Hold', position: { x: 0, y: 0 }, params: { seconds: 60 } }], edges: [{ from: 'start', port: 'out', to: 'hold' }] };
+    expect((await session('PUT', '/api/workflows/demo', { spec: waiting })).status).toBe(200);
+    const { run } = await (await session('POST', '/api/workflows/demo/run', { args: {} })).json() as { run: { id: string } };
+    const stop = await session('POST', `/api/tasks/workflow-run:${run.id}/stop`, {});
+    expect(stop.status).toBe(200);
+    for (let i = 0; i < 50; i++) {
+      const got = await (await session('GET', `/api/workflow-runs/${run.id}`)).json() as { run: { status: string } };
+      if (got.run.status !== 'running') { expect(got.run.status).toBe('stopped'); return; }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('still running');
+  });
+});
+
 describe('the operator token on the wire', () => {
   it('is honoured on workflow routes from loopback without a cookie or an origin', async () => {
     expect((await operator('GET', '/api/workflows')).status).toBe(200);

@@ -193,41 +193,89 @@ export class WorkflowAuthor {
     if (!model) throw new NoModelReady();
     const current = req.current === undefined ? null : WorkflowSchema.safeParse(req.current);
     const keepName = req.current !== undefined ? (req.current as { name?: unknown }).name : undefined;
+    const positions = placesOf(req.current);
     const system = authorBrief(this.context(), req.current === undefined ? 'create' : 'change');
-    let user = req.current === undefined ? createRequest(req.prompt) : changeRequest(req.prompt, req.current);
+    const ask = req.current === undefined ? createRequest(req.prompt) : changeRequest(req.prompt, req.current);
+    let user = ask;
     const step = (text: string): void => { req.onStep?.(text); };
+    // What differs from the workflow being changed, whenever the draft can be
+    // read — also when it still has problems, since the canvas will show it.
+    const changesTo = (workflow: unknown): string[] => {
+      if (!current?.success) return [];
+      const parsed = WorkflowSchema.safeParse(workflow);
+      return parsed.success ? describeChanges(current.data, parsed.data, this.deps.triggerText) : [];
+    };
+    const lines = (problems: Problem[]): string[] => problems.map((p) => `${p.node ? `${p.node}${p.field ? ` · ${p.field}` : ''}: ` : ''}${p.message}`);
 
+    // What earlier rounds settled, carried forward: the model forgets between
+    // rounds (review, 2026-09-26), and an endpoint it proposed in the first
+    // would otherwise vanish when a repair answer leaves it out.
+    let proposals: ProposedEndpoint[] = [];
+    let assumptions: string[] = [];
     let last = null as DraftResult | null;
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       if (req.signal.aborted) throw new DraftStopped();
       step(round === 1
         ? `Asking ${model.engine === 'claude' ? 'Claude' : 'the local model'}`
         : `Fixing ${last?.problems.length ?? 0} problem${last?.problems.length === 1 ? '' : 's'} (round ${round} of ${MAX_ROUNDS})`);
-      const text = await model.ask({ system, user, signal: req.signal });
+      let text: string;
+      try {
+        text = await model.ask({ system, user, signal: req.signal });
+      } catch (err) {
+        if (req.signal.aborted) throw new DraftStopped();
+        // A later round that fails hands back what the earlier one made.
+        if (!last?.workflow) throw err;
+        const reason = err instanceof Error ? err.message : String(err);
+        return { ...last, rounds: round, problems: [...last.problems, { node: null, field: null, message: `The model did not answer round ${round}: ${reason}` }] };
+      }
       if (req.signal.aborted) throw new DraftStopped();
 
       const answer = readAnswer(text);
       if (!answer) {
-        last = { ok: false, workflow: last?.workflow ?? null, problems: [{ node: null, field: null, message: 'The answer was not one JSON object.' }], assumptions: [], endpoints: [], changes: [], rounds: round, engine: model.engine };
-        user = `${req.current === undefined ? createRequest(req.prompt) : changeRequest(req.prompt, req.current)}\n\nYour last answer was not one JSON object. Answer with one JSON object and nothing else.`;
+        const notJson: Problem = { node: null, field: null, message: 'The last answer was not one JSON object.' };
+        last = last?.workflow
+          ? { ...last, rounds: round, problems: [...last.problems.filter((p) => p.message !== notJson.message), notJson] }
+          : { ok: false, workflow: null, problems: [notJson], assumptions, endpoints: proposals, changes: [], rounds: round, engine: model.engine };
+        user = last.workflow
+          ? `${repairRequest(last.workflow, lines(last.problems.filter((p) => p !== notJson)), { endpoints: proposals, assumptions })}\n\nAnswer with one JSON object and nothing else.`
+          : `${ask}\n\nYour last answer was not one JSON object. Answer with one JSON object and nothing else.`;
         continue;
       }
 
       step('Checking it');
-      let workflow = normalizeDraft(answer.workflow, typeof keepName === 'string' ? { name: keepName } : {});
+      let workflow = normalizeDraft(answer.workflow, {
+        ...(typeof keepName === 'string' ? { name: keepName } : {}),
+        ...(positions ? { positions } : {}),
+      });
       if (req.current === undefined) workflow = this.freeName(workflow);
-      const endpoints = this.vet(answer.endpoints, workflow);
-      workflow = this.trimToEndpoints(workflow, endpoints.kept);
-      const checked = this.deps.book.check(workflow, { endpoints: endpoints.kept.map((e) => e.name) });
-      const problems = [...endpoints.problems, ...(checked.ok ? [] : checked.problems)];
+      // This answer's proposals first, then what earlier rounds proposed.
+      const vetted = this.vet([...answer.endpoints, ...proposals], workflow);
+      proposals = vetted.kept;
+      assumptions = [...new Set([...assumptions, ...answer.assumptions])].slice(0, 12);
+      workflow = this.trimToEndpoints(workflow, proposals);
+      const checked = this.deps.book.check(workflow, { endpoints: proposals.map((e) => e.name) });
+      const problems = [...vetted.problems, ...(checked.ok ? [] : checked.problems)];
 
       if (problems.length === 0 && checked.ok) {
-        const changes = current?.success ? describeChanges(current.data, checked.workflow, this.deps.triggerText) : [];
-        return { ok: true, workflow: checked.workflow, problems: [], assumptions: answer.assumptions, endpoints: endpoints.kept, changes, rounds: round, engine: model.engine };
+        return { ok: true, workflow: checked.workflow, problems: [], assumptions, endpoints: proposals, changes: changesTo(checked.workflow), rounds: round, engine: model.engine };
       }
-      last = { ok: false, workflow, problems, assumptions: answer.assumptions, endpoints: endpoints.kept, changes: [], rounds: round, engine: model.engine };
-      user = repairRequest(workflow, problems.map((p) => `${p.node ? `${p.node}${p.field ? ` · ${p.field}` : ''}: ` : ''}${p.message}`));
+      last = { ok: false, workflow, problems, assumptions, endpoints: proposals, changes: changesTo(workflow), rounds: round, engine: model.engine };
+      user = repairRequest(workflow, lines(problems), { endpoints: proposals, assumptions });
     }
     return last!;
   }
+}
+
+/** Where the owner put each node of the workflow being changed, by id; null for a new one. */
+function placesOf(current: unknown): Map<string, { x: number; y: number }> | null {
+  const nodes = (current as { nodes?: unknown } | undefined)?.nodes;
+  if (!Array.isArray(nodes)) return null;
+  const out = new Map<string, { x: number; y: number }>();
+  for (const n of nodes) {
+    const node = n as { id?: unknown; position?: { x?: unknown; y?: unknown } };
+    if (typeof node.id === 'string' && typeof node.position?.x === 'number' && typeof node.position.y === 'number') {
+      out.set(node.id, { x: node.position.x, y: node.position.y });
+    }
+  }
+  return out.size > 0 ? out : null;
 }

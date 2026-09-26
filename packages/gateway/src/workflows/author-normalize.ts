@@ -54,6 +54,22 @@ function mapRef(value: unknown, ids: Map<string, string>): unknown {
   return typeof value === 'string' ? ids.get(value) ?? value : value;
 }
 
+function placed(n: Json): boolean {
+  const p = n['position'];
+  return isObject(p) && typeof p['x'] === 'number' && typeof p['y'] === 'number' && Number.isFinite(p['x']) && Number.isFinite(p['y']);
+}
+
+/** New nodes by depth, below everything already placed, so nothing the owner arranged moves. */
+function placeNew(nodes: Json[], edges: Json[], kept: Json[]): void {
+  const depth = depths(nodes, edges);
+  let y = Math.max(...kept.map((n) => (n['position'] as { y: number }).y));
+  for (const n of nodes) {
+    if (placed(n)) continue;
+    y += ROW;
+    n['position'] = { x: Math.min(depth.get(String(n['id'])) ?? 0, nodes.length) * COLUMN, y };
+  }
+}
+
 function hasPlaces(nodes: Json[]): boolean {
   const spots = new Set<string>();
   for (const n of nodes) {
@@ -64,8 +80,8 @@ function hasPlaces(nodes: Json[]): boolean {
   return spots.size === nodes.length;
 }
 
-/** Left to right by the longest way from the first node; the rest of a column stacks down. */
-function layOut(nodes: Json[], edges: Json[]): void {
+/** How far each node is from the first, by the longest way. */
+function depths(nodes: Json[], edges: Json[]): Map<string, number> {
   const ids = nodes.map((n) => String(n['id']));
   const depth = new Map<string, number>(ids.map((id) => [id, 0]));
   for (let pass = 0; pass < ids.length; pass++) {
@@ -77,9 +93,15 @@ function layOut(nodes: Json[], edges: Json[]): void {
     }
     if (!moved) break;
   }
+  return depth;
+}
+
+/** Left to right by the longest way from the first node; the rest of a column stacks down. */
+function layOut(nodes: Json[], edges: Json[]): void {
+  const depth = depths(nodes, edges);
   const rows = new Map<number, number>();
   for (const n of nodes) {
-    const d = Math.min(depth.get(String(n['id'])) ?? 0, ids.length);
+    const d = Math.min(depth.get(String(n['id'])) ?? 0, nodes.length);
     const row = rows.get(d) ?? 0;
     rows.set(d, row + 1);
     n['position'] = { x: d * COLUMN, y: row * ROW };
@@ -93,7 +115,7 @@ function layOut(nodes: Json[], edges: Json[]): void {
  * when the model placed them all in one spot or not at all. Anything that
  * is not shaped like a workflow is returned as it came, for the check to name.
  */
-export function normalizeDraft(raw: unknown, opts: { name?: string } = {}): unknown {
+export function normalizeDraft(raw: unknown, opts: { name?: string; positions?: ReadonlyMap<string, { x: number; y: number }> } = {}): unknown {
   if (!isObject(raw) || !Array.isArray(raw['nodes'])) return raw;
   const out: Json = { ...raw };
   if (opts.name !== undefined) out['name'] = opts.name;
@@ -131,7 +153,19 @@ export function normalizeDraft(raw: unknown, opts: { name?: string } = {}): unkn
   }
 
   if (typeof out['result'] === 'string') out['result'] = rewriteTemplates(out['result'], ids);
-  if (!hasPlaces(nodes)) layOut(nodes, edges);
+  // A change keeps where the owner put the nodes it did not move (review,
+  // 2026-09-26): one node without a place used to lay out the whole canvas.
+  if (opts.positions) {
+    for (const n of nodes) {
+      const was = opts.positions.get(String(n['id']));
+      if (was && !placed(n)) n['position'] = { ...was };
+    }
+  }
+  if (!hasPlaces(nodes)) {
+    const kept = nodes.filter(placed);
+    if (opts.positions && kept.length > 0 && hasPlaces(kept)) placeNew(nodes, edges, kept);
+    else layOut(nodes, edges);
+  }
   out['nodes'] = nodes;
   out['edges'] = edges;
   return out;

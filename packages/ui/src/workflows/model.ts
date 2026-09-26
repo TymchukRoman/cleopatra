@@ -217,3 +217,26 @@ export function draftWorkflow(result: { workflow: unknown; problems: { node: str
   const parsed = WorkflowSchema.safeParse(result.workflow);
   return { workflow: parsed.success ? parsed.data : null, problems };
 }
+
+/**
+ * What Save registers of the endpoints a draft proposed (review, 2026-09-26):
+ * those a node uses, less those already registered at the same address, which
+ * a Save that registered them and then failed on the workflow had left
+ * behind. The same name at another address is refused with a sentence.
+ */
+export function endpointsToRegister<E extends { name: string; url: string }>(
+  proposals: E[], registered: { name: string; url: string }[], nodes: Workflow['nodes'],
+): { add: E[]; problem: string | null } {
+  const same = (a: string, b: string): boolean => { try { return new URL(a).href === new URL(b).href; } catch { return a === b; } };
+  const used = new Set(nodes.flatMap((n) => (n.kind === 'http' ? [n.params.endpoint] : [])));
+  const add: E[] = [];
+  for (const p of proposals) {
+    if (!used.has(p.name)) continue;
+    const there = registered.find((r) => r.name === p.name);
+    if (!there) { add.push(p); continue; }
+    if (!same(there.url, p.url)) {
+      return { add: [], problem: `There is already an endpoint called "${p.name}" at ${there.url}. Point the node at it, or delete it on the Tools screen, then save again.` };
+    }
+  }
+  return { add, problem: null };
+}

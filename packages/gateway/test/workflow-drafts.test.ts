@@ -98,6 +98,22 @@ describe('a draft in the background', () => {
     expect(drafts.get(started.draft.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('No model is ready') });
   });
 
+  it('finds the latest draft for a screen, working or ready and not yet taken (review, 2026-09-26)', async () => {
+    // Leaving the Workflows screen while a draft was being made left it
+    // unreachable, and every new one was refused until it ended.
+    const a = held();
+    const drafts = new DraftBook({ author: a.author });
+    const started = drafts.start({ prompt: 'one' });
+    if (!('draft' in started)) throw new Error('busy');
+    expect(drafts.latest({ kind: 'create' })?.id).toBe(started.draft.id);
+    expect(drafts.latest({ kind: 'change', workflow: 'release-watch' })).toBeNull();
+    a.finish(result());
+    await settle();
+    expect(drafts.latest({ kind: 'create' })).toMatchObject({ id: started.draft.id, status: 'ready' });
+    drafts.get(started.draft.id, { take: true });
+    expect(drafts.latest({ kind: 'create' })).toBeNull();
+  });
+
   it('forgets a finished draft after thirty minutes, and keeps twenty at most', async () => {
     let now = 0;
     const drafts = new DraftBook({ author: { draft: async () => result() }, now: () => now });

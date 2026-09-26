@@ -57,6 +57,21 @@ describe('describing a workflow', () => {
   }, 120_000);
 });
 
+describe('a draft made while the screen was elsewhere (review, 2026-09-26)', () => {
+  it('is offered when the box opens again, and opens', async () => {
+    if (!available) return;
+    await page!.goto(`${preview!.url}/#/home`);
+    await page!.evaluate(async () => {
+      await fetch('/api/workflow-drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'top 10 songs, again' }) });
+    });
+    await page!.goto(`${preview!.url}/#/workflows`);
+    await page!.locator('button[aria-label="Describe a workflow"]').click();
+    await page!.getByRole('button', { name: 'Open it' }).click({ timeout: 15_000 });
+    await page!.waitForURL(/new\?draft=/, { timeout: 15_000 });
+    await expect.poll(() => page!.locator('.wf-node').count(), { timeout: 15_000 }).toBe(4);
+  }, 120_000);
+});
+
 describe('changing a workflow with a prompt', () => {
   it('changes the canvas as one undoable step, lists what changed, and saves only on Save', async () => {
     if (!available) return;

@@ -1258,6 +1258,8 @@ export const workflows = {
     start: (body: { prompt: string; name?: string; spec?: unknown }) =>
       json<{ draft: DraftView }>('/api/workflow-drafts', { method: 'POST', body: JSON.stringify(body) }),
     get: (id: string) => json<{ draft: DraftView }>(`/api/workflow-drafts/${encodeURIComponent(id)}`),
+    /** The newest for this screen still being made, or ready and not yet opened. */
+    latest: (workflow?: string) => json<{ draft: DraftView | null }>(`/api/workflow-drafts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`),
     stop: (id: string) => json<{ ok: true }>(`/api/workflow-drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   },
 };

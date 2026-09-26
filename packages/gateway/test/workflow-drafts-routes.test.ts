@@ -67,6 +67,24 @@ describe('drafting through the gateway', () => {
     expect(stored.version).toBe(1);
   });
 
+  it('the latest draft for a screen is found again, and the card on Home can stop one (review, 2026-09-26)', async () => {
+    // A model that never answers, so the draft is still being made.
+    await gateway!.stop();
+    gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true, noSchedule: true,
+      authorModel: () => ({ engine: 'local', ask: ({ signal }) => new Promise<string>((_r, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })) }) });
+    base = gateway.baseUrl();
+    const signIn = await fetch(`${base}/api/session`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ password: 'correct-horse-battery' }) });
+    cookie = signIn.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    const { draft } = await (await session('POST', '/api/workflow-drafts', { prompt: 'top 10 songs' })).json() as { draft: { id: string } };
+    const found = await (await session('GET', '/api/workflow-drafts?kind=create')).json() as { draft: { id: string; status: string } | null };
+    expect(found.draft).toMatchObject({ id: draft.id, status: 'working' });
+    expect((await (await session('GET', '/api/workflow-drafts?workflow=other')).json() as { draft: unknown }).draft).toBeNull();
+    const stop = await session('POST', `/api/tasks/workflow-draft:${draft.id}/stop`, {});
+    expect(stop.status).toBe(200);
+    await until(draft.id);
+    expect((await (await session('GET', `/api/workflow-drafts/${draft.id}`)).json() as { draft: { status: string } }).draft.status).toBe('stopped');
+  });
+
   it('refuses an empty prompt, an unknown workflow and an unknown draft with sentences', async () => {
     expect((await session('POST', '/api/workflow-drafts', { prompt: '  ' })).status).toBe(400);
     expect((await session('POST', '/api/workflow-drafts', { prompt: 'x', name: 'ghost' })).status).toBe(404);

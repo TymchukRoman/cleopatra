@@ -88,3 +88,24 @@ describe('problems said twice', () => {
     expect(out.byNode['fetch']).toEqual(['No endpoint.']);
   });
 });
+
+describe('what Save registers (review, 2026-09-26)', () => {
+  // A Save that registered the endpoint and then failed on the workflow left
+  // every later Save refused: "There is already an endpoint called x".
+  const apple = { name: 'apple-top-songs', url: 'https://rss.marketingtools.apple.com/api/v2/us/music/most-played/10/songs.json', description: 'Top songs' };
+  const uses = (endpoint: string) => [{ id: 'fetch', kind: 'http', params: { endpoint } }] as never;
+
+  it('registers a proposal a node uses, and skips one already registered at the same address', async () => {
+    const { endpointsToRegister } = await import('../src/workflows/model.js');
+    expect(endpointsToRegister([apple], [], uses('apple-top-songs'))).toEqual({ add: [apple], problem: null });
+    expect(endpointsToRegister([apple], [{ name: 'apple-top-songs', url: apple.url }], uses('apple-top-songs'))).toEqual({ add: [], problem: null });
+    expect(endpointsToRegister([apple], [], uses('something-else'))).toEqual({ add: [], problem: null });
+  });
+
+  it('refuses a name registered at another address, saying which', async () => {
+    const { endpointsToRegister } = await import('../src/workflows/model.js');
+    const out = endpointsToRegister([apple], [{ name: 'apple-top-songs', url: 'https://example.com/other.json' }], uses('apple-top-songs'));
+    expect(out.add).toEqual([]);
+    expect(out.problem).toContain('https://example.com/other.json');
+  });
+});

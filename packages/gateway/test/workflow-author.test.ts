@@ -141,6 +141,69 @@ describe('making a workflow from a prompt', () => {
   });
 });
 
+describe('found by the review (2026-09-26)', () => {
+  it('keeps an endpoint it proposed in round one when a repair answer leaves it out, and reminds the model of it', async () => {
+    const broken = { ...charts, nodes: charts.nodes.map((n) => (n.id === 'lines' ? { ...n, params: { ...n.params, from: 'nowhere' } } : n)) };
+    const model = scripted([answer(broken), answer(charts, { endpoints: [], assumptions: [] })]);
+    const out = await author(model).draft({ prompt: 'top 10', signal: signal() });
+    expect(out.ok).toBe(true);
+    expect(out.endpoints).toEqual([apple]);
+    expect(out.assumptions).toEqual(['The US chart', 'Every day at 09:00']);
+    expect(model.asked[1]!.user).toContain(apple.url);
+  });
+
+  it('a later round that fails to answer hands back the earlier draft, saying so', async () => {
+    const broken = { ...charts, nodes: charts.nodes.map((n) => (n.id === 'lines' ? { ...n, params: { ...n.params, from: 'nowhere' } } : n)) };
+    let asked = 0;
+    const model: AuthorModel = { engine: 'local', async ask() { asked += 1; if (asked === 1) return answer(broken); throw new Error('The operation was aborted due to timeout'); } };
+    const out = await author(model).draft({ prompt: 'top 10', signal: signal() });
+    expect(out.ok).toBe(false);
+    expect((out.workflow as { name: string }).name).toBe('top-songs');
+    expect(out.endpoints).toEqual([apple]);
+    expect(out.problems.map((p) => p.message).join(' ')).toMatch(/nowhere/);
+    expect(out.problems.map((p) => p.message).join(' ')).toMatch(/did not answer round 2.*timeout/);
+  });
+
+  it('an answer that is not JSON in a later round keeps the draft and its real problems', async () => {
+    const noSource = { ...charts, nodes: charts.nodes.map((n) => (n.id === 'fetch-charts' ? { ...n, params: { endpoint: 'made-up', saveAs: 'text' } } : n)) };
+    const out = await author(scripted([answer(noSource, { endpoints: [] }), answer(noSource, { endpoints: [] }), 'no json at all'])).draft({ prompt: 'x', signal: signal() });
+    expect(out.rounds).toBe(3);
+    expect((out.workflow as { name?: string }).name).toBe('top-songs');
+    expect(out.problems.map((p) => p.message)).toContain('There is no endpoint called "made-up". Register it on the Tools screen first.');
+  });
+
+  it('a change that still has problems says what it changed, since the canvas shows it', async () => {
+    const saved = book.save({ ...charts, name: 'release-watch', nodes: [{ ...start, position: { x: 0, y: 0 } }], edges: [] }, 'ui');
+    if (!saved.ok) throw new Error('save');
+    const weeklyBroken = { ...charts, name: 'release-watch', nodes: [{ ...start, params: { trigger: { kind: 'schedule', expression: '0 9 * * 1' } } },
+      { id: 'send', kind: 'notify', label: 'Send it', params: { text: '{{ nodes.nowhere.output }}' } }], edges: [{ from: 'start', to: 'send' }] };
+    const out = await author(scripted([answer(weeklyBroken, { endpoints: [] }), answer(weeklyBroken, { endpoints: [] }), answer(weeklyBroken, { endpoints: [] })]))
+      .draft({ prompt: 'weekly, and tell me', current: saved.workflow, signal: signal() });
+    expect(out.ok).toBe(false);
+    expect(out.changes).toContain('Runs every Monday at 09:00, not every day at 09:00.');
+    expect(out.changes).toContain('Added "Send it" (notify).');
+  });
+
+  it('a change keeps where the owner put the nodes it did not move, and places a new one clear of them', async () => {
+    const current = { ...charts, name: 'release-watch', nodes: [
+      { ...start, position: { x: 40, y: 400 } },
+      { id: 'wait', kind: 'wait', label: 'Wait', position: { x: 700, y: 90 }, params: { seconds: 1 } },
+    ], edges: [{ from: 'start', port: 'out', to: 'wait' }] };
+    const saved = book.save(current, 'ui');
+    if (!saved.ok) throw new Error(saved.problems.map((p) => p.message).join(' '));
+    const unplaced = { ...current, nodes: [
+      { id: 'start', kind: 'start', label: 'Start', params: start.params },
+      { id: 'wait', kind: 'wait', label: 'Wait', params: { seconds: 1 } },
+      { id: 'tell', kind: 'notify', label: 'Tell me', params: { text: 'done' } },
+    ], edges: [{ from: 'start', to: 'wait' }, { from: 'wait', to: 'tell' }] };
+    const out = await author(scripted([answer(unplaced, { endpoints: [] })])).draft({ prompt: 'tell me after', current: saved.workflow, signal: signal() });
+    const at = Object.fromEntries((out.workflow as { nodes: { id: string; position: { x: number; y: number } }[] }).nodes.map((n) => [n.id, n.position]));
+    expect(at['start']).toEqual({ x: 40, y: 400 });
+    expect(at['wait']).toEqual({ x: 700, y: 90 });
+    expect(at['tell']!.y).toBeGreaterThan(400);
+  });
+});
+
 describe('changing a workflow from a prompt', () => {
   it('keeps the name, and lists what changed from a comparison, not from the model', async () => {
     const saved = book.save({ ...charts, name: 'release-watch', nodes: [{ ...start, position: { x: 0, y: 0 } }], edges: [] }, 'ui');

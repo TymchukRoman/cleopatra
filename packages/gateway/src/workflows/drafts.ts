@@ -39,7 +39,8 @@ const KEEP = 20;
 const KEEP_MS = 30 * 60_000;
 export const MAX_PROMPT = 2_000;
 
-interface Entry { view: DraftView; controller: AbortController; at: number }
+/** `taken`: a ready draft the screen has fetched, so it is not offered again. */
+interface Entry { view: DraftView; controller: AbortController; at: number; taken: boolean }
 
 export class DraftBook {
   private readonly drafts = new Map<string, Entry>();
@@ -67,7 +68,7 @@ export class DraftBook {
       id, status: 'working', kind, workflow: name, prompt: req.prompt, steps: [],
       startedAt: new Date(this.now()).toISOString(), endedAt: null, result: null, error: null,
     };
-    const entry: Entry = { view, controller: new AbortController(), at: this.now() };
+    const entry: Entry = { view, controller: new AbortController(), at: this.now(), taken: false };
     this.drafts.set(id, entry);
     const card = this.deps.activities?.start({
       kind: 'workflow', label: kind === 'change' ? `Changing ${name ?? 'a workflow'} from a prompt` : 'Drafting a workflow from a prompt',
@@ -100,10 +101,28 @@ export class DraftBook {
     }
   }
 
-  get(id: string): DraftView | null {
+  get(id: string, opts: { take?: boolean } = {}): DraftView | null {
     this.prune();
     const e = this.drafts.get(id);
-    return e ? { ...e.view, steps: [...e.view.steps] } : null;
+    if (!e) return null;
+    if (opts.take && e.view.status === 'ready') e.taken = true;
+    return { ...e.view, steps: [...e.view.steps] };
+  }
+
+  /**
+   * The draft a screen should pick up again (review, 2026-09-26): the newest
+   * for that screen that is still being made, or ready and not yet taken.
+   * Leaving the Workflows screen mid-draft lost it, and every new one was
+   * refused until it ended.
+   */
+  latest(which: { kind: 'create' } | { kind: 'change'; workflow: string }): DraftView | null {
+    this.prune();
+    for (const e of [...this.drafts.values()].reverse()) {
+      if (e.view.kind !== which.kind) continue;
+      if (which.kind === 'change' && e.view.workflow !== which.workflow) continue;
+      if (e.view.status === 'working' || (e.view.status === 'ready' && !e.taken)) return { ...e.view, steps: [...e.view.steps] };
+    }
+    return null;
   }
 
   stop(id: string): boolean {
@@ -137,8 +156,14 @@ export function registerDraftRoutes(app: FastifyInstance, deps: { drafts: DraftB
     return reply.code(202).send({ draft: started.draft });
   });
 
+  app.get('/api/workflow-drafts', async (req) => {
+    const q = req.query as { workflow?: string };
+    return { draft: deps.drafts.latest(q.workflow ? { kind: 'change', workflow: q.workflow } : { kind: 'create' }) };
+  });
+
   app.get('/api/workflow-drafts/:id', async (req, reply) => {
-    const draft = deps.drafts.get((req.params as { id: string }).id);
+    // A ready draft fetched by id has been taken: it is not offered again.
+    const draft = deps.drafts.get((req.params as { id: string }).id, { take: true });
     if (!draft) return reply.code(404).send({ error: 'No draft by that id; drafts are kept for thirty minutes.' });
     return { draft };
   });

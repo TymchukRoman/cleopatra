@@ -15,7 +15,7 @@ import { Outline } from '../workflows/Outline.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 import { RunsDrawer } from '../workflows/RunsDrawer.js';
 import { HistoryDrawer, type VersionView } from '../workflows/HistoryDrawer.js';
-import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, draftWorkflow, type History, type HistoryAction } from '../workflows/model.js';
+import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, draftWorkflow, endpointsToRegister, type History, type HistoryAction } from '../workflows/model.js';
 import { DraftComposer, DraftedNote } from '../workflows/Author.js';
 
 /**
@@ -146,6 +146,13 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   const [showHistory, setShowHistory] = useState(false);
   // What the workflow author drafted (D-151), and whether its box is open.
   const [drafted, setDrafted] = useState<DraftView | null>(null);
+  // The endpoints drafts proposed, kept apart from the note: dismissing the
+  // note must not lose what Save is to register (review, 2026-09-26).
+  const [proposals, setProposals] = useState<NonNullable<DraftView['result']>['endpoints']>([]);
+  const propose = (d: DraftView): void => {
+    const add = d.result?.endpoints ?? [];
+    setProposals((ps) => [...add, ...ps.filter((p) => !add.some((a) => a.name === p.name))]);
+  };
   const [composing, setComposing] = useState(false);
   const draftId = query.get('draft');
   const [versions, setVersions] = useState<VersionView[]>([]);
@@ -252,6 +259,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
       if (d.status !== 'ready') { setNote(d.error ?? 'That draft is not ready.'); return; }
       const { workflow } = draftWorkflow(d.result);
       setDrafted(d);
+      propose(d);
       if (workflow) dispatchHist({ type: 'reset', value: workflow });
       else setNote('The draft did not come out as a workflow the canvas can show; what went wrong is listed below.');
     }, (err: unknown) => { if (alive) setNote(err instanceof Error ? err.message : String(err)); });
@@ -274,12 +282,13 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   const node = selected ? draft.nodes.find((n) => n.id === selected) ?? null : null;
   // Endpoints a draft proposes: offered in the node panel now, registered by Save.
   const registered = catalog.data.endpoints;
-  const proposed = (drafted?.result?.endpoints ?? []).filter((e) => !registered.includes(e.name));
+  const proposed = proposals.filter((e) => !registered.includes(e.name));
 
   /** A change drafted from a prompt lands as one step the owner can undo. */
   function applyChange(d: DraftView): void {
     const { workflow } = draftWorkflow(d.result);
     setDrafted(d);
+    propose(d);
     setComposing(false);
     if (!workflow) { setNote('The draft did not come out as a workflow the canvas can show; what went wrong is listed below.'); return; }
     change(workflow);
@@ -314,13 +323,17 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     if (!draft) return;
     setSaving(true); setNote(null);
     try {
-      // What a draft proposed is registered first, and only what a node uses.
-      for (const e of proposed) {
-        if (!draft.nodes.some((n) => n.kind === 'http' && n.params.endpoint === e.name)) continue;
-        await endpointsApi.add({ name: e.name, url: e.url, method: 'GET', description: e.description });
+      // What a draft proposed is registered first, and only what a node uses;
+      // one a failed Save already registered at the same address is skipped.
+      if (proposals.length > 0) {
+        const plan = endpointsToRegister(proposals, (await endpointsApi.list()).endpoints, draft.nodes);
+        if (plan.problem) throw new Error(plan.problem);
+        for (const e of plan.add) await endpointsApi.add({ name: e.name, url: e.url, method: 'GET', description: e.description });
+        if (plan.add.length > 0) catalog.reload();
       }
       const out = await api.put(draft.name, draft, isNew);
       setDrafted(null);
+      setProposals([]);
       setServerProblems([]);
       const nodes = out.approvals.map((a) => a.payload.node ?? '?');
       setNote(nodes.length > 0 ? `Saved. ${nodes.length} step${nodes.length === 1 ? '' : 's'} need${nodes.length === 1 ? 's' : ''} your approval: ${nodes.join(', ')}.` : 'Saved.');

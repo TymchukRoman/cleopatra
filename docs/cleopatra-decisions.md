@@ -5418,6 +5418,19 @@ with no answer is asked again as a GET whose body is cancelled unread. A saved
 workflow that no longer validated could not be opened to be fixed: the
 refusal now carries its spec and the editor opens it with its problems marked.
 
+**Found by the branch review, and fixed.** A repair round forgot the endpoint
+and assumptions of the round before, since the model remembers nothing between
+rounds: they are carried and repeated to it. A Save that registered an
+endpoint and then failed on the workflow left every later Save refused: Save
+skips one already registered at the same address, and proposals no longer go
+when the note is dismissed. A change that still had problems said "Nothing
+changed" over a replaced canvas. A change laid out the whole canvas when one
+node had no place: it keeps the owner's positions and places only new nodes. A
+later round that failed threw away the earlier draft. A draft made while the
+box was closed was unreachable and blocked the next: the box picks it up, or
+offers it when ready, and the card's Stop reaches drafts (and, found on the
+way, workflow runs, whose Stop on Home had always answered 409).
+
 **Costs.** A draft on the local model is a minute or so; a second one waits for
 the first. The public sources in the brief are a list someone must keep true.
 A draft is only as good as the model, which is why nothing it writes is saved
