@@ -1221,6 +1221,7 @@ ${text}
     });
     // /run from Telegram or Discord: a workflow with no model in the way (round 3).
     if (workflowBook && workflowEngine) registerRunCommand(commands, { book: workflowBook, engine: workflowEngine });
+    telegram.useCommandMenu(() => commands.list());
 
     const lifecycleRef: { value: Lifecycle | null } = { value: null };
 

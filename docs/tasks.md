@@ -79,6 +79,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 356 | Make a new workflow from chat in the owner’s words, through the author | feature | done | D-151; build_workflow, host-work, tier 2 with Undo; create_workflow asked a local model for the whole spec |
 | 357 | Run a workflow from Telegram or Discord without a model, and get its result back there | feature | done | D-149; `/run`, answered at once, the result to the same chat; a step needing approval still parks |
 | 358 | A workflow run from chat answered "it is running" and its result went nowhere the owner would see from their phone | bug | done | D-149; run_workflow answers with the result within a minute, else it comes as a reply-kind message |
+| 359 | The slash commands were listed nowhere in Telegram | gap | done | Concerns §16; set as the bot’s command menu at start, an entry Telegram would refuse left out |
 
 ## Removed — 2026-09-25 (D-148)
 

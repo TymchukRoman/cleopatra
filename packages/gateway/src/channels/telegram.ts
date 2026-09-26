@@ -11,6 +11,18 @@ import { SerialTurns, answersAtOnce } from './serial-turns.js';
  * Telegram via long-polling — never webhook mode, which would need a public
  * endpoint that Concerns §6 forbids outright (D-13).
  */
+/**
+ * The slash commands as Telegram's command menu (round 3). Telegram refuses
+ * the whole list when one entry breaks its rules — a name of 1–32 lower-case
+ * letters, digits and underscores, a description of 1–256 characters — so an
+ * entry it would refuse is left out rather than costing the rest.
+ */
+export function commandMenu(list: { name: string; description: string }[]): { command: string; description: string }[] {
+  return list
+    .filter((c) => /^[a-z0-9_]{1,32}$/.test(c.name))
+    .map((c) => ({ command: c.name, description: (c.description.trim() || c.name).slice(0, 256) }));
+}
+
 export class TelegramAdapter implements ChannelAdapter {
   readonly id = 'telegram' as const;
   readonly label = 'Telegram';
@@ -58,6 +70,13 @@ export class TelegramAdapter implements ChannelAdapter {
 
   onDecision(handler: DecisionHandler): void {
     this.decide = handler;
+  }
+
+  private menu: () => { name: string; description: string }[] = () => [];
+
+  /** The commands to offer in Telegram's menu, set once the router exists. */
+  useCommandMenu(list: () => { name: string; description: string }[]): void {
+    this.menu = list;
   }
 
   async start(onMessage: (msg: InboundMessage) => Promise<void>): Promise<void> {
@@ -178,6 +197,8 @@ export class TelegramAdapter implements ChannelAdapter {
     });
 
     this.bot = bot;
+    // A convenience: a menu Telegram would not take leaves the commands working.
+    void bot.api.setMyCommands(commandMenu(this.menu())).catch(() => {});
     // start() resolves only when the bot stops, so it is deliberately not
     // awaited. It *rejects* on a revoked token (401) or a second poller (409),
     // which, unhandled, crashed the gateway on this boot and every boot after
