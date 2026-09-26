@@ -4699,6 +4699,11 @@ ${text}
      * A `HEAD`, and the status only. A response body is untrusted content
      * whoever serves it (D-49), and this is a check rather than a call: the
      * narrowest answer that settles the question.
+     *
+     * Some servers never answer a HEAD — the Apple chart feed the workflow
+     * author proposed (D-151) hangs on one and answers a GET at once — so a
+     * HEAD with no answer, or one refused as a method, is asked again as a
+     * GET whose body is cancelled unread. Still the status only.
      */
     app.post('/api/endpoints/try', async (req, reply) => {
       const body = req.body as { url?: unknown } | undefined;
@@ -4714,14 +4719,25 @@ ${text}
         return reply.code(400).send({ error: 'An endpoint is http or https.' });
       }
 
-      try {
-        const res = await fetch(parsed.toString(), {
-          method: 'HEAD',
+      const probe = async (method: 'HEAD' | 'GET', ms: number): Promise<Response> => {
+        const answer = await fetch(parsed.toString(), {
+          method,
           // Not followed (D-69): the owner is checking *this* address, and a
           // silent hop would report on a different one.
           redirect: 'manual',
-          signal: AbortSignal.timeout(8_000),
+          signal: AbortSignal.timeout(ms),
         });
+        await answer.body?.cancel().catch(() => {});
+        return answer;
+      };
+      try {
+        let res: Response;
+        try {
+          res = await probe('HEAD', 5_000);
+          if (res.status === 405 || res.status === 501) res = await probe('GET', 8_000);
+        } catch {
+          res = await probe('GET', 8_000);
+        }
         return {
           answered: true, status: res.status, ok: res.ok,
           ...(res.status >= 300 && res.status < 400
