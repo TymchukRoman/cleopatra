@@ -75,7 +75,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 352 | The digest reads the last 500 audit rows, so a busy day loses some of its last 24 hours | bug | done | counted by time on the `(action, at)` index; pruning the ledger stays a decision (Concerns §13) |
 | 353 | episodic, tasks, page_reads and decided approvals are never pruned; housekeeping can be switched off | gap | open | small today (110 episodes in a month); add to housekeeping when they matter |
 | 354 | Discord rejections write two rows each with no limit | gap | open | Discord is not configured here; count per sender per day |
-| 355 | Start-up decrypts each secret in its own PowerShell call (about 0.2 s each) | gap | open | one call for all |
+| 355 | Start-up decrypts each secret in its own PowerShell call (about 0.2 s each) | gap | done | one call for all at start: 221 ms for the six live secrets, against 1,246 ms; each checked identical to its single decrypt |
 | 356 | Make a new workflow from chat in the owner’s words, through the author | feature | done | D-151; build_workflow, host-work, tier 2 with Undo; create_workflow asked a local model for the whole spec |
 | 357 | Run a workflow from Telegram or Discord without a model, and get its result back there | feature | done | D-149; `/run`, answered at once, the result to the same chat; a step needing approval still parks |
 | 358 | A workflow run from chat answered "it is running" and its result went nowhere the owner would see from their phone | bug | done | D-149; run_workflow answers with the result within a minute, else it comes as a reply-kind message |

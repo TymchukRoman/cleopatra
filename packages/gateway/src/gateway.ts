@@ -562,6 +562,8 @@ export class Gateway {
     const log = createLogger(options.silent ? { level: 'silent' } : {});
     const store = Store.open(join(options.stateDir, 'cleopatra.sqlite'));
     const secrets = new SecretStore(store, defaultProtector());
+    // One PowerShell call for every secret, not one each as they are read (ledger 355).
+    secrets.warm();
     const bus = new EventBus();
     const queue = new TaskQueue(store, bus);
     const capabilities = new CapabilityRegistry();

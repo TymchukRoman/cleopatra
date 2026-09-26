@@ -75,6 +75,23 @@ export class SecretStore {
     return value;
   }
 
+  /**
+   * Every stored secret decrypted in one go, at start (ledger 355), so the
+   * reads that follow come from the cache. A protector that cannot batch, a
+   * batch that fails, or a value it could not decrypt leaves that value to
+   * `get`, which decrypts it alone and fails as it always did.
+   */
+  warm(): void {
+    if (!this.protector.unprotectMany) return;
+    const rows = this.store.listSecretRows();
+    let values: (string | null)[];
+    try { values = this.protector.unprotectMany(rows.map((r) => r.ciphertext)); } catch { return; }
+    rows.forEach((r, i) => {
+      const value = values[i];
+      if (typeof value === 'string') this.plain.set(r.name as SecretName, { ciphertext: r.ciphertext, value });
+    });
+  }
+
   set(name: SecretName, value: string): void {
     this.assertKnown(name);
     this.store.putSecretRow(name, this.protector.protect(value));
