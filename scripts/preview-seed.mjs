@@ -5,10 +5,9 @@
  * review: a table with no rows never shows you that the row is wrong. This fills
  * every surface with something realistic so a visual pass has something to see.
  *
- * Its own state directory, so it never touches the owner's database.
+ * Its own state directory and workspace, so it never touches the owner's
+ * database or Library.
  */
-import { Gateway } from '../packages/gateway/dist/gateway.js';
-import { Store } from '../packages/gateway/dist/store/store.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +19,11 @@ process.env.CLEOPATRA_OVERLAYS_HEADLESS = '1';
 // Nor asks a real model: a drafted workflow is the same one every time (D-151).
 process.env.CLEOPATRA_AUTHOR_CANNED = '1';
 const stateDir = mkdtempSync(join(tmpdir(), 'cleo-seed-'));
+// Its own workspace too (round 3): a workflow that saves to the Library
+// wrote into the owner's. Read when the gateway loads, so set before it does.
+process.env.CLEOPATRA_WORKSPACE ??= join(stateDir, 'workspace');
+const { Gateway } = await import('../packages/gateway/dist/gateway.js');
+const { Store } = await import('../packages/gateway/dist/store/store.js');
 
 // Written straight into the store: the point is the shape of the screens, and
 // driving twenty HTTP calls to get there would mostly test the HTTP calls.

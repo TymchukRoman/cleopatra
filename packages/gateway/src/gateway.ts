@@ -562,6 +562,12 @@ export class Gateway {
     const log = createLogger(options.silent ? { level: 'silent' } : {});
     const store = Store.open(join(options.stateDir, 'cleopatra.sqlite'));
     const secrets = new SecretStore(store, defaultProtector());
+    /*
+     * The folder every host step runs in (round 3). Only setup made it: without
+     * it every shell step failed with "exited with code 1" and nothing said why.
+     * A folder that cannot be made is a warning, not a stop (D-36).
+     */
+    try { mkdirSync(WORKSPACE_DIR, { recursive: true }); } catch (err) { log.warn({ err }, 'the workspace could not be made'); }
     // One PowerShell call for every secret, not one each as they are read (ledger 355).
     secrets.warm();
     const bus = new EventBus();
