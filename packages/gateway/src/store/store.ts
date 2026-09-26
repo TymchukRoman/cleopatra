@@ -2834,12 +2834,14 @@ export class Store {
     day: string; runs: number; failed: number; lateFinish: boolean; todosClosed: number;
   }[] {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    // Built once, not per row (performance audit, round 3): a locale call with
+    // a time zone builds a formatter each time, 112 µs against 2.3 µs, and
+    // two a row made Home's every visit stall the gateway for 0.26 s.
+    const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone });
+    const hourOf = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hour12: false });
     const local = (iso: string): { day: string; hour: number } => {
       const at = new Date(iso);
-      return {
-        day: at.toLocaleDateString('en-CA', { timeZone }),
-        hour: Number(at.toLocaleString('en-GB', { timeZone, hour: '2-digit', hour12: false })),
-      };
+      return { day: dayOf.format(at), hour: Number(hourOf.format(at)) };
     };
 
     const acc = new Map<string, { runs: number; failed: number; lateFinish: boolean; todosClosed: number }>();

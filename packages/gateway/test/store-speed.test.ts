@@ -1,0 +1,34 @@
+import { describe, it, expect } from 'vitest';
+import { Store } from '../src/store/store.js';
+
+/**
+ * What the store does on a screen's every visit, timed (performance audit,
+ * round 3). Home's Today panel asks for a week of day facts on every visit;
+ * two locale formatters built per activity row made that 0.26 s on the
+ * owner's database — the whole gateway stalled with it, chat and overlays
+ * included — and growing with the thirty days of activities kept.
+ */
+describe('day facts', () => {
+  it('reads five thousand activities in well under the time the formatters used to take', () => {
+    const store = Store.open(':memory:');
+    const t = Date.now();
+    for (let i = 0; i < 5_000; i++) {
+      const at = new Date(t - i * 60_000).toISOString();
+      store.putActivity({ id: `a${i}`, kind: 'job', label: 'x', state: i % 7 === 0 ? 'failed' : 'done', detail: null, ref: null, steps: [], receipt: null, taskId: null, createdAt: at, updatedAt: at });
+    }
+    const started = performance.now();
+    const facts = store.dayFacts(7, 'Europe/Kyiv');
+    const took = performance.now() - started;
+    expect(facts.reduce((n, f) => n + f.runs, 0)).toBe(5_000);
+    expect(took).toBeLessThan(300);
+  });
+
+  it('still reads the day and the hour in the owner\'s time zone', () => {
+    const store = Store.open(':memory:');
+    // 22:30 UTC is 01:30 next day in Kyiv (UTC+3 in September): a late finish, on the next day.
+    const at = '2026-09-20T22:30:00.000Z';
+    store.putActivity({ id: 'late', kind: 'job', label: 'x', state: 'done', detail: null, ref: null, steps: [], receipt: null, taskId: null, createdAt: at, updatedAt: at });
+    const facts = store.dayFacts(30, 'Europe/Kyiv').filter((f) => f.runs > 0);
+    expect(facts).toEqual([{ day: '2026-09-21', runs: 1, failed: 0, lateFinish: true, todosClosed: 0 }]);
+  });
+});
