@@ -2200,7 +2200,8 @@ export class Store {
     const source = this.getConversation(c.sourceId);
     if (!source) return null;
 
-    const all = this.listMessages(c.sourceId);
+    // All of it: a fork copies up to a message, wherever it is.
+    const all = this.listMessages(c.sourceId, -1);
     const cut = c.through ? all.findIndex((m) => m.id === c.through) : all.length - 1;
     // An unknown message id must not silently mean "all of it": the owner
     // pointed at a place, and copying somewhere else is worse than refusing.
@@ -2566,9 +2567,15 @@ export class Store {
     return row;
   }
 
+  /**
+   * The newest `limit`, oldest first (performance audit, round 3): it read
+   * the first 500 in time order, so past 500 a chat showed its oldest and
+   * never the message just written. Insertion order breaks a tie within a
+   * millisecond. `-1` is all of them.
+   */
   listMessages(conversationId: string, limit = 500): MessageRow[] {
     const rows = this.db.prepare(
-      'SELECT * FROM messages WHERE conversation_id = ? ORDER BY at LIMIT ?',
+      'SELECT * FROM (SELECT rowid AS seq, * FROM messages WHERE conversation_id = ? ORDER BY at DESC, rowid DESC LIMIT ?) ORDER BY at, seq',
     ).all(conversationId, limit) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: String(r['id']), conversationId: String(r['conversation_id']),

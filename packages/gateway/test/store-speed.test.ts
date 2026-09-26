@@ -32,3 +32,18 @@ describe('day facts', () => {
     expect(facts).toEqual([{ day: '2026-09-21', runs: 1, failed: 0, lateFinish: true, todosClosed: 0 }]);
   });
 });
+
+describe('a long conversation (performance audit, round 3)', () => {
+  // It read the first 500 messages in time order, so past 500 the chat
+  // showed the oldest and never the one just written.
+  it('shows the newest five hundred, oldest first, and the order holds within a millisecond', () => {
+    const store = Store.open(':memory:');
+    store.createConversation({ id: 'c1', title: 'long', surface: 'webchat', sessionKey: 'k' });
+    for (let i = 0; i < 620; i++) store.appendMessage({ conversationId: 'c1', role: i % 2 ? 'assistant' : 'user', text: `m${i}` });
+    const shown = store.listMessages('c1');
+    expect(shown).toHaveLength(500);
+    expect(shown[0]!.text).toBe('m120');
+    expect(shown.at(-1)!.text).toBe('m619');
+    expect(shown.map((m) => m.text)).toEqual(Array.from({ length: 500 }, (_, i) => `m${120 + i}`));
+  });
+});
