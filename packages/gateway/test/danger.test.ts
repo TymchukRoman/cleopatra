@@ -62,6 +62,39 @@ describe('classifyCommand — tier 3, blocked pending approval (D-03)', () => {
   });
 });
 
+describe('formatting a disk, not formatting text (workflow test, 2026-09-26)', () => {
+  // "Get-Date -Format HH:mm" asked for an approval as a command that "deletes
+  // or overwrites data": the rule was any word "format". A script that tells
+  // the time must not read as one that wipes a drive, and every way of
+  // wiping one must still stop.
+  it.each([
+    'format C: /q',
+    'FORMAT D:',
+    'format.com E: /fs:ntfs',
+    'cmd /c format d: /q',
+    'Format-Volume -DriveLetter D',
+    'Clear-Disk -Number 1 -RemoveData',
+  ])('still stops %s', (cmd) => {
+    const c = classifyCommand(cmd, WS);
+    expect(c.tier).toBe(3);
+    expect(c.reason).toMatch(/deletes or overwrites/i);
+  });
+
+  it.each([
+    'Get-Date -Format "HH:mm"',
+    '$d = Get-Date -Format o',
+    "'{0} GB' -f $free",
+  ])('does not call %s destructive', (cmd) => {
+    expect(classifyCommand(cmd, WS).reason).not.toMatch(/deletes or overwrites/i);
+  });
+
+  it('a pipe into Format-Table is held for the pipe, and says that', () => {
+    const c = classifyCommand('Get-Process | Format-Table', WS);
+    expect(c.tier).toBe(3);
+    expect(c.reason).toMatch(/chains/i);
+  });
+});
+
 describe('classifyCommand — tier 2, runs and reports', () => {
   it('reports an unrecognised command rather than assuming it is safe', () => {
     const c = classifyCommand('some-unknown-tool --flag', WS);

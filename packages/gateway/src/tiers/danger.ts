@@ -30,10 +30,18 @@ const CREDENTIAL_PATHS = [
   'cleopatra\\cleopatra.sqlite', '.claude',
 ];
 
-/** Verbs that end things. */
+/**
+ * Verbs that end things.
+ *
+ * Formatting is a drive given to format.com, Format-Volume or Clear-Disk;
+ * the word alone was any "-Format" (workflow test, 2026-09-26), so a script
+ * that printed the time asked for approval as one that "deletes or
+ * overwrites data". Options may come before the drive letter.
+ */
 const DESTRUCTIVE = [
   /\brm\b/i, /\bdel\b/i, /\berase\b/i, /\brmdir\b/i, /remove-item/i,
-  /\bformat\b/i, /\bmkfs\b/i, /\bdd\b\s+if=/i,
+  /(^|[\s;&|(])format(\.com)?(\s+\/\S+)*\s+[a-z]:/i, /\bformat-volume\b/i, /\bclear-disk\b/i,
+  /\bmkfs\b/i, /\bdd\b\s+if=/i,
 ];
 
 /** Anything that changes the machine rather than using it. */
