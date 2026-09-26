@@ -703,10 +703,29 @@ function descendantsOf(w: Workflow, id: string): Set<string> {
   return seen;
 }
 
-/** What the row keeps: the first 8 KB of each output; the rest is in the run directory. */
+/** What a row keeps of what a repeat collected, in all (performance audit, round 3). */
+const KEPT_OUTPUTS_BYTES = 64 * 1024;
+
+/**
+ * What the row keeps: the first 8 KB of each output (the rest is in the run
+ * directory), and of a repeat's collected outputs, the first ones up to 64 KB
+ * — a thousand passes of 200 KB were rewritten whole on every persist and
+ * read every 700 ms by the run's page. The run itself has them all.
+ */
 function kept(r: NodeResult): NodeResult {
   const trim = (x: NodeResult): NodeResult => (x.output.length > KEPT_OUTPUT_BYTES ? { ...x, output: x.output.slice(0, KEPT_OUTPUT_BYTES) } : x);
-  const out = trim(r);
+  let out = trim(r);
+  if (out.outputs) {
+    const outputs: string[] = [];
+    let size = 2;
+    for (const o of out.outputs) {
+      const item = o.length > KEPT_OUTPUT_BYTES ? o.slice(0, KEPT_OUTPUT_BYTES) : o;
+      size += JSON.stringify(item).length + 1;
+      if (size > KEPT_OUTPUTS_BYTES) break;
+      outputs.push(item);
+    }
+    if (outputs.length !== out.outputs.length || outputs.some((o, i) => o !== out.outputs![i])) out = { ...out, outputs };
+  }
   return out.lastIteration
     ? { ...out, lastIteration: Object.fromEntries(Object.entries(out.lastIteration).map(([k, v]) => [k, trim(v)])) }
     : out;

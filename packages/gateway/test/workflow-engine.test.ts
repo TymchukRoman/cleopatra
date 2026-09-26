@@ -102,6 +102,23 @@ describe('the walk', () => {
 describe('repeat', () => {
   const rep = (params: Record<string, unknown>) => ({ id: 'loop', kind: 'repeat', label: 'Loop', position: { x: 0, y: 0 }, params });
 
+  it('keeps what a long repeat collected out of the row, not out of the run (performance audit, round 3)', async () => {
+    // Every pass's output stayed in the row whole: a thousand passes of
+    // 200 KB, rewritten on each persist and read every 700 ms by the page.
+    let n = 0;
+    const w = wf([start, rep({ times: 30 }), shell('body', 'sample'), notify('after', '{{ nodes.loop.outputs }}')],
+      [edge('start', 'loop'), edge('loop', 'body', 'each'), edge('loop', 'after', 'done')]);
+    const done = await engine({ shell: fakeRunner(() => ({ kind: 'ran', ok: true, output: `${++n}`.padEnd(5_000, 'x') })) })
+      .start({ workflow: w, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.status).toBe('done');
+    expect(calls.at(-1)?.rendered.length).toBe(30 * 5_000 + 29);
+    const stored = store.workflows.getRun(done.id)!.nodes['loop']!;
+    expect(JSON.stringify(stored.outputs).length).toBeLessThanOrEqual(64 * 1024);
+    expect(stored.outputs!.length).toBeLessThan(30);
+    expect(stored.numbers).toHaveLength(30);
+    expect(stored.count).toBe(30);
+  });
+
   it('runs the body N times and collects the outputs', async () => {
     let n = 0;
     const w = wf([start, rep({ times: 3 }), shell('body', 'sample'), notify('after', '{{ nodes.loop.count }}: {{ nodes.loop.outputs }}')],
