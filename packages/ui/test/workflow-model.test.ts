@@ -45,7 +45,7 @@ describe('what a node may reference', () => {
   it('lists inputs, run facts, ancestors\' fields, and a repeat\'s collection after done', () => {
     expect(referencesFor(w, 'after')).toEqual([
       'inputs.word', 'nodes.loop.outputs', 'nodes.loop.numbers', 'nodes.loop.count',
-      'run.id', 'run.startedAt', 'workflow.name', 'now',
+      'run.id', 'run.startedAt', 'workflow.name', 'now', 'today', 'time',
     ]);
     expect(referencesFor(w, 'body')).toContain('nodes.loop.count');
     expect(referencesFor(w, 'body')).not.toContain('nodes.after.output');
