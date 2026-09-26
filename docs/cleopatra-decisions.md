@@ -5281,6 +5281,35 @@ first:
 Migration 61 adds `workflow_versions` (seeded from the current rows) and a
 `plan` on runs.
 
+**Tested by running eight real workflows (2026-09-26).** Saved on the owner's
+Workflows screen, run from `cleo run`, the screen and a schedule: PC health,
+a to-do from the terminal, a GitHub release watch, five pings in a repeat, a
+three-minute timer, a morning brief that calls PC health and asks the local
+model, sandbox arithmetic, and a pipe that waits for approval. What it found:
+
+- **A workflow says what it hands back.** A top-level `result` template,
+  rendered when the run ends, is what a calling workflow, a scheduled
+  delivery and `cleo run` get. The brief called PC health and was handed
+  "false", the last node in order being an if; the model then wrote a
+  cheerful status out of it. Without a result it is still the last node that
+  said something, but never an if. A result is checked like any template and
+  may read any node outside a repeat.
+- **A check says what a save would.** `cleo workflow validate` and the
+  editor's check now name a missing endpoint, tool or called workflow and a
+  scheduled input with no default; a call to a workflow that is not there
+  says so, rather than that its result "came from outside".
+- **`cleo run`** prints what the workflow handed back, names steps that
+  failed and were carried past, prints nothing but the run with `--json`,
+  and sets its exit code instead of calling `process.exit`: Node 25 on
+  Windows aborted in libuv (exit 127) when a run ended at once.
+- **`-Format` is not formatting a disk.** The danger list read any word
+  "format" as destroying data; it now takes a drive given to format.com,
+  `Format-Volume` or `Clear-Disk` (the last was not caught before).
+- An overlay step that writes to a panel the owner closed says so; weekday,
+  weekend and day-list schedules read in words; the runs under the canvas
+  scroll in their own space and the graph is fitted again into what is left;
+  a run still going when a workflow is opened is shown.
+
 **What was deliberately not built.** Resuming a prompt node's own approval
 inside a run (it still ends `blocked`); an open-links node kind. Each is a
 ledger row. (The overlay node exists since D-150.)

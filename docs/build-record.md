@@ -167,6 +167,16 @@ browser test of the reconnect passed against the old code: landing on
 reconnect at all. The test now drops the connection that is live once the
 page has settled.
 
+**Use the thing, not only its tests.** Every workflow unit and route was
+green, and eight real workflows run on the owner's PC found a dozen things
+the suite could not: `cleo run` exiting 127 after a run that ended at once
+(Node 25 aborts in libuv when `process.exit` lands while a keep-alive socket
+is closing; setting the exit code instead ends as fast), a called workflow
+handing back an if's "false", a validator that said "valid" to what the save
+then refused, and `Get-Date -Format` read as formatting a disk. None was a
+test gap you could have listed in advance; each needed the real graph, the
+real terminal or the real screen (D-149, 2026-09-26).
+
 **A desktop window can be tested without appearing.** The overlay host is a
 WPF script, and a suite that opened real windows would put panels on the
 screen of whoever ran `npm test`. It has a self-test mode instead: it builds

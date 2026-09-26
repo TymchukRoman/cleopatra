@@ -42,6 +42,11 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 319 | The grant hash shows on the approval card as noise | polish | done | D-149; round 2: the hash left the payload, the grant row keeps it, and a run-time approval is matched on the whole payload |
 | 320 | Overlays over other apps: draggable, resizable, transparent, live content, made from chat and kept (item 3 of the first list) | feature | done | D-150 |
 | 321 | A workflow keeps an overlay up to date | feature | done | D-150; the overlay node, replacing or adding each run |
+| 322 | A workflow says what it hands back (a called pc-health handed back an if’s "false") | bug | done | D-149; top-level result template |
+| 323 | `cleo workflow validate` says everything a save would; a missing called workflow is named as missing | bug | done | D-149 |
+| 324 | `cleo run` exits 127 after a run that ends at once; prints no result; `--json` is not only JSON | bug | done | D-149; exit code, not process.exit |
+| 325 | `Get-Date -Format` asked for approval as a command that deletes data; Clear-Disk was not caught | bug | done | D-03 danger list |
+| 326 | The runs under the canvas pushed the page into a scroll and left the graph out of view; a run in progress was not shown on open | bug | done | D-149 |
 
 ## Removed — 2026-09-25 (D-148)
 

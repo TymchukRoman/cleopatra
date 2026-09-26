@@ -22,7 +22,8 @@ directory — loopback only, workflow routes only.
      once per pass) and `done`.
    - Templates are references only: `{{ inputs.x }}`, `{{ nodes.<id>.output }}`,
      `{{ nodes.<repeat>.outputs }}`, `{{ now }}`. No functions.
-3. `cleo workflow validate <name>.json` — fix every problem it names.
+3. `cleo workflow validate <name>.json` — fix every problem it names. It says
+   everything a save would: a missing endpoint, tool or called workflow too.
 4. `cleo workflow put <name>.json` — saves. It lists the steps that need the
    owner's approval; tell them, and do not claim it can run until they decide.
 
@@ -55,6 +56,10 @@ directory — loopback only, workflow routes only.
   `{"overlay":"PC temperature","overlayKind":"metrics","text":"CPU: {{ nodes.read.number }} °C"}`.
   The panel over the owner's windows is made the first time and kept; `"mode":"append"`
   adds lines instead of replacing them (a metric row with the same label is updated).
+- **Say what it hands back**: a top-level `"result": "{{ nodes.read.output }}"`.
+  A workflow that calls it, a scheduled delivery and `cleo run` get that.
+  Without one it is the last node that said something (never an `if`), which
+  in a workflow that branches is not always the one you mean.
 - **Reuse a workflow**: a `workflow` node, `{"workflow":"<name>","args":{…}}`.
   Its result is the node output, as trusted as what it can return; outside
   content may not be passed into an input it runs on this PC. At most three
@@ -62,6 +67,7 @@ directory — loopback only, workflow routes only.
 
 ## Run
 
-`cleo run <name> --input value …` streams nodes as they settle; a `file` input takes a path. Exit 0 done,
-3 failed or blocked, 4 waiting for approval with `--no-wait`.
+`cleo run <name> --input value …` streams nodes as they settle, then prints what
+it handed back; a `file` input takes a path. `--json` prints only the run, as
+JSON. Exit 0 done, 3 failed or blocked, 4 waiting for approval with `--no-wait`.
 `cleo workflow runs <name>` lists what it did before.
