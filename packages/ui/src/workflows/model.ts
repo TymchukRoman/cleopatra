@@ -1,5 +1,5 @@
 import {
-  ancestorsOf, bodyOf, nodeMap, portsOf, repeatBodies,
+  ancestorsOf, bodyOf, nodeMap, portsOf, repeatBodies, Workflow as WorkflowSchema,
   type Workflow, type Node, type Edge, type NodeKind, type Port,
 } from '@cleo/shared';
 
@@ -203,4 +203,17 @@ export function opensRuns(query: string | null, lastRun: { status: string } | nu
 export function withResult(w: Workflow, text: string): Workflow {
   const { result: _old, ...rest } = w;
   return text.trim() === '' ? rest : { ...rest, result: text };
+}
+
+/**
+ * A draft from the workflow author (D-151), as the editor can take it: the
+ * workflow when the schema accepts it, and what the gateway still found,
+ * one line each. A draft the schema refuses cannot be drawn; its problems
+ * are all there is to show.
+ */
+export function draftWorkflow(result: { workflow: unknown; problems: { node: string | null; message: string }[] } | null): { workflow: Workflow | null; problems: string[] } {
+  if (!result) return { workflow: null, problems: [] };
+  const problems = result.problems.map((p) => (p.node ? `${p.node}: ${p.message}` : p.message));
+  const parsed = WorkflowSchema.safeParse(result.workflow);
+  return { workflow: parsed.success ? parsed.data : null, problems };
 }

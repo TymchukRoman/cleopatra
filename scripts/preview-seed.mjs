@@ -17,6 +17,8 @@ import { randomUUID } from 'node:crypto';
 const port = Number(process.argv[2] ?? 8801);
 // A throwaway gateway never draws on the owner's desktop (D-150).
 process.env.CLEOPATRA_OVERLAYS_HEADLESS = '1';
+// Nor asks a real model: a drafted workflow is the same one every time (D-151).
+process.env.CLEOPATRA_AUTHOR_CANNED = '1';
 const stateDir = mkdtempSync(join(tmpdir(), 'cleo-seed-'));
 
 // Written straight into the store: the point is the shape of the screens, and

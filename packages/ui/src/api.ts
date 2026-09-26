@@ -1195,6 +1195,29 @@ export interface StoredWorkflowView {
   grants: { pending: string[]; refused: string[] }; trigger: string; lastRun: RunView | null;
 }
 
+/** A workflow drafted from a prompt (D-151), as the gateway keeps it while it is made. */
+export interface DraftView {
+  id: string;
+  status: 'working' | 'ready' | 'failed' | 'stopped';
+  kind: 'create' | 'change';
+  workflow: string | null;
+  prompt: string;
+  steps: string[];
+  startedAt: string;
+  endedAt: string | null;
+  error: string | null;
+  result: {
+    ok: boolean;
+    workflow: unknown;
+    problems: WorkflowProblem[];
+    assumptions: string[];
+    endpoints: { name: string; url: string; description: string }[];
+    changes: string[];
+    rounds: number;
+    engine: 'claude' | 'local';
+  } | null;
+}
+
 /* ── overlays (D-150) ────────────────────────────────────────────────── */
 
 export const overlays = {
@@ -1229,4 +1252,11 @@ export const workflows = {
   output: (id: string, node: string) => json<{ output: string; file: string | null }>(`/api/workflow-runs/${id}/output/${node}`),
   schema: () => json<{ schema: unknown }>('/api/workflows/schema'),
   templates: () => json<{ templates: { id: string; title: string; about: string; workflow: unknown }[] }>('/api/workflows/templates'),
+  /** Drafts from a prompt (D-151): start one, look again, stop it. Nothing is saved. */
+  drafts: {
+    start: (body: { prompt: string; name?: string; spec?: unknown }) =>
+      json<{ draft: DraftView }>('/api/workflow-drafts', { method: 'POST', body: JSON.stringify(body) }),
+    get: (id: string) => json<{ draft: DraftView }>(`/api/workflow-drafts/${encodeURIComponent(id)}`),
+    stop: (id: string) => json<{ ok: true }>(`/api/workflow-drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  },
 };

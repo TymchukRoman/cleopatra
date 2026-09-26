@@ -13,13 +13,15 @@ import { TodosView } from './views/TodosView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
 import { WorkflowsView } from './views/WorkflowsView.js';
-import { OverlaysView } from './views/OverlaysView.js';
 import { chatCanRun } from './chat-ready.js';
 /**
  * The canvas page loads on demand: it brings React Flow and the whole
  * validator, which every other screen paid for on first load (UI audit A1).
  */
 const WorkflowPage = lazy(() => import('./views/WorkflowPage.js').then((m) => ({ default: m.WorkflowPage })));
+// A screen of its own, opened now and then: loaded when opened, which keeps
+// the main bundle under its 500 kB line (D-151 pushed it over).
+const OverlaysView = lazy(() => import('./views/OverlaysView.js').then((m) => ({ default: m.OverlaysView })));
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { EngineSwitch } from './EngineSwitch.js';
 import { paletteActions, putHandoff, type PaletteAction } from './palette-actions.js';
@@ -605,7 +607,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'workflows' && (routeId
             ? <Suspense fallback={<Loading rows={6} />}><WorkflowPage name={routeId} query={routeQuery} /></Suspense>
             : <WorkflowsView />)}
-          {!booting && view === 'overlays' && <OverlaysView />}
+          {!booting && view === 'overlays' && <Suspense fallback={<Loading rows={4} />}><OverlaysView /></Suspense>}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'digest' && <DigestView />}
           {!booting && view === 'library' && <LibraryView />}

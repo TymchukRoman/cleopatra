@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactElement } f
 import { validateWorkflow, Workflow as WorkflowSchema, WORKFLOW_NAME, type Workflow, type Node, type NodeKind, type Port } from '@cleo/shared';
 import {
   workflows as api, endpoints as endpointsApi, tools as toolsApi, WorkflowProblems, FieldErrors,
-  type RunView, type WorkflowProblem,
+  type RunView, type WorkflowProblem, type DraftView,
 } from '../api.js';
 import { useActivities } from '../activity.js';
 import { Icon } from '../design/icons.js';
@@ -15,7 +15,8 @@ import { Outline } from '../workflows/Outline.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 import { RunsDrawer } from '../workflows/RunsDrawer.js';
 import { HistoryDrawer, type VersionView } from '../workflows/HistoryDrawer.js';
-import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, type History, type HistoryAction } from '../workflows/model.js';
+import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, draftWorkflow, type History, type HistoryAction } from '../workflows/model.js';
+import { DraftComposer, DraftedNote } from '../workflows/Author.js';
 
 /**
  * One workflow, on a canvas (spec §9.2–§9.5).
@@ -128,6 +129,10 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   const [starting, setStarting] = useState(false);
   const [stopAfter, setStopAfter] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  // What the workflow author drafted (D-151), and whether its box is open.
+  const [drafted, setDrafted] = useState<DraftView | null>(null);
+  const [composing, setComposing] = useState(false);
+  const draftId = query.get('draft');
   const [versions, setVersions] = useState<VersionView[]>([]);
   const feed = useActivities();
 
@@ -221,6 +226,21 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   }
   useEffect(() => { if (showRuns) void loadRuns(); }, [showRuns]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A new workflow drafted from a prompt (D-151) opens here, unsaved.
+  useEffect(() => {
+    if (!isNew || !draftId) return;
+    let alive = true;
+    void api.drafts.get(draftId).then(({ draft: d }) => {
+      if (!alive) return;
+      if (d.status !== 'ready') { setNote(d.error ?? 'That draft is not ready.'); return; }
+      const { workflow } = draftWorkflow(d.result);
+      setDrafted(d);
+      if (workflow) dispatchHist({ type: 'reset', value: workflow });
+      else setNote('The draft did not come out as a workflow the canvas can show; what went wrong is listed below.');
+    }, (err: unknown) => { if (alive) setNote(err instanceof Error ? err.message : String(err)); });
+    return () => { alive = false; };
+  }, [draftId, isNew]);
+
   if (stored.error) return <section className="page"><Failed reason={stored.error} /></section>;
   if (catalog.error) return <section className="page"><Failed reason={catalog.error} /></section>;
   if (!draft || !catalog.data) return <section className="page"><Loading rows={6} /></section>;
@@ -235,6 +255,19 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     setServerProblems([]);
   };
   const node = selected ? draft.nodes.find((n) => n.id === selected) ?? null : null;
+  // Endpoints a draft proposes: offered in the node panel now, registered by Save.
+  const registered = catalog.data.endpoints;
+  const proposed = (drafted?.result?.endpoints ?? []).filter((e) => !registered.includes(e.name));
+
+  /** A change drafted from a prompt lands as one step the owner can undo. */
+  function applyChange(d: DraftView): void {
+    const { workflow } = draftWorkflow(d.result);
+    setDrafted(d);
+    setComposing(false);
+    if (!workflow) { setNote('The draft did not come out as a workflow the canvas can show; what went wrong is listed below.'); return; }
+    change(workflow);
+    setSelected(null);
+  }
 
   function addNode(kind: NodeKind): void {
     if (!draft) return;
@@ -263,7 +296,13 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     if (!draft) return;
     setSaving(true); setNote(null);
     try {
+      // What a draft proposed is registered first, and only what a node uses.
+      for (const e of proposed) {
+        if (!draft.nodes.some((n) => n.kind === 'http' && n.params.endpoint === e.name)) continue;
+        await endpointsApi.add({ name: e.name, url: e.url, method: 'GET', description: e.description });
+      }
       const out = await api.put(draft.name, draft, isNew);
+      setDrafted(null);
       setServerProblems([]);
       const nodes = out.approvals.map((a) => a.payload.node ?? '?');
       setNote(nodes.length > 0 ? `Saved. ${nodes.length} step${nodes.length === 1 ? '' : 's'} need${nodes.length === 1 ? 's' : ''} your approval: ${nodes.join(', ')}.` : 'Saved.');
@@ -387,6 +426,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           {grants.pending.length > 0 && <Meta tone="warn">waiting for approval: {grants.pending.join(', ')}</Meta>}
           {grants.refused.length > 0 && <Meta tone="danger">refused: {grants.refused.join(', ')}</Meta>}
           <IconAction label="Run" icon={Icon.run({ size: 16 })} disabled={!canRun || starting} onSelect={() => (draft.inputs.length > 0 ? setShowRun(true) : void run())} />
+          <IconAction label="Change with AI" icon={Icon.wand({ size: 16 })} onSelect={() => setComposing((s) => !s)} on={composing} />
           <IconAction label="Runs" icon={Icon.clock({ size: 16 })} onSelect={() => setShowRuns((s) => !s)} on={showRuns} />
           {!isNew && <IconAction label="History" icon={Icon.logs({ size: 16 })} onSelect={() => void openHistory()} on={showHistory} />}
           <button type="button" className="clp-btn clp-btn--secondary clp-btn--sm" disabled={saving || !live?.ok} onClick={() => void save()}>{saving ? 'Saving…' : 'Save'}</button>
@@ -417,6 +457,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
           )}
         </div>
         {note && <p className="clp-field__hint" role="status">{note}</p>}
+        {drafted && <DraftedNote draft={drafted} onDismiss={() => setDrafted(null)} />}
         {problems.general.map((m) => <p key={m} className="clp-field__error">{m}</p>)}
       </div>
 
@@ -440,7 +481,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
       <Canvas workflow={draft} problems={problems.byNode} results={currentRun?.nodes ?? {}} runningNode={runningNodeId}
               awaitingNode={currentRun?.awaitingNode ?? null} selected={selected} onSelect={setSelected} onChange={change} />
       {node ? (
-        <NodePanel workflow={draft} node={node} problems={problems.byField[node.id] ?? []} endpoints={catalog.data.endpoints} tools={catalog.data.tools}
+        <NodePanel workflow={draft} node={node} problems={problems.byField[node.id] ?? []} endpoints={[...catalog.data.endpoints, ...proposed.map((e) => e.name)]} tools={catalog.data.tools}
                    workflows={catalog.data.workflows.map((w) => w.name)}
                    onChange={(next) => change({ ...draft, nodes: draft.nodes.map((n) => (n.id === next.id ? next : n)) })}
                    onConnect={(port, to) => connect(node.id, port, to)} onDisconnect={(port, to) => disconnect(node.id, port, to)} onDelete={() => removeNode(node.id)}
@@ -491,6 +532,11 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
                     onStop={(id) => void api.stop(id).then(() => loadRuns(), (err: unknown) => setNote(`Could not stop it: ${err instanceof Error ? err.message : String(err)}`))}
                     onOutput={async (id, n) => (await api.output(id, n)).output}
                     onRetryFrom={(id, n) => void retryFrom(id, n)} />
+      )}
+      {composing && (
+        <section className="wf-drawer" aria-label="Change with AI">
+          <DraftComposer mode="change" name={draft.name} spec={() => draftRef.current} onReady={applyChange} onClose={() => setComposing(false)} />
+        </section>
       )}
       {showHistory && (
         <HistoryDrawer versions={versions} current={stored.data?.version ?? null} onLook={(v) => void lookAt(v)} onRestore={(v) => void restoreVersion(v)} />

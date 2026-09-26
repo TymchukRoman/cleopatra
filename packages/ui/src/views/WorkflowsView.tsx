@@ -1,10 +1,12 @@
-import { useMemo, useState, type ReactElement } from 'react';
+import { Suspense, lazy, useMemo, useState, type ReactElement } from 'react';
 import { workflows as api, type WorkflowSummary } from '../api.js';
 import { Icon } from '../design/icons.js';
 import { Clip, IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
 import { Empty, Failed, Loading, useResource, when } from './shared.js';
 import { useCreate } from '../create/CreationManager.js';
 import { go } from '../nav.js';
+// Loaded when the box opens: the main bundle stays under its 500 kB line.
+const DraftComposer = lazy(() => import('../workflows/Author.js').then((m) => ({ default: m.DraftComposer })));
 
 /**
  * The Workflows screen (D-149, spec §9.1).
@@ -72,6 +74,8 @@ export function WorkflowsView(): ReactElement {
   const { data, error, loading, reload } = useResource(() => api.list(), [create.created]);
   const [note, setNote] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  // Describe a workflow (D-151): the box that drafts one from a prompt.
+  const [describing, setDescribing] = useState(false);
   const shown = useMemo(() => filterWorkflows(data?.workflows ?? [], filter), [data, filter]);
 
   async function act(what: () => Promise<unknown>, said: string): Promise<void> {
@@ -84,8 +88,14 @@ export function WorkflowsView(): ReactElement {
         title="Workflows"
         info="Programs of nodes that run on this PC — from here, from a terminal, or on a schedule. Each node is a script, a sandboxed computation, a prompt, an endpoint call or a message; a canvas shows how they connect."
       >
+        <IconAction label="Describe a workflow" icon={Icon.wand({ size: 16 })} onSelect={() => setDescribing((s) => !s)} on={describing} />
         <IconAction label="New workflow" icon={Icon.plus({ size: 16 })} onSelect={() => create.open({ entity: 'workflow' })} />
       </PageHead>
+      {describing && (
+        <Suspense fallback={<Loading rows={2} />}>
+          <DraftComposer mode="create" onReady={(d) => go('workflows', `new?draft=${d.id}`)} onClose={() => setDescribing(false)} />
+        </Suspense>
+      )}
       {note && <p className="clp-field__hint" role="status">{note}</p>}
       {loading && <Loading rows={4} />}
       {error && <Failed reason={error} />}

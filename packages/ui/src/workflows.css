@@ -154,3 +154,15 @@
 .wf-canvas .react-flow__controls-button:hover { background: var(--surface-2); color: var(--gold-300); }
 .wf-canvas .react-flow__controls-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .wf-canvas .react-flow__controls-button svg { width: 12px; height: 12px; fill: currentColor; }
+
+/* The workflow author (D-151): the box that drafts from a prompt, and the note of what it drafted. */
+.wf-author { display: grid; gap: var(--sp-2); max-width: 760px; }
+.wf-author textarea { resize: vertical; min-height: 72px; }
+.wf-author__acts { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.page > .wf-author { margin-bottom: var(--sp-4); }
+.wf-drafted { border: 1px solid color-mix(in oklab, var(--gold-300) 35%, var(--surface-2)); border-radius: var(--r-md); background: var(--surface); padding: var(--sp-2) var(--sp-3); display: grid; gap: var(--sp-2); max-height: 28vh; overflow: auto; }
+.wf-drafted__head { display: flex; align-items: center; gap: var(--sp-2); }
+.wf-drafted__close { margin-left: auto; }
+.wf-drafted__group ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 2px; font-size: var(--fs-small); color: var(--text-2); }
+.wf-drafted__endpoint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wf-drafted__url { font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
