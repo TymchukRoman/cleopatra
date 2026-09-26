@@ -131,6 +131,33 @@ export function contentFromLines(kind: OverlayKind, text: string): OverlayConten
   }
 }
 
+/**
+ * Adding to what an overlay shows, as a workflow step or a chat tool does:
+ * to-dos keep their ticks and skip a repeat, list lines are added, a metric
+ * row with the same label (ignoring case) takes the new value, and a note
+ * gets another line. Content of a different kind replaces what was there.
+ */
+export function appendContent(current: OverlayContent, added: OverlayContent): OverlayContent {
+  if (current.kind === 'todo' && added.kind === 'todo') {
+    const have = new Set(current.items.map((i) => i.id));
+    return { kind: 'todo', items: [...current.items, ...added.items.filter((i) => !have.has(i.id))] };
+  }
+  if (current.kind === 'list' && added.kind === 'list') return { kind: 'list', items: [...current.items, ...added.items] };
+  if (current.kind === 'metrics' && added.kind === 'metrics') {
+    const rows = current.rows.map((r) => ({ ...r }));
+    for (const row of added.rows) {
+      const at = rows.findIndex((r) => r.label.toLowerCase() === row.label.toLowerCase());
+      if (at >= 0) rows[at] = { label: rows[at]!.label, value: row.value };
+      else rows.push(row);
+    }
+    return { kind: 'metrics', rows };
+  }
+  if (current.kind === 'note' && added.kind === 'note') {
+    return { kind: 'note', text: [current.text, added.text].filter(Boolean).join('\n') };
+  }
+  return added;
+}
+
 /** The inverse of `contentFromLines`, for the edit box. */
 export function linesFromContent(content: OverlayContent): string {
   switch (content.kind) {

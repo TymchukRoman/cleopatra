@@ -51,6 +51,10 @@ directory — loopback only, workflow routes only.
   `number` input called `minutes`.
 - **Overlap independent branches**: `"limits": {"concurrency": 3}`; one at a
   time is the default.
+- **Keep an overlay up to date**: an `overlay` node,
+  `{"overlay":"PC temperature","overlayKind":"metrics","text":"CPU: {{ nodes.read.number }} °C"}`.
+  The panel over the owner's windows is made the first time and kept; `"mode":"append"`
+  adds lines instead of replacing them (a metric row with the same label is updated).
 - **Reuse a workflow**: a `workflow` node, `{"workflow":"<name>","args":{…}}`.
   Its result is the node output, as trusted as what it can return; outside
   content may not be passed into an input it runs on this PC. At most three

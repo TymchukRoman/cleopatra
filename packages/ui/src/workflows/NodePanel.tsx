@@ -1,5 +1,5 @@
 import { type ReactElement, type ReactNode } from 'react';
-import { EFFORTS, portsOf, outgoing, boundInput, type Workflow, type Node, type Condition } from '@cleo/shared';
+import { EFFORTS, portsOf, outgoing, boundInput, OVERLAY_KINDS, OVERLAY_KIND_LABEL, type Workflow, type Node, type Condition } from '@cleo/shared';
 import { KIND_INFO, referencesFor } from './model.js';
 
 /**
@@ -308,6 +308,25 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, workflow
           <Field label="Channel" field="params.channel" problems={problems}>
             <select className="clp-input" value={node.params.channel ?? ''} aria-label="Channel" onChange={(e) => setParam('channel', e.target.value || undefined)}>
               <option value="">Every channel</option><option value="telegram">Telegram</option><option value="discord">Discord</option>
+            </select>
+          </Field>
+        </>
+      )}
+
+      {node.kind === 'overlay' && (
+        <>
+          <Field label="Overlay" field="params.overlay" problems={problems} hint="Its title. Made the first time this runs, then kept up to date; it stays on the Overlays screen.">
+            <input className="clp-input" value={node.params.overlay} aria-label="Overlay" maxLength={80} onChange={(e) => setParam('overlay', e.target.value)} />
+          </Field>
+          <Field label="Kind" field="params.overlayKind" problems={problems} hint="Used when it is made. One that already exists keeps its own kind.">
+            <select className="clp-input" value={node.params.overlayKind} aria-label="Overlay kind" onChange={(e) => setParam('overlayKind', e.target.value)}>
+              {OVERLAY_KINDS.map((k) => <option key={k} value={k}>{OVERLAY_KIND_LABEL[k]}</option>)}
+            </select>
+          </Field>
+          {templateArea('What it shows', 'text', 4)}
+          <Field label="Each run" field="params.mode" problems={problems} hint='Numbers are "label: value", one per line; adding updates a row with the same label.'>
+            <select className="clp-input" value={node.params.mode} aria-label="Each run" onChange={(e) => setParam('mode', e.target.value)}>
+              <option value="replace">Replaces what it shows</option><option value="append">Adds to it</option>
             </select>
           </Field>
         </>

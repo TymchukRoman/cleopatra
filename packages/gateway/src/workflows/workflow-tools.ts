@@ -31,6 +31,7 @@ export const WORKFLOW_RULES = [
   'An http node may add "path" (continues the endpoint address, may use templates, never starts with / or uses ..) and "query" ({"page":"{{ inputs.page }}"}).',
   'A repeat bound (times, forSeconds, everySeconds) may be a number or "{{ inputs.name }}" naming a number input.',
   'To reuse another workflow, add a workflow node: {"workflow":"<name>","args":{"input":"{{ nodes.x.output }}"}}. Its result is the node output. A call is as trusted as what the called workflow can return, and outside content may not be passed into an input the called workflow runs on this PC. Calls go at most 3 deep and may not loop.',
+  'To keep a panel on the desktop up to date, add an overlay node: {"overlay":"PC temperature","overlayKind":"metrics","text":"CPU: {{ nodes.read.number }} °C","mode":"replace"}. The panel is made the first time; kinds are metrics (label: value per line), list, todo, note; mode append adds instead (metric rows update by label). It shows text and runs nothing.',
   'Schedules live on the start node: trigger {"kind":"schedule","expression":"0 9 * * 1"}. Scheduled runs need every required input to have a default.',
   'Nodes run one at a time unless limits.concurrency (1-4) says otherwise; then nodes that do not depend on each other overlap.',
   'Ask the owner (ask_user) for anything you do not know — a sensor command, a folder, an endpoint name — rather than guessing.',

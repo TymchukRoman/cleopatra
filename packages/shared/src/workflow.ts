@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OVERLAY_KINDS } from './overlay.js';
 
 /**
  * What a workflow is (D-149; spec §1).
@@ -132,6 +133,18 @@ export const Node = z.discriminatedUnion('kind', [
     text: Template.min(1),
     channel: z.enum(['telegram', 'discord']).optional(),
   }) }),
+  /**
+   * Keeps an overlay up to date (D-150): lines rendered from earlier nodes,
+   * written to the panel with this title, which is made the first time as
+   * `overlayKind`. Replaced each run, or added to. It shows text and runs
+   * nothing, so outside content may reach it, as it may a notification.
+   */
+  z.object({ ...base, kind: z.literal('overlay'), params: z.object({
+    overlay: z.string().trim().min(1).max(80),
+    overlayKind: z.enum(OVERLAY_KINDS).default('metrics'),
+    text: Template.min(1),
+    mode: z.enum(['replace', 'append']).default('replace'),
+  }) }),
   z.object({ ...base, kind: z.literal('artifact'), params: z.object({
     path: Template.min(1).max(200),
     content: Template.optional(),
@@ -175,7 +188,7 @@ export const Node = z.discriminatedUnion('kind', [
 export type Node = z.infer<typeof Node>;
 export type NodeKind = Node['kind'];
 export const NODE_KINDS: NodeKind[] = [
-  'start', 'shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'workflow', 'wait', 'repeat', 'if',
+  'start', 'shell', 'script', 'tool', 'prompt', 'http', 'notify', 'overlay', 'artifact', 'extract', 'workflow', 'wait', 'repeat', 'if',
 ];
 
 /** How deep workflows may call workflows: a call inside a call inside a call. */
@@ -573,6 +586,7 @@ export function templatedFields(node: Node): { field: string; text: string }[] {
       ...(node.params.body === undefined ? [] : [{ field: 'params.body', text: node.params.body }]),
     ];
     case 'notify': return [{ field: 'params.text', text: node.params.text }];
+    case 'overlay': return [{ field: 'params.text', text: node.params.text }];
     case 'workflow': return Object.entries(node.params.args).map(([k, v]) => ({ field: `params.args.${k}`, text: v }));
     case 'artifact': return [
       { field: 'params.path', text: node.params.path },
@@ -745,7 +759,7 @@ export function untrustedNodes(w: Workflow, ctx: TaintContext = {}): Set<string>
     return ctx.childOutputTrusted(node.params.workflow, filled);
   };
   const shaped = (node: Node): boolean =>
-    (node.kind === 'script' || node.kind === 'tool' || node.kind === 'notify' || node.kind === 'artifact') && readsUntrusted(node);
+    (node.kind === 'script' || node.kind === 'tool' || node.kind === 'notify' || node.kind === 'overlay' || node.kind === 'artifact') && readsUntrusted(node);
   const ownUntrusted = (node: Node): boolean =>
     !isTrusted(node) || (node.kind === 'workflow' && !callIsTrusted(node));
 

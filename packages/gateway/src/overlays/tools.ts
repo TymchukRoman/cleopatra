@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  OVERLAY_KINDS, OverlayContentSchema, contentFromLines,
+  OVERLAY_KINDS, OverlayContentSchema, contentFromLines, appendContent,
   type Overlay, type OverlayContent, type OverlayKind,
 } from '@cleo/shared';
 import type { ToolRegistry } from '../mcp/tools.js';
@@ -47,28 +47,6 @@ function build(kind: OverlayKind, lines: string[] | undefined, text: string | un
     throw new Error(`That does not fit an overlay: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}.`);
   }
   return parsed.data;
-}
-
-/** Appending: to-dos keep their ticks and skip a repeat, metric rows update by label. */
-function append(current: OverlayContent, added: OverlayContent): OverlayContent {
-  if (current.kind === 'todo' && added.kind === 'todo') {
-    const have = new Set(current.items.map((i) => i.id));
-    return { kind: 'todo', items: [...current.items, ...added.items.filter((i) => !have.has(i.id))] };
-  }
-  if (current.kind === 'list' && added.kind === 'list') return { kind: 'list', items: [...current.items, ...added.items] };
-  if (current.kind === 'metrics' && added.kind === 'metrics') {
-    const rows = current.rows.map((r) => ({ ...r }));
-    for (const row of added.rows) {
-      const at = rows.findIndex((r) => r.label.toLowerCase() === row.label.toLowerCase());
-      if (at >= 0) rows[at] = { label: rows[at]!.label, value: row.value };
-      else rows.push(row);
-    }
-    return { kind: 'metrics', rows };
-  }
-  if (current.kind === 'note' && added.kind === 'note') {
-    return { kind: 'note', text: [current.text, added.text].filter(Boolean).join('\n') };
-  }
-  return added;
 }
 
 export function registerOverlayTools(deps: OverlayToolDeps): void {
@@ -118,7 +96,7 @@ export function registerOverlayTools(deps: OverlayToolDeps): void {
       const current = find(name);
       const content = lines === undefined && text === undefined
         ? current.content
-        : adding ? append(current.content, build(current.content.kind, lines, text)) : build(current.content.kind, lines, text);
+        : adding ? appendContent(current.content, build(current.content.kind, lines, text)) : build(current.content.kind, lines, text);
       const checked = OverlayContentSchema.safeParse(content);
       if (!checked.success) throw new Error('That would make the overlay longer than it can hold (fifty lines).');
       const updated = overlays.update(current.id, { content: checked.data, ...(title ? { title } : {}) })!;

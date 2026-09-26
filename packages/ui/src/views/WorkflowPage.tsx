@@ -25,7 +25,7 @@ import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, histo
  * verdict on save is pinned to the same nodes.
  */
 
-const KINDS: NodeKind[] = ['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact', 'extract', 'workflow', 'wait', 'repeat', 'if'];
+const KINDS: NodeKind[] = ['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'overlay', 'artifact', 'extract', 'workflow', 'wait', 'repeat', 'if'];
 
 function blank(name: string): Workflow {
   return validateWorkflow({ name, description: 'A new workflow.', nodes: [

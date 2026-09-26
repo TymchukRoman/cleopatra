@@ -11,7 +11,7 @@ import type { Agent } from '../agent/agent.js';
 import type { OwnerNotifier } from '../channels/notifier.js';
 import type { Store } from '../store/store.js';
 import { confineToRoot } from '../fs/confine.js';
-import { MAX_OUTPUT_BYTES, composeEndpointUrl } from '@cleo/shared';
+import { MAX_OUTPUT_BYTES, composeEndpointUrl, contentFromLines, appendContent, OverlayContentSchema } from '@cleo/shared';
 import { GrantBook, payloadHash, WORKFLOW_STEP_TOOL } from './grants.js';
 import type { StepRunner, StepContext, StepOutcome, RunnerKind } from './engine.js';
 
@@ -320,6 +320,36 @@ export function notifyRunner(deps: { notifier: Pick<OwnerNotifier, 'notify'> }):
   } };
 }
 
+/**
+ * Keeps an overlay up to date (D-150): the rendered lines go to the panel
+ * with this title, made the first time as the node's kind. A panel that
+ * already exists keeps its own kind. It shows text on the desktop and runs
+ * nothing, so it needs no approval, like a notification.
+ */
+export function overlayRunner(deps: { store: Store; overlayHost?: { sync(): void } | undefined }): StepRunner {
+  return { async run(ctx) {
+    const node = ctx.node;
+    if (node.kind !== 'overlay') throw new Error(`overlayRunner given a ${node.kind} node`);
+    const title = node.params.overlay.trim();
+    const existing = deps.store.overlays.find(title);
+    const kind = existing?.content.kind ?? node.params.overlayKind;
+    const written = contentFromLines(kind, ctx.render(node.params.text));
+    const content = existing && node.params.mode === 'append' ? appendContent(existing.content, written) : written;
+    const checked = OverlayContentSchema.safeParse(content);
+    if (!checked.success) {
+      return { kind: 'ran', ok: false, output: '', error: `That is more than "${title}" can hold: fifty lines, two hundred characters each.` };
+    }
+    const overlay = existing
+      ? deps.store.overlays.update(existing.id, { content: checked.data })!
+      : deps.store.overlays.create({ title, content: checked.data, open: true });
+    deps.overlayHost?.sync();
+    const c = overlay.content;
+    const count = c.kind === 'metrics' ? `${c.rows.length} row${c.rows.length === 1 ? '' : 's'}`
+      : c.kind === 'note' ? 'a note' : `${c.items.length} item${c.items.length === 1 ? '' : 's'}`;
+    return { kind: 'ran', ok: true, output: `${overlay.title}: ${count}` };
+  } };
+}
+
 /** Anything outside `[A-Za-z0-9._ -]` becomes `-`, so a timestamp with colons is still a file (§1.6). */
 export function safeArtifactName(rendered: string): string {
   const cleaned = rendered.replace(/[^A-Za-z0-9._ -]/g, '-').replace(/^\.+/, '').trim();
@@ -356,6 +386,8 @@ export interface RunnerDeps {
   endpoints: EndpointBook;
   notifier: Pick<OwnerNotifier, 'notify'>;
   fetchImpl?: typeof fetch;
+  /** Overlays (D-150): started when a step opens one. */
+  overlayHost?: { sync(): void } | undefined;
 }
 
 export function buildRunners(deps: RunnerDeps): Record<RunnerKind, StepRunner> {
@@ -366,6 +398,7 @@ export function buildRunners(deps: RunnerDeps): Record<RunnerKind, StepRunner> {
     prompt: promptRunner(deps),
     http: httpRunner(deps),
     notify: notifyRunner(deps),
+    overlay: overlayRunner(deps),
     artifact: artifactRunner(deps),
   };
 }

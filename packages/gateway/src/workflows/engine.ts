@@ -50,7 +50,7 @@ export interface StepContext {
 }
 
 export interface StepRunner { run(ctx: StepContext): Promise<StepOutcome> }
-export type RunnerKind = 'shell' | 'script' | 'tool' | 'prompt' | 'http' | 'notify' | 'artifact';
+export type RunnerKind = 'shell' | 'script' | 'tool' | 'prompt' | 'http' | 'notify' | 'overlay' | 'artifact';
 
 export interface EngineDeps {
   store: WorkflowStore;

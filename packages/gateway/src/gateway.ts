@@ -1127,6 +1127,13 @@ ${text}
       onApprovalRaised: (id) => { void flow.deliver(id); },
       onWithdrawn: (approval) => { void flow.afterWebDecision(approval); },
     });
+    // Overlays (D-150): the process that draws them, started when one is open.
+    const overlayHost = new OverlayHost({
+      baseUrl: () => (actualPortRef.value > 0 ? `http://127.0.0.1:${actualPortRef.value}` : null),
+      openCount: () => store.overlays.openOnes().length,
+      spawn: options.overlaySpawn ?? (process.env['CLEOPATRA_OVERLAYS_HEADLESS'] === '1' ? headlessSpawn : undefined),
+      log,
+    });
     workflowBook = new WorkflowBook({
       store: store.workflows, grants: workflowGrants, jobBook, endpoints: endpointBook,
       tools: generatedTools, onScheduleChanged: () => scheduler.syncCustomJobs(),
@@ -1145,7 +1152,7 @@ ${text}
         hostExec: new HostExec(store), workspace: WORKSPACE_DIR, grants: workflowGrants, approvals, store,
         onApprovalRaised: (id) => { void flow.deliver(id); },
         executor: (resultsDir) => new ToolExecutor(sandbox, resultsDir),
-        tools: generatedTools, agent, endpoints: endpointBook, notifier,
+        tools: generatedTools, agent, endpoints: endpointBook, notifier, overlayHost,
       }),
     });
     const interrupted = workflowEngine.failInterrupted();
@@ -1155,13 +1162,6 @@ ${text}
       notify: async (text) => { await notifier.notify({ text }, 'workflow'); },
     });
     const operatorToken = OperatorToken.create(options.stateDir);
-    // Overlays (D-150): the process that draws them, started when one is open.
-    const overlayHost = new OverlayHost({
-      baseUrl: () => (actualPortRef.value > 0 ? `http://127.0.0.1:${actualPortRef.value}` : null),
-      openCount: () => store.overlays.openOnes().length,
-      spawn: options.overlaySpawn ?? (process.env['CLEOPATRA_OVERLAYS_HEADLESS'] === '1' ? headlessSpawn : undefined),
-      log,
-    });
     registerWorkflowTools({
       registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
       notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },

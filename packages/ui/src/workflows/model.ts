@@ -23,6 +23,7 @@ export const KIND_INFO: Record<NodeKind, { label: string; sentence: string; glyp
   prompt: { label: 'Ask Cleo', sentence: 'One Claude run with a fixed profile: host, web or sandbox. Web and sandbox answers are untrusted.', glyph: 'chat' },
   http: { label: 'Call an endpoint', sentence: 'A registered endpoint by name. Reads happen; writes are approved. The answer is untrusted.', glyph: 'globe' },
   notify: { label: 'Notify me', sentence: 'A message to your channels, with values from earlier nodes.', glyph: 'send' },
+  overlay: { label: 'Show on an overlay', sentence: 'Writes lines to a panel over your other windows, made the first time: numbers, a list, to-dos or a note. Each run replaces them or adds to them.', glyph: 'overlay' },
   artifact: { label: 'Keep a file', sentence: 'Writes text, or copies a file an earlier node produced, into the Library.', glyph: 'book' },
   extract: { label: 'Read a value', sentence: 'Takes one value out of an earlier output by JSON path or pattern. Nothing runs; it is as trusted as what it reads.', glyph: 'filter' },
   workflow: { label: 'Run a workflow', sentence: 'Runs another of your workflows with values from this one; its result becomes this node output. It is as trusted as what it can return.', glyph: 'flow' },
@@ -50,6 +51,7 @@ export function defaultParams(kind: NodeKind): Node['params'] {
     case 'prompt': return { profile: 'host', prompt: '', onError: 'stop', ...NO_RETRIES };
     case 'http': return { endpoint: '', saveAs: 'text', timeoutSeconds: 30, onError: 'stop', ...NO_RETRIES };
     case 'notify': return { text: '' };
+    case 'overlay': return { overlay: '', overlayKind: 'metrics', text: '', mode: 'replace' };
     case 'artifact': return { path: '', content: '' };
     case 'extract': return { from: '', json: 'value', group: 0, onError: 'stop' };
     case 'workflow': return { workflow: '', args: {}, onError: 'stop' };
@@ -68,6 +70,7 @@ export function summaryOf(node: Node): string {
     case 'prompt': return `${node.params.profile} · ${node.params.prompt.split('\n')[0] ?? ''}`;
     case 'http': return node.params.path ? `${node.params.endpoint} / ${node.params.path}` : node.params.endpoint;
     case 'notify': return node.params.text.split('\n')[0] ?? '';
+    case 'overlay': return `${node.params.overlay} · ${node.params.mode === 'append' ? 'adds' : 'replaces'}`;
     case 'artifact': return node.params.path;
     case 'extract': return `${node.params.from} · ${node.params.json ?? node.params.regex ?? ''}`;
     case 'workflow': return node.params.workflow;
