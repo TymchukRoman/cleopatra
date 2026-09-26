@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -235,5 +235,32 @@ describe('making a workflow from chat in the owner\'s words (D-151, round 3)', (
     expect(PROFILES['web-research'].tools).not.toContain('build_workflow');
     expect(RESERVED_TOOL_NAMES as readonly string[]).toContain('build_workflow');
     expect(r.tierOf('build_workflow')).toBe(2);
+  });
+});
+
+describe('the result of a run started from chat (round 3)', () => {
+  // "Run weather-now" from Telegram answered "it is running", and the result
+  // went where the owner could not see it from their phone.
+  const said = { ...spec, inputs: [{ kind: 'text', name: 'w', label: 'W', default: 'hi' }], result: 'Said {{ inputs.w }}' };
+
+  it('answers with the result when the run finishes soon', async () => {
+    book.save(said, 'ui');
+    const out = await registry.invoke('run_workflow', { name: 'demo', args: { w: 'hello' } }, ctx) as { started: boolean; status: string; result: string };
+    expect(out).toMatchObject({ started: true, status: 'done', result: 'Said hello' });
+  });
+
+  it('a slower one answers that it is running, and its result comes as a reply-kind message', async () => {
+    book.save(said, 'ui');
+    const replies: string[] = [];
+    const slow: StepRunner = { async run(c) { await new Promise((r) => setTimeout(r, 300)); return { kind: 'ran', ok: true, output: c.node.id }; } };
+    const runners = Object.fromEntries((['shell', 'script', 'tool', 'prompt', 'http', 'notify', 'artifact'] as RunnerKind[]).map((k) => [k, slow])) as Record<RunnerKind, StepRunner>;
+    const store = Store.open(':memory:');
+    const engine = new WorkflowEngine({ store: store.workflows, runners, runsDir: mkdtempSync(join(tmpdir(), 'wf-')), log: pino({ level: 'silent' }) });
+    const r = new ToolRegistry();
+    registerWorkflowTools({ registry: r, book, engine, reverts, notifyOwner: async (t) => { told.push(t); }, notifyResult: async (t) => { replies.push(t); }, resultWaitMs: 20 });
+    const out = await r.invoke('run_workflow', { name: 'demo', args: { w: 'later' } }, ctx) as { started: boolean; finished: boolean; note: string };
+    expect(out).toMatchObject({ started: true, finished: false });
+    expect(out.note).toMatch(/notification/);
+    await vi.waitFor(() => expect(replies).toEqual(['demo: Said later']));
   });
 });

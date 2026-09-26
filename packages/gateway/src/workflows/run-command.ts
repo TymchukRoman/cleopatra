@@ -1,4 +1,4 @@
-import { resultText, type Workflow } from '@cleo/shared';
+import { resultText, type Workflow, type WorkflowRun } from '@cleo/shared';
 import type { CommandRouter } from '../channels/commands.js';
 import { chunkText } from '../channels/pipeline.js';
 import type { WorkflowBook } from './book.js';
@@ -36,6 +36,19 @@ export function parseRunArgs(rest: string, workflow: Workflow): Record<string, s
   return args;
 }
 
+/** What a run the owner started came to, in a line, for the chat that asked (round 3). */
+export function finishedText(name: string, run: WorkflowRun, workflow: Workflow): string {
+  if (run.status === 'done') {
+    const said = resultText(run, workflow).trim();
+    return said ? `${name}: ${said}` : `${name} finished.`;
+  }
+  if (run.status === 'awaiting-approval') {
+    const label = workflow.nodes.find((n) => n.id === run.awaitingNode)?.label ?? run.awaitingNode ?? '?';
+    return `${name} is waiting for your approval of "${label}" on Approvals. It carries on once you decide.`;
+  }
+  return `${name} ${run.status}${run.error ? `: ${run.error}` : '.'}`;
+}
+
 export function registerRunCommand(commands: CommandRouter, deps: RunCommandDeps): void {
   commands.register('run', 'Run one of your workflows: /run name, then name=value for its inputs', async (argv, raw, reply) => {
     const name = argv[0];
@@ -69,17 +82,7 @@ export function registerRunCommand(commands: CommandRouter, deps: RunCommandDeps
     if (reply) {
       void started.settled
         .then(async (run) => {
-          let text: string;
-          if (run.status === 'done') {
-            const said = resultText(run, stored.workflow).trim();
-            text = said ? `${name}: ${said}` : `${name} finished.`;
-          } else if (run.status === 'awaiting-approval') {
-            const label = stored.workflow.nodes.find((n) => n.id === run.awaitingNode)?.label ?? run.awaitingNode ?? '?';
-            text = `${name} is waiting for your approval of "${label}" on Approvals. It carries on once you decide.`;
-          } else {
-            text = `${name} ${run.status}${run.error ? `: ${run.error}` : '.'}`;
-          }
-          for (const chunk of chunkText(text, 3800)) await reply(chunk);
+          for (const chunk of chunkText(finishedText(name, run, stored.workflow), 3800)) await reply(chunk);
         })
         // The run row carries what happened; a reply that could not be sent
         // has nowhere else to go.

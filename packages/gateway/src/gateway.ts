@@ -1194,6 +1194,8 @@ ${text}
       registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
       notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },
       author: workflowAuthor,
+      // A run the owner asked for from chat: an answer they are waiting for.
+      notifyResult: async (text) => { await notifier.notify({ text }, 'reply'); },
     });
     // "Bookmark this" from chat (round 2); host-work only, typed answer only.
     registerLinkTools({ registry: toolRegistry, links });

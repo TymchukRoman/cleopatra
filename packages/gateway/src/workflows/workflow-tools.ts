@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { Workflow } from '@cleo/shared';
+import { Workflow, resultText } from '@cleo/shared';
 import type { ToolRegistry } from '../mcp/tools.js';
 import type { RevertBook } from '../tiers/revert.js';
 import type { WorkflowBook } from './book.js';
 import { WorkflowEngine, checkArgs } from './engine.js';
 import type { DraftRequest, DraftResult } from './author.js';
+import { finishedText } from './run-command.js';
 
 /**
  * Workflows from the chat box (D-149, spec §7).
@@ -47,6 +48,14 @@ export interface WorkflowToolDeps {
   notifyOwner: (text: string) => Promise<void>;
   /** The workflow author (D-151), for change_workflow. */
   author?: { draft(req: DraftRequest): Promise<DraftResult> } | undefined;
+  /**
+   * Where the result of a run started from chat goes when it outlasts the
+   * turn: an answer the owner is waiting for, so not held by quiet hours
+   * (round 3). notifyOwner when absent.
+   */
+  notifyResult?: (text: string) => Promise<void>;
+  /** How long run_workflow waits to answer with the result itself; a minute. */
+  resultWaitMs?: number;
 }
 
 export function registerWorkflowTools(deps: WorkflowToolDeps): void {
@@ -248,7 +257,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
 
   registry.define({
     name: 'run_workflow',
-    description: 'Start one of the owner\'s workflows with the given inputs. Answers with the run id; the run continues on its own.',
+    description: 'Run one of the owner\'s workflows with the given inputs. Answers with its result when it finishes within a minute; a longer one answers that it is running, and its result reaches the owner as a notification.',
     tier: 2,
     input: z.object({
       name: z.string().min(2).max(40),
@@ -263,8 +272,25 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
       const bound = checkArgs(stored.workflow, args);
       if (!bound.ok) return { started: false, fields: bound.fields, reason: `Some inputs are missing: ${Object.values(bound.fields).join(' ')}` };
       const started = engine.start({ workflow: stored.workflow, version: stored.version, args: bound.args, trigger: 'chat' });
-      void started.settled;
-      return { started: true, runId: started.run.id, note: 'It is running. The owner can watch it on the Workflows screen.' };
+      // Most runs are seconds long, and the owner asked in order to hear the
+      // answer (round 3): wait for it, up to a minute, and say it. One that
+      // takes longer answers where the owner will see it when it is done.
+      let timer: NodeJS.Timeout | undefined;
+      const finished = await Promise.race([
+        started.settled,
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), deps.resultWaitMs ?? 60_000); }),
+      ]);
+      clearTimeout(timer);
+      if (finished) {
+        return {
+          started: true, runId: started.run.id, status: finished.status,
+          result: finished.status === 'done' ? resultText(finished, stored.workflow) : finishedText(name, finished, stored.workflow),
+          note: 'Tell the owner the result.',
+        };
+      }
+      const send = deps.notifyResult ?? notifyOwner;
+      void started.settled.then((run) => send(finishedText(name, run, stored.workflow))).catch(() => { /* the run row carries it */ });
+      return { started: true, finished: false, runId: started.run.id, note: 'It is still running. Its result arrives as a notification when it finishes.' };
     },
   });
 }
