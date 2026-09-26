@@ -274,6 +274,14 @@ export const Workflow = z.object({
      */
     concurrency: z.number().int().min(1).max(MAX_CONCURRENCY).default(1),
   }).default({ wallClockMinutes: DEFAULT_WALL_CLOCK_MINUTES, concurrency: 1 }),
+  /**
+   * What the workflow hands back: to a workflow that calls it, to a scheduled
+   * run's delivery, to `cleo run`. Rendered once the run has ended. Absent,
+   * it is the last node in order that said something, which in a workflow
+   * that branches is not always the one that matters (workflow test,
+   * 2026-09-26: a called pc-health handed back an if's "false").
+   */
+  result: Template.optional(),
 });
 export type Workflow = z.infer<typeof Workflow>;
 /** What an author writes: defaults may be absent. */
@@ -692,6 +700,44 @@ export function referenceProblems(w: Workflow): Problem[] {
       }
     }
   }
+  problems.push(...resultProblems(w, nodes, inputs, enclosing));
+  return problems;
+}
+
+/**
+ * The result is read after the run, so it may name any node; not one inside
+ * a repeat, whose last pass is not a result, and not one that is not there.
+ */
+function resultProblems(w: Workflow, nodes: Map<string, Node>, inputs: Set<string>, enclosing: Map<string, string>): Problem[] {
+  if (w.result === undefined) return [];
+  const problems: Problem[] = [];
+  for (const ref of templateReferences(w.result)) {
+    const parts = ref.split('.');
+    const quoted = `"{{ ${ref} }}"`;
+    if ((RUN_FACTS as readonly string[]).includes(ref)) continue;
+    if (parts[0] === 'inputs' && parts.length === 2) {
+      if (!inputs.has(parts[1]!)) problems.push(problem(null, 'result', `${quoted} names an input this workflow does not declare.`));
+      continue;
+    }
+    if (parts[0] === 'nodes' && parts.length === 3) {
+      const [, targetId, prop] = parts as [string, string, string];
+      const target = nodes.get(targetId);
+      if (!target) { problems.push(problem(null, 'result', `${quoted} refers to "${targetId}", which is not a node.`)); continue; }
+      const fields: readonly string[] = target.kind === 'repeat' ? REPEAT_FIELDS : NODE_FIELDS;
+      if (!fields.includes(prop)) {
+        problems.push(problem(null, 'result', target.kind === 'repeat'
+          ? `${quoted} asks for "${prop}"; a repeat offers outputs, numbers or count.`
+          : `${quoted} asks for "${prop}"; a node offers output, number, exitCode or file.`));
+        continue;
+      }
+      const body = enclosing.get(targetId);
+      if (body !== undefined) {
+        problems.push(problem(null, 'result', `${quoted} refers to "${targetId}", which runs inside a repeat; read "{{ nodes.${body}.outputs }}" instead.`));
+      }
+      continue;
+    }
+    problems.push(problem(null, 'result', `${quoted} is not something a template can read.`));
+  }
   return problems;
 }
 
@@ -941,10 +987,46 @@ export function firstNumber(text: string): number | null {
   return m ? Number(m[0]) : null;
 }
 
-/** The output of the last node in walk order that produced one (§8). */
+/** One field of one node's result, as a template reads it; null when the node offers no such field. */
+export function nodeField(r: NodeResult, field: string): string | null {
+  switch (field) {
+    case 'output': return r.output;
+    case 'number': return r.number === null ? '' : String(r.number);
+    case 'exitCode': return r.exitCode === null ? '' : String(r.exitCode);
+    case 'file': return r.file ?? '';
+    case 'outputs': return (r.outputs ?? []).join('\n');
+    case 'numbers': return (r.numbers ?? []).join(', ');
+    case 'count': return String(r.count ?? 0);
+    default: return null;
+  }
+}
+
+/**
+ * What a run hands back (§8): the workflow's `result`, rendered, when it
+ * says one; otherwise the output of the last node in walk order that
+ * produced one, never an if's yes-or-no.
+ */
 export function resultText(run: WorkflowRun, w: Workflow): string {
+  if (w.result !== undefined && w.result.trim() !== '') {
+    return renderTemplate(w.result, (ref) => {
+      if (ref === 'now') return run.endedAt ?? run.startedAt;
+      if (ref === 'run.id') return run.id;
+      if (ref === 'run.startedAt') return run.startedAt;
+      if (ref === 'workflow.name') return w.name;
+      const [head, name, field] = ref.split('.');
+      if (head === 'inputs' && name !== undefined) return run.args[name] ?? '';
+      // A node that did not run, or was skipped, reads as nothing.
+      if (head === 'nodes' && name !== undefined && field !== undefined) {
+        const r = run.nodes[name];
+        return r ? nodeField(r, field) ?? '' : '';
+      }
+      return '';
+    }).text;
+  }
+  const kinds = new Map(w.nodes.map((n) => [n.id, n.kind]));
   const order = topologicalOrder(w) ?? w.nodes.map((n) => n.id);
   for (const id of [...order].reverse()) {
+    if (kinds.get(id) === 'if') continue;
     const r = run.nodes[id];
     if (r && !r.skipped && r.output.trim()) return r.output;
   }

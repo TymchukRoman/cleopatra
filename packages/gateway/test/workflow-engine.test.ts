@@ -492,6 +492,16 @@ describe('calling another workflow (round 2)', () => {
     expect(childRun.trigger).toBe('workflow');
   });
 
+  it('a child that says its result hands that back, not whatever ran last (workflow test, 2026-09-26)', async () => {
+    const iff = { id: 'low', kind: 'if', label: 'Low?', position: { x: 0, y: 0 }, params: { when: { check: 'below', node: 'read', value: 30 } } };
+    const child = wf([start, shell('read', 'CPU 14'), iff, notify('warn', 'low')],
+      [edge('start', 'read'), edge('read', 'low'), edge('low', 'warn', 'true')], { name: 'pc-health', result: 'Readings: {{ nodes.read.output }}' });
+    const parent = wf([start, call('c', 'pc-health'), notify('n', 'got {{ nodes.c.output }}')], [edge('start', 'c'), edge('c', 'n')]);
+    const done = await (await withCalls({ 'pc-health': child })).start({ workflow: parent, version: 1, args: {}, trigger: 'ui' }).settled;
+    expect(done.nodes['c']?.output).toBe('Readings: CPU 14');
+    expect(calls.at(-1)?.rendered).toBe('got Readings: CPU 14');
+  });
+
   it('a child that fails fails the call with its reason; one that waits blocks it', async () => {
     const child = wf([start, shell('boom')], [edge('start', 'boom')], { name: 'breaks' });
     const parent = wf([start, call('c', 'breaks')], [edge('start', 'c')]);

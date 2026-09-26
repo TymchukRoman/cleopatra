@@ -6,7 +6,7 @@ import {
   type Workflow, type Node, type NodeResult, type WorkflowRun, type RunTrigger, type Condition, type RunPlan,
   topologicalOrder, repeatBodies, bodyOf, incoming, outgoing, nodeMap, renderTemplate, untrustedNodes, taintProblems, ancestorsOf,
   firstNumber, validateWorkflow, MAX_ITERATIONS, MAX_OUTPUT_BYTES, KEPT_OUTPUT_BYTES, REPEAT_BOUNDS, boundInput,
-  MAX_CALL_DEPTH, untrustedArgs, resultText, type TaintContext,
+  MAX_CALL_DEPTH, untrustedArgs, resultText, nodeField, type TaintContext,
 } from '@cleo/shared';
 import { extractValue } from './extract.js';
 import { validateValues, type ToolInput } from '../tools-creator/spec.js';
@@ -466,17 +466,7 @@ export class WorkflowEngine {
       if (p[0] === 'inputs' && p[1] !== undefined) return state.run.args[p[1]] ?? null;
       if (p[0] === 'nodes' && p[1] !== undefined) {
         const r = view.get(p[1]);
-        if (!r) return null;
-        switch (p[2]) {
-          case 'output': return r.output;
-          case 'number': return r.number === null ? '' : String(r.number);
-          case 'exitCode': return r.exitCode === null ? '' : String(r.exitCode);
-          case 'file': return r.file ?? '';
-          case 'outputs': return (r.outputs ?? []).join('\n');
-          case 'numbers': return (r.numbers ?? []).join(', ');
-          case 'count': return String(r.count ?? 0);
-          default: return null;
-        }
+        return r && p[2] !== undefined ? nodeField(r, p[2]) : null;
       }
       return null;
     };
