@@ -4,6 +4,7 @@ import type { ToolRegistry } from '../mcp/tools.js';
 import type { RevertBook } from '../tiers/revert.js';
 import type { WorkflowBook } from './book.js';
 import { WorkflowEngine, checkArgs } from './engine.js';
+import type { DraftRequest, DraftResult } from './author.js';
 
 /**
  * Workflows from the chat box (D-149, spec §7).
@@ -44,6 +45,8 @@ export interface WorkflowToolDeps {
   engine: WorkflowEngine;
   reverts: RevertBook;
   notifyOwner: (text: string) => Promise<void>;
+  /** The workflow author (D-151), for change_workflow. */
+  author?: { draft(req: DraftRequest): Promise<DraftResult> } | undefined;
 }
 
 export function registerWorkflowTools(deps: WorkflowToolDeps): void {
@@ -109,6 +112,74 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
         note: needsApproval.length > 0
           ? `Saved. Tell the owner which steps are waiting for approval: ${needsApproval.join(', ')}. It cannot run those until they say yes.`
           : 'Saved. The owner can run it from the Workflows screen, with `cleo run`, or you can with run_workflow.',
+      };
+    },
+  });
+
+  /**
+   * Change a workflow in the owner's words, from chat or Telegram (D-151,
+   * ledger 333): the same author as Change with AI on the page, with its
+   * checks, saved as a new version the owner can undo. A change that needs a
+   * new endpoint is not made here: registering an address is the owner's
+   * call, made on the page where it is listed with Try before Save.
+   */
+  registry.define({
+    name: 'change_workflow',
+    description:
+      'Change one of the owner\'s workflows the way they asked, in their words ("run it weekly", "also send it to me on Telegram"). ' +
+      'The change is drafted and checked as a save would be, saved as a new version, reported, and can be undone. ' +
+      'Use list_workflows to find the name. Pass the owner\'s words as they are.',
+    tier: 2,
+    input: z.object({
+      name: z.string().min(2).max(40),
+      change: z.string().min(1).max(2000).describe('What the owner wants changed, in their words.'),
+    }),
+    run: async ({ name, change }) => {
+      const stored = book.get(name);
+      if (!stored) {
+        const known = book.list().map((w) => w.name);
+        return { changed: false, reason: known.length ? `No workflow called "${name}". There is: ${known.join(', ')}.` : 'There are no workflows yet.' };
+      }
+      if (!deps.author) return { changed: false, reason: 'Changing a workflow needs a model to draft with, and none is set up here.' };
+      let result: DraftResult;
+      try {
+        result = await deps.author.draft({ prompt: change, current: stored.workflow, signal: AbortSignal.timeout(15 * 60_000) });
+      } catch (err) {
+        return { changed: false, reason: err instanceof Error ? err.message : String(err) };
+      }
+      if (result.endpoints.length > 0) {
+        return {
+          changed: false,
+          reason: `That change reads from an address that is not registered (${result.endpoints.map((e) => `${e.name}: GET ${e.url}`).join('; ')}). ` +
+            'Registering one is the owner\'s call: ask them to use Change with AI on the workflow\'s page, where it is listed with Try before Save.',
+        };
+      }
+      if (!result.ok) {
+        return {
+          changed: false,
+          problems: result.problems.map((p) => (p.node ? `Node ${p.node}: ${p.message}` : p.message)),
+          note: 'Nothing was saved. Tell the owner what went wrong, or try again with the change put another way.',
+        };
+      }
+      if (result.changes.length === 0) return { changed: false, reason: 'The draft came back the same as the workflow already is; nothing was saved.' };
+      const out = book.save(result.workflow, 'chat');
+      if (!out.ok) return { changed: false, problems: out.problems.map((p) => (p.node ? `Node ${p.node}: ${p.message}` : p.message)) };
+
+      const previous = stored.version;
+      const handle = reverts.record<{ name: string; version: number }>({
+        receipt: { name, version: previous },
+        describes: `Put the "${name}" workflow back as it was (version ${previous})`,
+        revert: async ({ name: n, version }) => { book.restore(n, version); },
+      });
+      const needsApproval = out.approvals.map((a) => String((a.payload as { node?: string }).node ?? ''));
+      await notifyOwner(
+        `⛭ Changed workflow "${name}":\n${result.changes.map((c) => `• ${c}`).join('\n')}` +
+        (result.assumptions.length > 0 ? `\nAssumed: ${result.assumptions.join('; ')}` : '') +
+        (needsApproval.length > 0 ? `\n\n${needsApproval.length} step${needsApproval.length === 1 ? '' : 's'} need${needsApproval.length === 1 ? 's' : ''} your approval before it can run.` : ''),
+      );
+      return {
+        changed: true, name, version: out.version, changes: result.changes, assumptions: result.assumptions, needsApproval, revertId: handle.id,
+        note: 'Saved as a new version. Tell the owner what changed; it can be undone.',
       };
     },
   });

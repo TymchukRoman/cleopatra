@@ -5436,6 +5436,8 @@ the first. The public sources in the brief are a list someone must keep true.
 A draft is only as good as the model, which is why nothing it writes is saved
 or run until the owner has looked.
 
-**Deliberately not built.** Changing a workflow through the author from chat;
+**From chat, since (round 3).** `change_workflow` (host-work, tier 2) takes the owner's words and a workflow's name, drafts through the same author, saves a new version, says what changed and can be undone. A change that needs a new endpoint is refused there and sent to the page, where the address is listed with Try before Save.
+
+**Deliberately not built.**
 `cleo workflow draft` from a terminal; asking questions before drafting (the
 owner chose "assume and say so"). Each is a ledger row.

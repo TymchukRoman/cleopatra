@@ -1170,10 +1170,6 @@ ${text}
       notify: async (text) => { await notifier.notify({ text }, 'workflow'); },
     });
     const operatorToken = OperatorToken.create(options.stateDir);
-    registerWorkflowTools({
-      registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
-      notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },
-    });
     // The workflow author (D-151): a prompt in, a checked draft out, nothing
     // saved and nothing run. Its model has no tools on either engine.
     const workflowAuthor = new WorkflowAuthor({
@@ -1192,6 +1188,11 @@ ${text}
       triggerText: describeTrigger,
     });
     const workflowDrafts = new DraftBook({ author: workflowAuthor, activities });
+    registerWorkflowTools({
+      registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
+      notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },
+      author: workflowAuthor,
+    });
     // "Bookmark this" from chat (round 2); host-work only, typed answer only.
     registerLinkTools({ registry: toolRegistry, links });
     // Overlays from chat (D-150); host-work only, typed answers only.

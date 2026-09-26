@@ -53,10 +53,29 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 330 | A saved workflow that no longer validates could not be opened to be fixed | bug | done | D-151; the refusal carries its spec |
 | 331 | Try the address said "no answer" about a server that never answers HEAD | bug | done | D-68; a GET follows, body unread |
 | 332 | A `{{ … }}` that tries to read and cannot passed every check and printed its braces | bug | done | D-149 |
-| 333 | Change a workflow from chat through the author | feature | open | D-151, not built in the first version |
+| 333 | Change a workflow from chat through the author | feature | done | D-151; change_workflow, host-work, tier 2 with Undo; a new endpoint goes to the page |
 | 334 | `cleo workflow draft "<prompt>"` from a terminal | feature | open | D-151, not built in the first version |
 | 335 | Stop on a workflow run’s card on Home answered 409 | bug | done | D-149; routed by task id prefix |
 | 336 | Each Claude round of the workflow author is kept as an episode that `recall` returns | bug | open | D-151; a turn flag not to remember, when Claude is signed in to test it |
+| 337 | Workflow templates that run on a fresh install (top songs, PC health, weather, release watch, Hacker News, network check) | feature | done | D-149; they bring their read-only endpoints |
+| 338 | Home’s day facts stalled the gateway 0.26 s a visit (a locale formatter built per activity row) | bug | done | performance audit, round 3 |
+| 339 | A shell step that timed out, or a stopped run, left its script running on the PC | bug | done | error-safety audit, round 3; the whole tree is ended |
+| 340 | A long repeat kept every pass’s output in its run row, rewritten on each save | bug | done | performance audit, round 3 |
+| 341 | One corrupt workflow run row stopped every start | bug | done | error-safety audit, round 3 |
+| 342 | A conversation past 500 messages showed its oldest, never the newest | bug | done | performance audit, round 3 |
+| 343 | /api/approvals searched 200 activities per approval; /api/capabilities probed everything twice | bug | done | performance audit, round 3 |
+| 344 | The process guards went on after start, so a rejection during start was unlogged | bug | done | error-safety audit, round 3 |
+| 345 | Every activity event re-rendered the shell and the open screen | bug | done | performance audit, round 3; the count lives in the top bar’s orb |
+| 346 | The overlay host re-read and re-validated every open overlay every 700 ms | bug | done | D-150; ETag and 304, slower when idle |
+| 347 | After a restart from the UI or CLI, nothing restarted her if she crashed | bug | done | `cleo start --supervise`; verified live |
+| 348 | The backup ran git synchronously and froze the gateway while it pushed | bug | done | error-safety audit, round 3 |
+| 349 | Held notifications are released to Telegram and Discord only, never to the desktop or Slack sinks, so a sink-only owner loses quiet-hours alerts | bug | open | notifier.ts flushHeld; belongs with the sinks work in progress |
+| 350 | Chat re-renders and re-parses every message on each streamed token | bug | open | Chat.tsx and Markdown.tsx are mid-edit; memo the message and the Markdown parse |
+| 351 | The backup repository grows by the whole encrypted database every night; no history is trimmed | gap | open | about 1.5 MB a night today; keep N snapshots or one squashed commit (a policy choice) |
+| 352 | The digest reads the last 500 audit rows, so a busy day loses some of its last 24 hours; the ledger can never be pruned | gap | open | query by time; pruning the ledger is a decision (Concerns §13) |
+| 353 | episodic, tasks, page_reads and decided approvals are never pruned; housekeeping can be switched off | gap | open | small today (110 episodes in a month); add to housekeeping when they matter |
+| 354 | Discord rejections write two rows each with no limit | gap | open | Discord is not configured here; count per sender per day |
+| 355 | Start-up decrypts each secret in its own PowerShell call (about 0.2 s each) | gap | open | one call for all |
 
 ## Removed — 2026-09-25 (D-148)
 

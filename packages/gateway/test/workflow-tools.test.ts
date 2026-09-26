@@ -108,3 +108,70 @@ describe('creating rather than replacing (final review, Important 6)', () => {
     expect(book.get('demo')?.workflow.description).toBe('x');
   });
 });
+
+describe('changing a workflow from chat (D-151, ledger 333)', () => {
+  // "Make my release watch weekly" from Telegram: one tool, the owner's
+  // words, the same author as Change with AI on the page.
+  type Draft = { ok: boolean; workflow: unknown; problems: { node: string | null; field: string | null; message: string }[]; assumptions: string[]; endpoints: { name: string; url: string; description: string }[]; changes: string[]; rounds: number; engine: 'local' | 'claude' };
+  const weekly = (current: unknown): unknown => {
+    const w = current as { nodes: { kind: string; params: unknown }[] };
+    return { ...w, nodes: w.nodes.map((n) => (n.kind === 'start' ? { ...n, params: { trigger: { kind: 'schedule', expression: '0 9 * * 1' } } } : n)) };
+  };
+  function withAuthor(answer: (current: unknown, prompt: string) => Partial<Draft>) {
+    const r = new ToolRegistry();
+    const asked: string[] = [];
+    registerWorkflowTools({
+      registry: r, book, engine: undefined as never, reverts, notifyOwner: async (t) => { told.push(t); },
+      author: { draft: async (req) => { asked.push(req.prompt); return { ok: true, workflow: weekly(req.current), problems: [], assumptions: [], endpoints: [], changes: ['Runs every Monday at 09:00, not when you run it.'], rounds: 1, engine: 'local', ...answer(req.current, req.prompt) }; } },
+    });
+    return { r, asked };
+  }
+  const plain = { ...spec, inputs: [{ kind: 'text', name: 'w', label: 'W', default: 'hi' }] };
+
+  it('drafts it with the author, saves it, says what changed, and can be undone', async () => {
+    expect(book.save(plain, 'ui').ok).toBe(true);
+    const { r, asked } = withAuthor(() => ({}));
+    const out = await r.invoke('change_workflow', { name: 'demo', change: 'run it every Monday morning' }, ctx) as { changed: boolean; changes: string[]; version: number; revertId: string };
+    expect(asked).toEqual(['run it every Monday morning']);
+    expect(out).toMatchObject({ changed: true, version: 2, changes: ['Runs every Monday at 09:00, not when you run it.'] });
+    expect(book.get('demo')!.trigger).toBe('every Monday at 09:00');
+    expect(told.at(-1)).toContain('Runs every Monday at 09:00');
+    await reverts.revert(out.revertId);
+    expect(book.get('demo')!.trigger).toBe('when you run it');
+  });
+
+  it('saves nothing while the draft still has problems, and says what they are', async () => {
+    book.save(plain, 'ui');
+    const { r } = withAuthor(() => ({ ok: false, problems: [{ node: 'a', field: null, message: 'That reads a node that is not there.' }] }));
+    const out = await r.invoke('change_workflow', { name: 'demo', change: 'x' }, ctx) as { changed: boolean; problems: string[] };
+    expect(out.changed).toBe(false);
+    expect(out.problems).toEqual(['Node a: That reads a node that is not there.']);
+    expect(book.get('demo')!.version).toBe(1);
+  });
+
+  it('does not register an endpoint from chat; a change that needs one goes to the page', async () => {
+    book.save(plain, 'ui');
+    const { r } = withAuthor(() => ({ endpoints: [{ name: 'charts', url: 'https://example.com/c.json', description: 'x' }] }));
+    const out = await r.invoke('change_workflow', { name: 'demo', change: 'add the charts' }, ctx) as { changed: boolean; reason: string };
+    expect(out.changed).toBe(false);
+    expect(out.reason).toMatch(/Change with AI/);
+    expect(out.reason).toContain('https://example.com/c.json');
+    expect(book.get('demo')!.version).toBe(1);
+  });
+
+  it('names what there is when asked for a workflow that is not', async () => {
+    book.save(plain, 'ui');
+    const { r } = withAuthor(() => ({}));
+    const out = await r.invoke('change_workflow', { name: 'nope', change: 'x' }, ctx) as { changed: boolean; reason: string };
+    expect(out).toMatchObject({ changed: false });
+    expect(out.reason).toContain('demo');
+  });
+
+  it('is host-work only, reserved, and runs then reports', () => {
+    const { r } = withAuthor(() => ({}));
+    expect(PROFILES['host-work'].tools).toContain('change_workflow');
+    expect(PROFILES['web-research'].tools).not.toContain('change_workflow');
+    expect(RESERVED_TOOL_NAMES as readonly string[]).toContain('change_workflow');
+    expect(r.tierOf('change_workflow')).toBe(2);
+  });
+});
