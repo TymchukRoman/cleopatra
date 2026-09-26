@@ -131,7 +131,7 @@ export function validateValues(
 export const RESERVED_TOOL_NAMES = [
   'host_exec', 'launch_app', 'workspace_read', 'workspace_write', 'workspace_list',
   'notify_owner', 'fetch_page', 'web_search', 'sandbox_exec', 'remember', 'recall', 'remind_me',
-  'workflow_schema', 'list_workflows', 'create_workflow', 'change_workflow', 'run_workflow', 'keep_link',
+  'workflow_schema', 'list_workflows', 'create_workflow', 'build_workflow', 'change_workflow', 'run_workflow', 'keep_link',
   'create_overlay', 'update_overlay', 'list_overlays', 'show_overlay',
 ] as const;
 

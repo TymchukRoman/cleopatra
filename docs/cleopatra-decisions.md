@@ -5436,7 +5436,7 @@ the first. The public sources in the brief are a list someone must keep true.
 A draft is only as good as the model, which is why nothing it writes is saved
 or run until the owner has looked.
 
-**From chat, since (round 3).** `change_workflow` (host-work, tier 2) takes the owner's words and a workflow's name, drafts through the same author, saves a new version, says what changed and can be undone. A change that needs a new endpoint is refused there and sent to the page, where the address is listed with Try before Save.
+**From chat, since (round 3).** `change_workflow` (host-work, tier 2) takes the owner's words and a workflow's name, drafts through the same author, saves a new version, says what changed and can be undone. A change that needs a new endpoint is refused there and sent to the page, where the address is listed with Try before Save. `build_workflow` makes a new one the same way, from the owner’s words, and is undone by deleting it; `create_workflow`, which asks the chat model for the whole spec against the whole schema, is kept for a model that has one in hand. One that needs a new endpoint goes to Describe a workflow.
 
 **Deliberately not built.**
 `cleo workflow draft` from a terminal; asking questions before drafting (the

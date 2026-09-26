@@ -175,3 +175,65 @@ describe('changing a workflow from chat (D-151, ledger 333)', () => {
     expect(r.tierOf('change_workflow')).toBe(2);
   });
 });
+
+describe('making a workflow from chat in the owner\'s words (D-151, round 3)', () => {
+  // "Make me a workflow that sends me the weather at seven" from Telegram.
+  // create_workflow asks the chat model for the whole spec against the whole
+  // schema, which a local model cannot do in reasonable time (D-151 measured
+  // 12,859 prompt tokens and 171 s); the author drafts from a short brief.
+  type Draft = { ok: boolean; workflow: unknown; problems: { node: string | null; field: string | null; message: string }[]; assumptions: string[]; endpoints: { name: string; url: string; description: string }[]; changes: string[]; rounds: number; engine: 'local' | 'claude' };
+  const made = { ...spec, name: 'weather-at-seven', inputs: [{ kind: 'text', name: 'w', label: 'W', default: 'hi' }] };
+  function withAuthor(answer: Partial<Draft>) {
+    const r = new ToolRegistry();
+    const asked: { prompt: string; current: unknown }[] = [];
+    registerWorkflowTools({
+      registry: r, book, engine: undefined as never, reverts, notifyOwner: async (t) => { told.push(t); },
+      author: { draft: async (req) => { asked.push({ prompt: req.prompt, current: req.current }); return { ok: true, workflow: made, problems: [], assumptions: ['Kyiv, since you named no city.'], endpoints: [], changes: [], rounds: 1, engine: 'local', ...answer }; } },
+    });
+    return { r, asked };
+  }
+
+  it('drafts a new one with the author, saves it, says what it assumed, and can be undone', async () => {
+    const { r, asked } = withAuthor({});
+    const out = await r.invoke('build_workflow', { request: 'send me the weather at seven', why: 'asked for it' }, ctx) as { created: boolean; name: string; assumptions: string[]; revertId: string };
+    expect(asked).toEqual([{ prompt: 'send me the weather at seven', current: undefined }]);
+    expect(out).toMatchObject({ created: true, name: 'weather-at-seven', assumptions: ['Kyiv, since you named no city.'] });
+    expect(book.get('weather-at-seven')).not.toBeNull();
+    expect(told.at(-1)).toContain('weather-at-seven');
+    expect(told.at(-1)).toContain('Kyiv, since you named no city.');
+    await reverts.revert(out.revertId);
+    expect(book.get('weather-at-seven')).toBeNull();
+  });
+
+  it('saves nothing while the draft still has problems, and says what they are', async () => {
+    const { r } = withAuthor({ ok: false, problems: [{ node: 'a', field: null, message: 'That reads a node that is not there.' }] });
+    const out = await r.invoke('build_workflow', { request: 'x', why: 'y' }, ctx) as { created: boolean; problems: string[] };
+    expect(out).toMatchObject({ created: false, problems: ['Node a: That reads a node that is not there.'] });
+    expect(book.get('weather-at-seven')).toBeNull();
+  });
+
+  it('does not register an endpoint from chat; one that needs one goes to Describe a workflow', async () => {
+    const { r } = withAuthor({ endpoints: [{ name: 'weather', url: 'https://api.example.com/w', description: 'x' }] });
+    const out = await r.invoke('build_workflow', { request: 'x', why: 'y' }, ctx) as { created: boolean; reason: string };
+    expect(out.created).toBe(false);
+    expect(out.reason).toContain('https://api.example.com/w');
+    expect(out.reason).toMatch(/Describe a workflow/);
+    expect(book.get('weather-at-seven')).toBeNull();
+  });
+
+  it('says so plainly when there is no model to draft with', async () => {
+    const r = new ToolRegistry();
+    registerWorkflowTools({ registry: r, book, engine: undefined as never, reverts, notifyOwner: async () => {} });
+    const out = await r.invoke('build_workflow', { request: 'x', why: 'y' }, ctx) as { created: boolean; reason: string };
+    expect(out).toMatchObject({ created: false });
+    expect(out.reason).toMatch(/model/);
+  });
+
+  it('is host-work only, reserved, and runs then reports', () => {
+    const { r } = withAuthor({});
+    expect(PROFILES['host-work'].tools).toContain('build_workflow');
+    expect(PROFILES['web-research'].tools).not.toContain('build_workflow');
+    expect(RESERVED_TOOL_NAMES as readonly string[]).toContain('build_workflow');
+    expect(r.tierOf('build_workflow')).toBe(2);
+  });
+});

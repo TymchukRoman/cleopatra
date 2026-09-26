@@ -83,6 +83,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
     name: 'create_workflow',
     description:
       'Save a workflow the owner asked for — a graph of typed nodes that runs on their machine. ' +
+      'Prefer build_workflow, which drafts it from the owner\'s words; use this one only with a whole spec in hand. ' +
       'Call workflow_schema first and follow its rules. Every problem comes back as a sentence naming the node; ' +
       'fix them and call again. Never create one the owner did not ask for.',
     tier: 2,
@@ -180,6 +181,67 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
       return {
         changed: true, name, version: out.version, changes: result.changes, assumptions: result.assumptions, needsApproval, revertId: handle.id,
         note: 'Saved as a new version. Tell the owner what changed; it can be undone.',
+      };
+    },
+  });
+
+  /**
+   * Make a workflow in the owner's words (D-151, round 3): the author drafts
+   * it from a short brief, where create_workflow asks the chat model for the
+   * whole spec against the whole schema, which a local model cannot do in
+   * reasonable time. Checked as a save is, saved as new, undone by deleting
+   * it. One that needs a new endpoint is not made here, as with a change.
+   */
+  registry.define({
+    name: 'build_workflow',
+    description:
+      'Make a new workflow the owner asked for, from their words ("send me the weather every morning at seven"). ' +
+      'It is drafted and checked as a save would be, saved, reported with whatever was assumed, and can be undone. ' +
+      'Pass the owner\'s words as they are. Never make one the owner did not ask for.',
+    tier: 2,
+    input: z.object({
+      request: z.string().min(1).max(2000).describe('What the owner wants the workflow to do, in their words.'),
+      why: z.string().min(1).max(400).describe('Why this is worth keeping. The owner reads this.'),
+    }),
+    run: async ({ request, why }) => {
+      if (!deps.author) return { created: false, reason: 'Making a workflow needs a model to draft with, and none is set up here.' };
+      let result: DraftResult;
+      try {
+        result = await deps.author.draft({ prompt: request, signal: AbortSignal.timeout(15 * 60_000) });
+      } catch (err) {
+        return { created: false, reason: err instanceof Error ? err.message : String(err) };
+      }
+      if (result.endpoints.length > 0) {
+        return {
+          created: false,
+          reason: `That workflow reads from an address that is not registered (${result.endpoints.map((e) => `${e.name}: GET ${e.url}`).join('; ')}). ` +
+            'Registering one is the owner\'s call: ask them to use Describe a workflow on the Workflows screen, where it is listed with Try before Save.',
+        };
+      }
+      if (!result.ok) {
+        return {
+          created: false,
+          problems: result.problems.map((p) => (p.node ? `Node ${p.node}: ${p.message}` : p.message)),
+          note: 'Nothing was saved. Tell the owner what went wrong, or try again with the request put another way.',
+        };
+      }
+      const out = book.save(result.workflow, 'chat', { create: true });
+      if (!out.ok) return { created: false, problems: out.problems.map((p) => (p.node ? `Node ${p.node}: ${p.message}` : p.message)) };
+
+      const handle = reverts.record<{ name: string }>({
+        receipt: { name: out.workflow.name },
+        describes: `Delete the "${out.workflow.name}" workflow`,
+        revert: async ({ name }) => { book.remove(name); },
+      });
+      const needsApproval = out.approvals.map((a) => String((a.payload as { node?: string }).node ?? ''));
+      await notifyOwner(
+        `⛭ New workflow "${out.workflow.name}" — ${out.workflow.description}\n${why}` +
+        (result.assumptions.length > 0 ? `\nAssumed: ${result.assumptions.join('; ')}` : '') +
+        (needsApproval.length > 0 ? `\n\n${needsApproval.length} step${needsApproval.length === 1 ? '' : 's'} need${needsApproval.length === 1 ? 's' : ''} your approval before it can run.` : ''),
+      );
+      return {
+        created: true, name: out.workflow.name, version: out.version, assumptions: result.assumptions, needsApproval, revertId: handle.id,
+        note: 'Saved. Tell the owner what it does, what was assumed, and that it can be undone.',
       };
     },
   });

@@ -91,7 +91,7 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // Workflows (D-149). Host-work only, for the reason create_automation
       // gives: a page that could write a workflow would have written itself a
       // program that runs on the owner's machine.
-      'workflow_schema', 'list_workflows', 'create_workflow', 'change_workflow', 'run_workflow',
+      'workflow_schema', 'list_workflows', 'create_workflow', 'build_workflow', 'change_workflow', 'run_workflow',
       // Keeping a link (round 2). Host-work only, like the to-do list: a page
       // that could write here would put its own address among the trusted ones.
       'keep_link',

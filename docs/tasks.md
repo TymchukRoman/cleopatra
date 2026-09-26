@@ -76,6 +76,7 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 353 | episodic, tasks, page_reads and decided approvals are never pruned; housekeeping can be switched off | gap | open | small today (110 episodes in a month); add to housekeeping when they matter |
 | 354 | Discord rejections write two rows each with no limit | gap | open | Discord is not configured here; count per sender per day |
 | 355 | Start-up decrypts each secret in its own PowerShell call (about 0.2 s each) | gap | open | one call for all |
+| 356 | Make a new workflow from chat in the owner’s words, through the author | feature | done | D-151; build_workflow, host-work, tier 2 with Undo; create_workflow asked a local model for the whole spec |
 
 ## Removed — 2026-09-25 (D-148)
 
