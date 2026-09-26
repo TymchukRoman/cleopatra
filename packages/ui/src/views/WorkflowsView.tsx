@@ -5,6 +5,7 @@ import { Clip, IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
 import { Empty, Failed, Loading, useResource, when } from './shared.js';
 import { useCreate } from '../create/CreationManager.js';
 import { go } from '../nav.js';
+import { freeName } from '../workflows/names.js';
 // Loaded when the box opens: the main bundle stays under its 500 kB line.
 const DraftComposer = lazy(() => import('../workflows/Author.js').then((m) => ({ default: m.DraftComposer })));
 
@@ -123,7 +124,8 @@ export function WorkflowsView(): ReactElement {
           onRuns={(name) => go('workflows', `${name}?runs=1`)}
           onDuplicate={(name) => void act(async () => {
             const stored = await api.get(name);
-            const copy = { ...stored.workflow, name: `${name}-copy`.slice(0, 40) };
+            // A free name, so a second Duplicate is not refused (round 3).
+            const copy = { ...stored.workflow, name: freeName(`${name}-copy`, new Set((data?.workflows ?? []).map((w) => w.name))) };
             await api.put(copy.name, copy, true);
           }, `${name} duplicated.`)}
           onSchedule={(job, enabled) => void act(() => agenda.setAutomationEnabled(job, enabled), enabled ? 'Its schedule is on again.' : 'Its schedule is paused; it still runs when you run it.')}

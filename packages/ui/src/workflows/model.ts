@@ -32,6 +32,8 @@ export const KIND_INFO: Record<NodeKind, { label: string; sentence: string; glyp
   if: { label: 'If', sentence: 'One typed check; true or false continues.', glyph: 'branch' },
 };
 
+export { freeName } from './names.js';
+
 export function idFromLabel(label: string, taken: Set<string>): string {
   let base = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36);
   if (!base) base = 'node';

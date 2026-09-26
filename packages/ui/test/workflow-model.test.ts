@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { validateWorkflow } from '@cleo/shared';
-import { idFromLabel, toFlow, fromFlow, referencesFor, summaryOf, defaultParams, KIND_INFO } from '../src/workflows/model.js';
+import { freeName, idFromLabel, toFlow, fromFlow, referencesFor, summaryOf, defaultParams, KIND_INFO } from '../src/workflows/model.js';
 
 const spec = {
   name: 'demo', description: 'x', inputs: [{ kind: 'text', name: 'word', label: 'Word' }],
@@ -131,5 +131,22 @@ describe('found by running real workflows (2026-09-26)', () => {
     expect(kept.result).toBe('{{ nodes.loop.outputs }}');
     expect('result' in withResult(kept, '   ')).toBe(false);
     expect(validateWorkflow(kept).ok).toBe(true);
+  });
+});
+
+describe('a free workflow name (round 3)', () => {
+  // Duplicate named every copy "<name>-copy", so a second Duplicate failed
+  // with "already exists".
+  it('keeps the name when it is free, and numbers it when it is not', () => {
+    expect(freeName('demo-copy', new Set(['demo']))).toBe('demo-copy');
+    expect(freeName('demo-copy', new Set(['demo', 'demo-copy']))).toBe('demo-copy-2');
+    expect(freeName('demo-copy', new Set(['demo-copy', 'demo-copy-2']))).toBe('demo-copy-3');
+  });
+
+  it('stays within forty characters', () => {
+    const long = 'a'.repeat(40);
+    const name = freeName(long, new Set([long]));
+    expect(name.length).toBeLessThanOrEqual(40);
+    expect(name.endsWith('-2')).toBe(true);
   });
 });

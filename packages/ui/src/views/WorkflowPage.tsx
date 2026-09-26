@@ -15,7 +15,7 @@ import { Outline } from '../workflows/Outline.js';
 import { InputsForm } from '../workflows/InputsForm.js';
 import { RunsDrawer } from '../workflows/RunsDrawer.js';
 import { HistoryDrawer, type VersionView } from '../workflows/HistoryDrawer.js';
-import { KIND_INFO, defaultParams, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, draftWorkflow, endpointsToRegister, type History, type HistoryAction } from '../workflows/model.js';
+import { KIND_INFO, defaultParams, freeName, idFromLabel, autoLayout, duplicateNode, historyReducer, opensRuns, withResult, draftWorkflow, endpointsToRegister, type History, type HistoryAction } from '../workflows/model.js';
 import { DraftComposer, DraftedNote } from '../workflows/Author.js';
 
 /**
@@ -293,8 +293,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     if (!draft) return;
     const taken = new Set(catalog.data?.workflows.map((w) => w.name) ?? []);
     const stem = draft.name === 'new-workflow' ? (t.workflow as { name: string }).name : draft.name;
-    let name = stem;
-    for (let i = 2; taken.has(name); i++) name = `${stem.slice(0, 40 - String(i).length - 1)}-${i}`;
+    const name = freeName(stem, taken);
     const v = validateWorkflow({ ...(t.workflow as object), name });
     if (!v.ok || !v.workflow) { setNote(`That template does not validate: ${v.problems[0]?.message ?? 'unknown'}`); return; }
     change(v.workflow);
