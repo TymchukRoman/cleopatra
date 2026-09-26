@@ -26,7 +26,7 @@ export const WORKFLOW_RULES = [
   'Approval: a shell script or a write to an endpoint whose text is fixed and dangerous is approved once by the owner when the workflow is saved; a step whose text contains a template is approved at run time, and the run waits.',
   'A step inside a repeat cannot wait for approval; keep its text static.',
   'Conditions are typed: ok, failed, contains, lacks, above, below, input. Nothing else.',
-  'To use one value from an earlier output, add an extract node: {"from":"<id>","json":"items[0].name"} or {"from":"<id>","regex":"Battery: ([0-9]+)","group":1}. It runs nothing and is as trusted as what it reads.',
+  'To use one value from an earlier output, add an extract node: {"from":"<id>","json":"items[0].name"} or {"from":"<id>","regex":"Battery: ([0-9]+)","group":1}. It runs nothing and is as trusted as what it reads. To turn a JSON list into lines, add "each" with a JSON path that reads a list: {"from":"<id>","json":"feed.results","each":"{#}. {name} — {artistName}"} gives one line per item (up to 50); {#} is the position, {.} the item, {a.b} a field.',
   'shell, script, tool, prompt and http nodes may set "retries" (0-5) and "retryDelaySeconds"; an ordinary failure is tried again, a step waiting for approval never is.',
   'An http node may add "path" (continues the endpoint address, may use templates, never starts with / or uses ..) and "query" ({"page":"{{ inputs.page }}"}).',
   'A repeat bound (times, forSeconds, everySeconds) may be a number or "{{ inputs.name }}" naming a number input.',

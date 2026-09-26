@@ -161,6 +161,13 @@ export const Node = z.discriminatedUnion('kind', [
     json: z.string().min(1).max(200).optional(),
     regex: z.string().min(1).max(200).optional(),
     group: z.number().int().min(0).max(9).default(0),
+    /**
+     * With a JSON path that reads a list: each item as a line, rendered from
+     * this pattern — {#} its position, {.} the item, {a.b} a field (workflow
+     * author, 2026-09-26). A chart's top ten into "1. Song — Artist" without
+     * a script, so without Docker. Nothing runs.
+     */
+    each: z.string().min(1).max(400).optional(),
     onError: OnError,
   }) }),
   /**
@@ -213,6 +220,25 @@ export function parseJsonPath(path: string): (string | number)[] | null {
   const out: (string | number)[] = [];
   for (const m of path.matchAll(/([A-Za-z_$][\w$-]*)|\[(-?\d+)\]/g)) out.push(m[1] !== undefined ? m[1] : Number(m[2]));
   return out;
+}
+
+/** What an extract's `each` pattern reads from each item: the text inside every {…}. */
+export function eachFields(pattern: string): string[] {
+  return [...pattern.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!);
+}
+
+/** At most this many items of a list become lines. */
+export const MAX_EACH_ITEMS = 50;
+
+/** One item of a list as a line: {#} its position (from 1), {.} the item, {a.b} a field; missing is empty. */
+export function renderEach(pattern: string, item: unknown, index: number): string {
+  const text = (v: unknown): string => (v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v));
+  return pattern.replace(/\{([^{}]*)\}/g, (whole, field: string) => {
+    if (field === '#') return String(index + 1);
+    if (field === '.') return text(item);
+    const path = parseJsonPath(field);
+    return path === null ? whole : text(readJsonPath(item, path));
+  });
 }
 
 /** The value at `path`, or undefined. */
@@ -507,6 +533,15 @@ export function graphProblems(w: Workflow): Problem[] {
       if (regex !== undefined) {
         try { new RegExp(regex, 'm'); }
         catch (err) { problems.push(problem(node.id, 'params.regex', `"${regex}" is not a pattern: ${err instanceof Error ? err.message : String(err)}.`)); }
+      }
+      const { each } = node.params;
+      if (each !== undefined) {
+        if (json === undefined) problems.push(problem(node.id, 'params.each', '"Each item as" goes with a JSON path, not a pattern.'));
+        for (const field of eachFields(each)) {
+          if (field !== '#' && field !== '.' && parseJsonPath(field) === null) {
+            problems.push(problem(node.id, 'params.each', `"{${field}}" is not a field of an item. Write it like {name} or {album.title}.`));
+          }
+        }
       }
     }
     if (node.kind === 'http' && node.params.path !== undefined) {

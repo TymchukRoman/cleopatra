@@ -356,16 +356,22 @@ export function NodePanel({ workflow, node, problems, endpoints, tools, workflow
           <Field label="How" field="params.how" problems={problems}>
             <select className="clp-input" aria-label="How" value={node.params.regex !== undefined ? 'regex' : 'json'}
                     onChange={(e) => onChange({ ...node, params: e.target.value === 'regex'
-                      ? { ...node.params, json: undefined, regex: node.params.regex ?? '([0-9]+)', group: 1 }
+                      ? { ...node.params, json: undefined, each: undefined, regex: node.params.regex ?? '([0-9]+)', group: 1 }
                       : { ...node.params, regex: undefined, json: node.params.json ?? 'value', group: 0 } } as Node)}>
               <option value="json">A JSON path</option>
               <option value="regex">A pattern</option>
             </select>
           </Field>
           {node.params.regex === undefined ? (
-            <Field label="JSON path" field="params.json" problems={problems} hint="Like items[0].name; a negative index counts from the end.">
-              <input className="clp-input wf-mono" value={node.params.json ?? ''} aria-label="JSON path" onChange={(e) => setParam('json', e.target.value)} />
-            </Field>
+            <>
+              <Field label="JSON path" field="params.json" problems={problems} hint="Like items[0].name; a negative index counts from the end.">
+                <input className="clp-input wf-mono" value={node.params.json ?? ''} aria-label="JSON path" onChange={(e) => setParam('json', e.target.value)} />
+              </Field>
+              <Field label="Each item as" field="params.each" problems={problems} hint="Optional, for a path that reads a list: one line per item, up to 50. {#} is its number, {name} a field, {.} the item.">
+                <input className="clp-input wf-mono" value={node.params.each ?? ''} aria-label="Each item as" placeholder="{#}. {name}"
+                       onChange={(e) => setParam('each', e.target.value === '' ? undefined : e.target.value)} />
+              </Field>
+            </>
           ) : (
             <>
               <Field label="Pattern" field="params.regex" problems={problems} hint="A regular expression; one that runs too long is stopped.">

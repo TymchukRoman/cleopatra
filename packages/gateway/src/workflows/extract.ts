@@ -1,5 +1,5 @@
 import vm from 'node:vm';
-import { parseJsonPath, readJsonPath } from '@cleo/shared';
+import { parseJsonPath, readJsonPath, renderEach, MAX_EACH_ITEMS } from '@cleo/shared';
 
 /**
  * The extract node (round 2): one value out of an earlier output, with
@@ -15,7 +15,7 @@ export const PATTERN_BUDGET_MS = 250;
 
 export type ExtractOutcome = { ok: true; value: string } | { ok: false; error: string };
 
-export interface ExtractParams { json?: string | undefined; regex?: string | undefined; group: number }
+export interface ExtractParams { json?: string | undefined; regex?: string | undefined; group: number; each?: string | undefined }
 
 export function extractValue(source: string, from: string, params: ExtractParams): ExtractOutcome {
   if (params.json !== undefined) {
@@ -25,6 +25,11 @@ export function extractValue(source: string, from: string, params: ExtractParams
     try { parsed = JSON.parse(source); } catch { return { ok: false, error: `The output of "${from}" is not JSON.` }; }
     const value = readJsonPath(parsed, path);
     if (value === undefined) return { ok: false, error: `Found nothing at "${params.json}" in the output of "${from}".` };
+    if (params.each !== undefined) {
+      if (!Array.isArray(value)) return { ok: false, error: `What is at "${params.json}" in the output of "${from}" is not a list, so there is nothing to go through.` };
+      const pattern = params.each;
+      return { ok: true, value: value.slice(0, MAX_EACH_ITEMS).map((item, i) => renderEach(pattern, item, i)).join('\n') };
+    }
     return { ok: true, value: typeof value === 'string' ? value : JSON.stringify(value) };
   }
 

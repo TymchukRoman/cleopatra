@@ -72,6 +72,13 @@ describe('round 2 fields', () => {
     expect(html).toContain('A JSON path');
   });
 
+  it('a JSON extract can go through a list, each item as a line (workflow author)', () => {
+    const node = { id: 'x', kind: 'extract', label: 'X', position: { x: 0, y: 0 }, params: { from: 'a', json: 'feed.results', each: '{#}. {name}', group: 0, onError: 'stop' } } as Node;
+    const html = panel(node);
+    expect(html).toContain('aria-label="Each item as"');
+    expect(html).toContain('value="{#}. {name}"');
+  });
+
   it('a node that talks to the world can try again', () => {
     const html = panel(base.nodes[1]!);
     expect(html).toContain('aria-label="Try again"');
