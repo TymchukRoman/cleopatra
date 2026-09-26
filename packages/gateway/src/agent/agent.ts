@@ -186,6 +186,8 @@ const ASKS_TO_SET_UP = new RegExp([
   "\\b(remind me|follow ?up|don'?t let me forget)\\b",
   // Building.
   '\\b(create|make|build)\\s+(a|an|me)\\b.{0,20}\\b(tool|script|automation|watcher|reminder)\\b',
+  // Overlays (D-150): a panel over other apps is set up, not read.
+  '\\boverlays?\\b',
 ].join('|'), 'i');
 
 /** Regex-safe form of a tool name, which may contain hyphens. */

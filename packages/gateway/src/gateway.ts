@@ -134,6 +134,9 @@ import { registerWorkflowRoutes } from './workflows/routes.js';
 import { workflowDecisionHandler } from './workflows/decisions.js';
 import { registerWorkflowTools } from './workflows/workflow-tools.js';
 import { OperatorToken } from './http/operator-token.js';
+import { OverlayHost, type SpawnHost } from './overlays/host.js';
+import { registerOverlayRoutes } from './overlays/routes.js';
+import { registerOverlayTools } from './overlays/tools.js';
 import { HostExec } from './tiers/host-exec.js';
 
 /**
@@ -417,6 +420,8 @@ export interface GatewayOptions {
    * lock is taken or refused immediately, which is right for every other start.
    */
   waitForLockMs?: number;
+  /** Replaces the overlay host's spawn (D-150). Tests only: no window opens. */
+  overlaySpawn?: SpawnHost;
 }
 
 /**
@@ -498,6 +503,8 @@ interface AppDeps {
   workflowBook: WorkflowBook;
   workflowEngine: WorkflowEngine;
   operatorToken: OperatorToken;
+  /** Overlays (D-150): the host process, and its token's check. */
+  overlayHost: OverlayHost;
   /**
    * ollama, as something the owner can act on rather than only observe.
    *
@@ -1148,12 +1155,24 @@ ${text}
       notify: async (text) => { await notifier.notify({ text }, 'workflow'); },
     });
     const operatorToken = OperatorToken.create(options.stateDir);
+    // Overlays (D-150): the process that draws them, started when one is open.
+    const overlayHost = new OverlayHost({
+      baseUrl: () => (actualPortRef.value > 0 ? `http://127.0.0.1:${actualPortRef.value}` : null),
+      openCount: () => store.overlays.openOnes().length,
+      spawn: options.overlaySpawn,
+      log,
+    });
     registerWorkflowTools({
       registry: toolRegistry, book: workflowBook, engine: workflowEngine, reverts,
       notifyOwner: async (text) => { await notifier.notify({ text }, 'workflow.created'); },
     });
     // "Bookmark this" from chat (round 2); host-work only, typed answer only.
     registerLinkTools({ registry: toolRegistry, links });
+    // Overlays from chat (D-150); host-work only, typed answers only.
+    registerOverlayTools({
+      registry: toolRegistry, overlays: store.overlays, host: overlayHost,
+      audit: (action, detail) => store.appendAudit({ taskId: null, action, detail }),
+    });
 
     const plan = resolveBindAddresses({
       hasPassword: secrets.has('ui.password'),
@@ -1186,7 +1205,7 @@ ${text}
       toolGenerator,
       activities, chats, sync, engines, governor, jobBook, endpointBook,
       stateDir: options.stateDir,
-      workflowBook, workflowEngine, operatorToken,
+      workflowBook, workflowEngine, operatorToken, overlayHost,
     }, actualPortRef, lifecycleRef);
 
     const port = options.port ?? 8787;
@@ -1231,6 +1250,8 @@ ${text}
     }
 
     store.appendAudit({ taskId: null, action: 'service.start', detail: { bound, port: actualPort } });
+    // What was open before a restart or a logon is open again (D-150).
+    overlayHost.sync();
     log.info(
       { bound, port: actualPort, plan: plan.reason, skills: loaded, tools: loadedTools },
       'cleopatra listening',
@@ -1241,7 +1262,7 @@ ${text}
     const workflowRuns = { stop: async (): Promise<void> => { workflowEngine?.stopAll('The gateway was shut down while this ran.'); } };
     const gateway = new Gateway(
       store, secrets, capabilities, bus, queue, log, app, lock, plan, bound, actualPort,
-      scheduler, [workflowRuns, telegram, discord], [shimTimer],
+      scheduler, [workflowRuns, { stop: () => overlayHost.stop() }, telegram, discord], [shimTimer],
     );
 
     /**
@@ -1452,7 +1473,7 @@ ${text}
       activities, chats, sync,
       skills, engines, governor, jobBook, watcher, notifier,
       ollamaStarter, engineConfig,
-      workflowBook, workflowEngine, operatorToken,
+      workflowBook, workflowEngine, operatorToken, overlayHost,
     } = deps;
 
     // Fastify's own logger is off: our redacted logger (Concerns §10) is the only
@@ -1508,7 +1529,8 @@ ${text}
       operatorToken.allows(req);
 
     app.addHook('onRequest', async (req, reply) => {
-      if (operatorRequest(req as never)) return;
+      // The overlay host sends no Origin either; its routes check its token (D-150).
+      if (operatorRequest(req as never) || overlayHost.allows(req as never)) return;
       const host = req.headers.host ?? '';
       const origin = req.headers.origin;
       const mutating = STATE_CHANGING.has(req.method);
@@ -1536,6 +1558,7 @@ ${text}
       if (OPEN_ROUTES.has(path)) return;
       if (RUN_TOKEN_ROUTES.has(path)) return;   // authenticated by run token instead
       if (operatorRequest(req as never)) return; // authenticated by the operator token (D-149)
+      if (overlayHost.allows(req as never)) return; // authenticated by the overlay host's token (D-150)
 
       // The pre-password bypass applies to READS only. It exists so the first-run
       // UI can render what is not configured yet; it must never have let an
@@ -2131,6 +2154,8 @@ ${text}
     });
     // The navigation hub: open all, count opens, correct a category, import (round 2).
     registerLinkHubRoutes(app, { store });
+    // Overlays (D-150): the owner's routes, and the host process's own.
+    registerOverlayRoutes(app, { store, host: overlayHost });
 
     app.get('/api/jobs', async () => ({
       jobs: scheduler.list(),

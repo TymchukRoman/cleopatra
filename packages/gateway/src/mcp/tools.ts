@@ -95,6 +95,10 @@ export const PROFILES: Record<ProfileName, Profile> = {
       // Keeping a link (round 2). Host-work only, like the to-do list: a page
       // that could write here would put its own address among the trusted ones.
       'keep_link',
+      // Overlays over other apps (D-150). Host-work only, like the to-do list:
+      // a page that could write here would put its own words above every
+      // window on the owner's screen, all day.
+      'create_overlay', 'update_overlay', 'list_overlays', 'show_overlay',
       // Endpoints the owner registered (D-49). By name, never by URL — see
       // mcp/endpoints.ts for why that is the whole control.
       'list_endpoints', 'http_request',

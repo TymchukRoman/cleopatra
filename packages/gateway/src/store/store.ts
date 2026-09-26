@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { assertTransition, type TaskState } from '@cleo/shared';
 import { WorkflowStore } from './workflows.js';
+import { OverlayStore } from './overlays.js';
 
 /**
  * The single writer (D-05, Concerns §9).
@@ -1601,6 +1602,26 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_audit_action_at ON audit_ledger(action, at);
     `,
   },
+  {
+    /**
+     * Overlays (D-150): panels over other apps, kept so a closed one opens
+     * again where it was. Content and frame are JSON validated by the shared
+     * schema on the way in and on the way out.
+     */
+    version: 64,
+    sql: `
+      CREATE TABLE IF NOT EXISTS overlays (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        frame TEXT NOT NULL,
+        open INTEGER NOT NULL DEFAULT 1,
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 const now = (): string => new Date().toISOString();
@@ -1821,10 +1842,13 @@ export class Store {
   private readonly db: Database.Database;
   /** Every query on the workflow tables. The handle stays in this file (Concerns §9). */
   readonly workflows: WorkflowStore;
+  /** Every query on the overlays table (D-150). */
+  readonly overlays: OverlayStore;
 
   private constructor(db: Database.Database) {
     this.db = db;
     this.workflows = new WorkflowStore(db);
+    this.overlays = new OverlayStore(db);
   }
 
   static open(path: string): Store {

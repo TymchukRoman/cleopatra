@@ -15,4 +15,7 @@ mkdirSync(to, { recursive: true });
 for (const file of ['runner-settings.json', 'runner-mcp.json']) {
   copyFileSync(join(from, file), join(to, file));
 }
+// The overlay host (D-150) is a PowerShell script beside the module that starts it.
+mkdirSync(join(to, 'overlays'), { recursive: true });
+copyFileSync(join(from, 'src', 'overlays', 'overlay-host.ps1'), join(to, 'overlays', 'overlay-host.ps1'));
 console.log('  runner config copied next to dist/');
