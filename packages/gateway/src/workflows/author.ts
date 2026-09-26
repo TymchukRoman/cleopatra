@@ -144,6 +144,38 @@ export class WorkflowAuthor {
     return { kept, problems };
   }
 
+  /**
+   * An http node's path or query value that its endpoint's address already
+   * has, taken off (measured on qwen3): it proposed the whole songs.json
+   * address and repeated its path on the node, which the check cannot see
+   * and which would have called .../songs.json/v2/.../songs.json.
+   */
+  private trimToEndpoints(workflow: unknown, proposed: ProposedEndpoint[]): unknown {
+    const nodes = (workflow as { nodes?: unknown }).nodes;
+    if (!Array.isArray(nodes)) return workflow;
+    return { ...(workflow as object), nodes: nodes.map((n) => {
+      const node = n as { kind?: unknown; params?: Record<string, unknown> };
+      if (node.kind !== 'http' || !node.params || typeof node.params['endpoint'] !== 'string') return n;
+      const name = node.params['endpoint'];
+      const address = proposed.find((e) => e.name === name)?.url ?? this.deps.endpoints.get(name)?.url;
+      if (!address) return n;
+      let url: URL;
+      try { url = new URL(address); } catch { return n; }
+      const params = { ...node.params };
+      const path = params['path'];
+      if (typeof path === 'string' && !path.includes('{{')) {
+        const tail = `/${path.replace(/^\/+|\/+$/g, '')}`;
+        if (tail !== '/' && url.pathname.replace(/\/+$/, '').endsWith(tail)) delete params['path'];
+      }
+      const query = params['query'];
+      if (query && typeof query === 'object' && !Array.isArray(query)) {
+        const kept = Object.fromEntries(Object.entries(query as Record<string, unknown>).filter(([k, v]) => url.searchParams.get(k) !== String(v)));
+        if (Object.keys(kept).length === 0) delete params['query']; else params['query'] = kept;
+      }
+      return { ...node, params };
+    }) };
+  }
+
   /** A name nobody has, for a new workflow: the drafted one, or it with -2, -3… */
   private freeName(workflow: unknown): unknown {
     const w = workflow as { name?: unknown };
@@ -165,7 +197,7 @@ export class WorkflowAuthor {
     let user = req.current === undefined ? createRequest(req.prompt) : changeRequest(req.prompt, req.current);
     const step = (text: string): void => { req.onStep?.(text); };
 
-    let last: DraftResult | null = null;
+    let last = null as DraftResult | null;
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       if (req.signal.aborted) throw new DraftStopped();
       step(round === 1
@@ -185,6 +217,7 @@ export class WorkflowAuthor {
       let workflow = normalizeDraft(answer.workflow, typeof keepName === 'string' ? { name: keepName } : {});
       if (req.current === undefined) workflow = this.freeName(workflow);
       const endpoints = this.vet(answer.endpoints, workflow);
+      workflow = this.trimToEndpoints(workflow, endpoints.kept);
       const checked = this.deps.book.check(workflow, { endpoints: endpoints.kept.map((e) => e.name) });
       const problems = [...endpoints.problems, ...(checked.ok ? [] : checked.problems)];
 

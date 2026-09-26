@@ -106,6 +106,19 @@ describe('making a workflow from a prompt', () => {
     expect(model.asked[1]!.user).toMatch(/one JSON object/);
   });
 
+  it('drops a path and query values the endpoint address already has (measured on qwen3)', async () => {
+    // It proposed the whole songs.json address and repeated its path on the
+    // node, which would have called .../songs.json/v2/us/.../songs.json.
+    const doubled = { ...charts, nodes: charts.nodes.map((n) => (n.id === 'fetch-charts'
+      ? { ...n, params: { endpoint: 'apple-top-songs', path: 'v2/us/music/most-played/10/songs.json', query: { country: 'us' }, saveAs: 'text' } } : n)) };
+    const url = 'https://rss.marketingtools.apple.com/api/v2/us/music/most-played/10/songs.json?country=us';
+    const out = await author(scripted([answer(doubled, { endpoints: [{ ...apple, url }] })])).draft({ prompt: 'top 10', signal: signal() });
+    expect(out.ok).toBe(true);
+    const fetch = (out.workflow as { nodes: { id: string; params: Record<string, unknown> }[] }).nodes.find((n) => n.id === 'fetch_charts')!;
+    expect(fetch.params['path']).toBeUndefined();
+    expect(fetch.params['query']).toBeUndefined();
+  });
+
   it('a name already taken gets a number', async () => {
     expect(book.save({ ...charts, nodes: [{ ...start, position: { x: 0, y: 0 } }], edges: [] }, 'ui').ok).toBe(true);
     const out = await author(scripted([answer(charts)])).draft({ prompt: 'top 10 songs', signal: signal() });
