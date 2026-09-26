@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   DESTINATIONS, currentRoute, go, groupsWithItems, pinned, type ViewId,
 } from './nav.js';
@@ -363,9 +363,30 @@ function Palette({ onClose }: { onClose: () => void }): ReactElement {
   );
 }
 
+/**
+ * The orb in the top bar, and the one place the shell listens to the feed
+ * (performance audit, round 3): ShellBody used to, to count what runs, and
+ * every activity event re-rendered the shell and the screen with it. A run
+ * starting or ending asks for the approvals badge again, since runs are
+ * what raise approvals.
+ */
+function TopbarOrb({ online, pendingApprovals, failed, onRunsChanged }: {
+  online: boolean; pendingApprovals: number; failed: number; onRunsChanged: () => void;
+}): ReactElement {
+  const { running } = useActivities();
+  const changed = useRef(onRunsChanged); changed.current = onRunsChanged;
+  useEffect(() => { changed.current(); }, [running.length]);
+  return (
+    <Orb
+      size={22}
+      state={orbState({ online, pendingApprovals, running: running.length, failed })}
+      onSelect={() => go(pendingApprovals > 0 ? 'approvals' : 'home')}
+    />
+  );
+}
+
 function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
   const { view, id: routeId, query: routeQuery } = useHashRoute();
-  const { running } = useActivities();
   const create = useCreate();
   const { hidden } = useHiddenNav();
   const [health, setHealth] = useState<Health | null>(null);
@@ -409,7 +430,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
     const a = await api.approvals().catch(() => null);
     if (a) setPendingApprovals(a.approvals.length);
   }, []);
-  useEffect(() => { void refreshApprovals(); }, [view, routeId, running.length, refreshApprovals]);
+  useEffect(() => { void refreshApprovals(); }, [view, routeId, refreshApprovals]);
   useVisibleInterval(() => { void refreshApprovals(); }, 60_000);
 
   /**
@@ -544,16 +565,8 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           <div className="clp-topbar__side">
             {/* The small instance of the orb (Design §2): same state as Home's,
                 and a link to whatever it currently reflects. */}
-            <Orb
-              size={22}
-              state={orbState({
-                online: health?.ok ?? false,
-                pendingApprovals,
-                running: running.length,
-                failed: summary?.failed ?? 0,
-              })}
-              onSelect={() => go(pendingApprovals > 0 ? 'approvals' : 'home')}
-            />
+            <TopbarOrb online={health?.ok ?? false} pendingApprovals={pendingApprovals} failed={summary?.failed ?? 0}
+                       onRunsChanged={() => void refreshApprovals()} />
             {/* In the top bar, because the moment you want it is the moment
                 you notice the warning on it. */}
             <EngineSwitch />
