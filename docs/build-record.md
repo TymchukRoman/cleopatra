@@ -167,6 +167,14 @@ browser test of the reconnect passed against the old code: landing on
 reconnect at all. The test now drops the connection that is live once the
 page has settled.
 
+**A desktop window can be tested without appearing.** The overlay host is a
+WPF script, and a suite that opened real windows would put panels on the
+screen of whoever ran `npm test`. It has a self-test mode instead: it builds
+every panel without showing it, drives the real routes with the real token,
+writes what it built and exits. For looking at a panel, it renders its own
+visual to a PNG, which shows the panel and nothing behind it, where a screen
+capture would have taken the owner's other windows too (D-150).
+
 **The fail-closed toolset assertion caught a real leak.** Four CLI tools that no
 capture contained and no deny list had named. The check that seemed paranoid was
 the one that paid.

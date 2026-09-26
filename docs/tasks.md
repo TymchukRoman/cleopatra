@@ -40,6 +40,8 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 317 | A global template regex let a taint check miss a reference after any workflow with a template was validated | gap | done | D-149 round 2; each scan builds its own regex; regression test |
 | 318 | A paused workflow schedule still reads as live on the Workflows screen | polish | done | D-149 §8; round 2: the trigger says switched off on the Jobs screen, or paused with everything else |
 | 319 | The grant hash shows on the approval card as noise | polish | done | D-149; round 2: the hash left the payload, the grant row keeps it, and a run-time approval is matched on the whole payload |
+| 320 | Overlays over other apps: draggable, resizable, transparent, live content, made from chat and kept (item 3 of the first list) | feature | done | D-150 |
+| 321 | A workflow keeps an overlay up to date | feature | done | D-150; the overlay node, replacing or adding each run |
 
 ## Removed — 2026-09-25 (D-148)
 

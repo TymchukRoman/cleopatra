@@ -175,6 +175,8 @@ function New-Panel($Overlay) {
   $w.ShowActivated = $false
   $w.ResizeMode = 'CanResizeWithGrip'
   $w.MinWidth = 120; $w.MinHeight = 60
+  # Named after the overlay: read by screen readers, never shown (there is no title bar).
+  $w.Title = [string]$Overlay.title
   $w.FontFamily = 'Segoe UI'
   $w.FontSize = 13
 
@@ -308,6 +310,7 @@ function Apply-Overlay($Overlay) {
   if (-not $entry) { $entry = New-Panel $Overlay; $fresh = $true }
   if ($entry.Revision -ne [int]$Overlay.revision) {
     $entry.Title.Text = [string]$Overlay.title
+    $entry.Window.Title = [string]$Overlay.title
     Render-Content $entry $Overlay
     if (-not $fresh) {
       # A change made in Cleo (a new position typed in, a reset) moves it too.

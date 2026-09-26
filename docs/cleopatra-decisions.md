@@ -5282,5 +5282,55 @@ Migration 61 adds `workflow_versions` (seeded from the current rows) and a
 `plan` on runs.
 
 **What was deliberately not built.** Resuming a prompt node's own approval
-inside a run (it still ends `blocked`); overlay and open-links node kinds,
-until those features exist. Each is a ledger row.
+inside a run (it still ends `blocked`); an open-links node kind. Each is a
+ledger row. (The overlay node exists since D-150.)
+
+### D-150 — Overlays are panels the owner keeps, drawn by one native host **[settled]**
+
+**Asked for.** The third item of the owner's first list: overlays shown over
+other apps, draggable, resizable, with adjustable transparency and live
+content, made by typing "create an overlay with a todo list containing …"
+and kept to open again.
+
+**Decided.**
+
+- **One host process, native, no new dependency.** Windows PowerShell 5.1
+  and WPF, started with `child_process` (D-26) when the first overlay opens,
+  holding every open panel: frameless, always on top, out of the taskbar. It
+  draws its own windows and never touches another program's. Electron was
+  not taken: a browser engine on the desktop for four kinds of text is a
+  supply-chain surface (Concerns §14) with nothing to show for it. A browser
+  window in app mode cannot be kept on top without handling another
+  program's window handle, which D-26 bans.
+- **Typed content, never markup.** A to-do list, a note, a list, or metric
+  rows (`label: value`), bounded to fifty lines of two hundred characters
+  (a note, four thousand). Drawn with native text controls: a line can say
+  anything and run nothing.
+- **The gateway owns the data.** Migration 64 keeps each overlay's title,
+  content, frame (position, size, opacity from a fifth to one) and whether it
+  is open. The host reads what is open every 700 ms or so, reports a move, a
+  resize or a new transparency once it settles (without bumping the revision
+  it redraws on), ticks a to-do, and closes a panel. It cannot create, edit
+  or delete.
+- **Its own token, nothing else.** Held in memory, new at every start,
+  handed over in the environment, honoured on `/api/overlay-host/*` from
+  loopback only. It is not a session, a session is not the host, and it
+  never joins the run-token routes (D-01, D-02).
+- **Its own life.** It leaves when nothing is open or the gateway has not
+  answered for fifteen seconds. The gateway starts it again when something
+  opens, at most three times a minute, and restores what was open at boot.
+- **Made from chat, the screen, or a workflow.** `create_overlay`,
+  `update_overlay`, `list_overlays` and `show_overlay` are host-work tools
+  only (a page that could write here would put its words above every window,
+  all day) and answer with typed fields and counts. The Overlays screen
+  makes, shows, hides, edits, puts back in view and deletes. A workflow's
+  `overlay` node writes rendered lines to a panel, made the first time; it
+  shows text and runs nothing, so it needs no approval and outside content
+  may reach it, as it may a notification.
+- **Previews and tests never draw.** `CLEOPATRA_OVERLAYS_HEADLESS=1` gives a
+  stand-in host. The real script is tested in a self-test mode that builds
+  every panel without showing it, reports through the real routes, and can
+  render its own panels to pictures (never the screen) for review.
+
+**Deliberately not built.** Click-through panels; panels on another machine
+(the host draws on the PC that runs Cleopatra); markup of any kind.
