@@ -81,6 +81,14 @@ it is still live. To see the work: `grep '| open |' docs/tasks.md`.
 | 358 | A workflow run from chat answered "it is running" and its result went nowhere the owner would see from their phone | bug | done | D-149; run_workflow answers with the result within a minute, else it comes as a reply-kind message |
 | 359 | The slash commands were listed nowhere in Telegram | gap | done | Concerns §16; set as the bot’s command menu at start, an entry Telegram would refuse left out |
 | 360 | A watch workflow could not tell a new value from the one it saw last time, so it repeated itself every run | gap | done | D-149; the changed check, compared whole even past the 8 KB the row keeps; release-watch uses it |
+| 361 | No Docker call had a timeout: a stalled Docker Desktop held a sandbox run forever, and every later firing of that job was skipped as still running | bug | done | round 3 audit; ping 5 s, calls 30 s, a container’s end its limit plus 15 s, one capability ping at a time |
+| 362 | A turn that could not write its run config left its run token valid | bug | done | round 3 audit; revoked before it is thrown |
+| 363 | A decision made while its approval card was being sent left the card kept forever, its buttons live | bug | done | round 3 audit; settled when it arrives |
+| 364 | ApprovalBook keeps every approval ever raised in memory, all loaded at boot; a grant for a workflow step is never consumed | gap | open | round 3 audit; approvals.ts is mid-edit (decided(), D-62): keep the recent decided ones decided() shows, drop older ones and unused grants |
+| 365 | RevertBook never removes a finished or expired handle | gap | open | round 3 audit; revert.ts is mid-edit (D-71); one handle per undoable action, small |
+| 366 | The desktop toast sink has no kill timer, and the heartbeat waits for notify: a hung PowerShell would stop the heartbeat | bug | open | round 3 audit; sinks.ts is new and uncommitted; bound it like host-exec |
+| 367 | A Discord voice-note download has no timeout (Telegram’s has 60 s) | bug | open | round 3 audit; in the uncommitted voice code in discord.ts: AbortSignal.timeout(60_000) |
+| 368 | Three source files held raw NUL bytes, so grep skipped them and git showed approvals.ts as binary | gap | done | written as escapes; approvals.ts normalised to LF with it |
 
 ## Removed — 2026-09-25 (D-148)
 
