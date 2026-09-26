@@ -881,6 +881,14 @@ ${text}` },
    * declared, so every caller saw a narrower object than it was handed and
    * `enabled` — the one the catch-up sweep needs — could not be read at all.
    */
+  /**
+   * When one job runs next, without the health check `list` makes of every
+   * job: the Workflows list asks this once per scheduled workflow (round 3).
+   */
+  nextRunOf(name: string): string | null {
+    return this.jobs.find((j) => j.name === name)?.cron.nextRun()?.toISOString() ?? null;
+  }
+
   list(): {
     name: string; description: string; expression: string; nextRun: string | null;
     lastRun: string | null; lastError: string | null; overdue: boolean;
