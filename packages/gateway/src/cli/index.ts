@@ -103,6 +103,15 @@ async function cmdStart(argv: string[]): Promise<void> {
   const waitFlag = argv.indexOf('--wait-for-lock');
   const waitSeconds = waitFlag >= 0 ? Number(argv[waitFlag + 1]) : 0;
 
+  // Before the gateway starts, not after (error-safety audit, round 3): a
+  // stray rejection during start took the process down unlogged. They log to
+  // stderr until the gateway's own logger exists, then to it.
+  let guardLog: { error(obj: unknown, msg: string): void; fatal(obj: unknown, msg: string): void } = {
+    error: (obj, msg) => console.error(msg, obj),
+    fatal: (obj, msg) => console.error(msg, obj),
+  };
+  installProcessGuards(process, { error: (obj, msg) => guardLog.error(obj, msg), fatal: (obj, msg) => guardLog.fatal(obj, msg) });
+
   const gateway = await Gateway.start({
     stateDir: STATE_DIR,
     ...(port !== undefined ? { port } : {}),
@@ -112,7 +121,7 @@ async function cmdStart(argv: string[]): Promise<void> {
   });
 
   // One stray rejection must not take a 24/7 service down (logging/process-guards.ts).
-  installProcessGuards(process, gateway.log);
+  guardLog = gateway.log;
 
   const plan = gateway.bindPlan();
   console.log(`\ncleopatra is up  ${gateway.baseUrl()}`);

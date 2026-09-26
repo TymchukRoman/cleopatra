@@ -141,6 +141,20 @@ describe('how the CLI ends (workflow test, 2026-09-26)', () => {
   });
 });
 
+describe('the guards go on first (error-safety audit, round 3)', () => {
+  // They went on after Gateway.start returned, so a stray rejection during
+  // start (a probe, a secret read) took the process down under Node's
+  // default before anything could log it.
+  it('installs the process guards before the gateway starts', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../src/cli/index.ts', import.meta.url), 'utf8');
+    const guards = source.indexOf('installProcessGuards(process');
+    const start = source.indexOf('await Gateway.start(');
+    expect(guards).toBeGreaterThan(0);
+    expect(guards).toBeLessThan(start);
+  });
+});
+
 describe('cleo workflow', () => {
   it('list, show, schema and rm talk to the right routes; nonsense is usage', async () => {
     const client = fakeClient({
