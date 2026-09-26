@@ -15,6 +15,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 const port = Number(process.argv[2] ?? 8801);
+// A throwaway gateway never draws on the owner's desktop (D-150).
+process.env.CLEOPATRA_OVERLAYS_HEADLESS = '1';
 const stateDir = mkdtempSync(join(tmpdir(), 'cleo-seed-'));
 
 // Written straight into the store: the point is the shape of the screens, and
@@ -54,6 +56,20 @@ store.workflows.put({
     edges: [{ from: 'start', port: 'out', to: 'first' }, { from: 'first', port: 'out', to: 'second' }],
     limits: { wallClockMinutes: 5 },
   }),
+});
+
+// Two overlays, one on the desktop and one kept closed (D-150).
+store.overlays.create({
+  title: 'Today',
+  content: { kind: 'todo', items: [
+    { id: 'r1', text: 'research tech', done: true },
+    { id: 'r2', text: 'try to implement', done: false },
+  ] },
+});
+store.overlays.create({
+  title: 'PC temperature',
+  content: { kind: 'metrics', rows: [{ label: 'CPU', value: '61 °C' }, { label: 'GPU', value: '55 °C' }] },
+  open: false,
 });
 
 const conversationId = randomUUID();

@@ -123,6 +123,13 @@ export const Icon = {
       <path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.2 5.2l1.8 1.8M17 17l1.8 1.8M18.8 5.2 17 7M7 17l-1.8 1.8" />
     </Glyph>
   ),
+  /** A panel over another window: an overlay (D-150). */
+  overlay: ({ size }: IconProps = {}) => (
+    <Glyph size={size}>
+      <rect x="3" y="8" width="13" height="12" rx="2" />
+      <path d="M8 8V6a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3" />
+    </Glyph>
+  ),
   /** Start something: a run, not a reload. */
   run: ({ size }: IconProps = {}) => (
     <Glyph size={size}><path d="M7 4.5v15l12-7.5Z" /></Glyph>

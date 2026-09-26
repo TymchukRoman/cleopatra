@@ -13,7 +13,7 @@ import { seedPreview, type Preview } from './support/preview.js';
  * content is caught here rather than by the owner.
  */
 const PORT = 8832;
-const ROUTES = ['home', 'chat', 'todos', 'approvals', 'tools', 'workflows', 'jobs', 'digest', 'library', 'links', 'logs', 'settings'];
+const ROUTES = ['home', 'chat', 'todos', 'approvals', 'tools', 'workflows', 'overlays', 'jobs', 'digest', 'library', 'links', 'logs', 'settings'];
 let preview: Preview | null = null; let browser: Browser | null = null; let available = false;
 const contexts: BrowserContext[] = [];
 

@@ -1195,6 +1195,17 @@ export interface StoredWorkflowView {
   grants: { pending: string[]; refused: string[] }; trigger: string; lastRun: RunView | null;
 }
 
+/* ── overlays (D-150) ────────────────────────────────────────────────── */
+
+export const overlays = {
+  list: () => json<{ overlays: import('@cleo/shared').Overlay[]; available: boolean }>('/api/overlays'),
+  create: (input: import('@cleo/shared').OverlayInput) =>
+    json<{ overlay: import('@cleo/shared').Overlay }>('/api/overlays', { method: 'POST', body: JSON.stringify(input) }),
+  update: (id: string, patch: Partial<Pick<import('@cleo/shared').Overlay, 'title' | 'content' | 'frame' | 'open'>>) =>
+    json<{ overlay: import('@cleo/shared').Overlay }>(`/api/overlays/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  remove: (id: string) => json<{ ok: true }>(`/api/overlays/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};
+
 export const workflows = {
   list: () => json<{ workflows: WorkflowSummary[] }>('/api/workflows'),
   get: (name: string) => json<StoredWorkflowView>(`/api/workflows/${name}`),

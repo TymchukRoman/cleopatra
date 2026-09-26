@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { EventEmitter } from 'node:events';
 import { isLoopback } from '../http/operator-token.js';
 
 /**
@@ -35,6 +36,17 @@ const realSpawn: SpawnHost = (command, args, env) => {
   const child = nodeSpawn(command, args, { windowsHide: true, stdio: 'ignore', env });
   // A missing PowerShell is an exit, not a crash of the gateway.
   child.on('error', () => child.emit('exit'));
+  return child;
+};
+
+/**
+ * A host that draws nothing and stays until stopped: the preview and the
+ * browser suites set CLEOPATRA_OVERLAYS_HEADLESS=1, so opening an overlay on
+ * a throwaway gateway never puts a window on the owner's desktop.
+ */
+export const headlessSpawn: SpawnHost = () => {
+  const child = new EventEmitter() as EventEmitter & HostChild;
+  child.kill = () => { child.emit('exit'); return true; };
   return child;
 };
 

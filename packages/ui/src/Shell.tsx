@@ -13,6 +13,7 @@ import { TodosView } from './views/TodosView.js';
 import { ToolsView } from './views/ToolsView.js';
 import { ToolPage } from './views/ToolPage.js';
 import { WorkflowsView } from './views/WorkflowsView.js';
+import { OverlaysView } from './views/OverlaysView.js';
 /**
  * The canvas page loads on demand: it brings React Flow and the whole
  * validator, which every other screen paid for on first load (UI audit A1).
@@ -603,6 +604,7 @@ function ShellBody({ onSignedOut }: { onSignedOut: () => void }): ReactElement {
           {!booting && view === 'workflows' && (routeId
             ? <Suspense fallback={<Loading rows={6} />}><WorkflowPage name={routeId} query={routeQuery} /></Suspense>
             : <WorkflowsView />)}
+          {!booting && view === 'overlays' && <OverlaysView />}
           {!booting && view === 'jobs' && <JobsView />}
           {!booting && view === 'digest' && <DigestView />}
           {!booting && view === 'library' && <LibraryView />}

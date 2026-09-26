@@ -191,6 +191,8 @@ export const SHORTCUTS: { keys: string; what: string; go?: string }[] = [
   { keys: 'g a', what: 'Approvals', go: 'approvals' },
   { keys: 'g o', what: 'Tools', go: 'tools' },
   { keys: 'g w', what: 'Workflows', go: 'workflows' },
+  // `g v`, for the view over the others: o is Tools' and nothing else wanted v.
+  { keys: 'g v', what: 'Overlays', go: 'overlays' },
   { keys: 'g j', what: 'Jobs', go: 'jobs' },
   { keys: 'g d', what: 'Mornings', go: 'digest' },
   { keys: 'g b', what: 'Library', go: 'library' },

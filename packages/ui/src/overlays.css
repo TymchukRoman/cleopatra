@@ -1,0 +1,19 @@
+/* Overlays (D-150). Composition only; the system's tokens do the colour. */
+
+.overlay-item { display: block; }
+
+.overlay-form,
+.overlay-edit {
+  display: grid; gap: var(--sp-3);
+  padding: var(--sp-4); margin: 0 0 var(--sp-4);
+  border: 1px solid var(--border-2); border-radius: var(--r-md);
+  background: var(--surface);
+  max-width: 760px;
+}
+.overlay-edit { margin: 0 var(--sp-2) var(--sp-3); }
+.overlay-form__row { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: var(--sp-3); }
+.overlay-form .clp-field,
+.overlay-edit .clp-field { display: grid; gap: 6px; }
+.overlay-form textarea,
+.overlay-edit textarea { font-family: var(--font-data); resize: vertical; min-height: 96px; }
+.overlay-form__actions { display: flex; gap: var(--sp-2); align-items: center; }

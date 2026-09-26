@@ -20,7 +20,7 @@ import { Icon } from './design/icons.js';
  */
 
 export type ViewId =
-  | 'home' | 'chat' | 'todos' | 'approvals' | 'tools' | 'workflows'
+  | 'home' | 'chat' | 'todos' | 'approvals' | 'tools' | 'workflows' | 'overlays'
   | 'jobs' | 'digest' | 'library' | 'links' | 'logs'
   | 'settings';
 
@@ -66,6 +66,8 @@ export const DESTINATIONS: Destination[] = [
   { id: 'tools', label: 'Tools', group: 'Overview', icon: Icon.tools },
   /** Workflows — programs of nodes that run on this PC (D-149). */
   { id: 'workflows', label: 'Workflows', group: 'Overview', icon: Icon.flow },
+  /** Overlays — panels over other apps, kept to open again (D-150). */
+  { id: 'overlays', label: 'Overlays', group: 'Overview', icon: Icon.overlay },
 
   /**
    * Automations, and everything else that runs without being asked: the

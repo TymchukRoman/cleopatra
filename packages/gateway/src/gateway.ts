@@ -134,7 +134,7 @@ import { registerWorkflowRoutes } from './workflows/routes.js';
 import { workflowDecisionHandler } from './workflows/decisions.js';
 import { registerWorkflowTools } from './workflows/workflow-tools.js';
 import { OperatorToken } from './http/operator-token.js';
-import { OverlayHost, type SpawnHost } from './overlays/host.js';
+import { OverlayHost, headlessSpawn, type SpawnHost } from './overlays/host.js';
 import { registerOverlayRoutes } from './overlays/routes.js';
 import { registerOverlayTools } from './overlays/tools.js';
 import { HostExec } from './tiers/host-exec.js';
@@ -1159,7 +1159,7 @@ ${text}
     const overlayHost = new OverlayHost({
       baseUrl: () => (actualPortRef.value > 0 ? `http://127.0.0.1:${actualPortRef.value}` : null),
       openCount: () => store.overlays.openOnes().length,
-      spawn: options.overlaySpawn,
+      spawn: options.overlaySpawn ?? (process.env['CLEOPATRA_OVERLAYS_HEADLESS'] === '1' ? headlessSpawn : undefined),
       log,
     });
     registerWorkflowTools({
