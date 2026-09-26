@@ -68,7 +68,13 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     const stored = book.get(name);
     if (!stored) {
       const problems = book.problemsWith(name);
-      if (problems && problems.length > 0) return reply.code(422).send({ error: 'This workflow no longer validates. Fix it and save it again, or delete it.', problems });
+      if (problems && problems.length > 0) {
+        // With the spec as stored, so the editor can open it with its
+        // problems marked, and Change with AI can mend it (D-151).
+        let spec: unknown = null;
+        try { spec = JSON.parse(store.get(name)?.spec ?? 'null'); } catch { spec = null; }
+        return reply.code(422).send({ error: 'This workflow no longer validates. Fix what is marked and save it again, or delete it.', problems, spec });
+      }
       return reply.code(404).send({ error: 'No workflow by that name.' });
     }
     return { ...stored, lastRun: store.listRuns(name, 1)[0] ?? null };

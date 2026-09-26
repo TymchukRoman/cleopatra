@@ -35,9 +35,17 @@ function blank(name: string): Workflow {
 }
 
 /** Problems from the server or the client, grouped by node and by field. */
-function group(problems: WorkflowProblem[]): { byNode: Record<string, string[]>; byField: Record<string, FieldProblem[]>; general: string[]; result: string[] } {
+/**
+ * Problems by where they belong, each once: the gateway and the editor's own
+ * check both find a broken result, and it was listed twice (D-151).
+ */
+export function groupProblems(problems: WorkflowProblem[]): { byNode: Record<string, string[]>; byField: Record<string, FieldProblem[]>; general: string[]; result: string[] } {
   const byNode: Record<string, string[]> = {}; const byField: Record<string, FieldProblem[]> = {}; const general: string[] = []; const result: string[] = [];
+  const seen = new Set<string>();
   for (const p of problems) {
+    const key = `${p.node ?? ''}|${p.field ?? ''}|${p.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     if (!p.node && p.field === 'result') { result.push(p.message); continue; }
     if (!p.node) { general.push(p.message); continue; }
     (byNode[p.node] ??= []).push(p.message);
@@ -96,7 +104,14 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   const queryText = routeQuery ?? inline;
   const isNew = bare === 'new';
   const query = new URLSearchParams(queryText ?? '');
-  const stored = useResource(() => (isNew ? Promise.resolve(null) : api.get(bare!)), [bare]);
+  // One that no longer validates still opens, with its problems marked, when
+  // the schema takes it: the page said "fix it" and offered no way to (D-151).
+  const stored = useResource(() => (isNew ? Promise.resolve(null) : api.get(bare!).catch((err: unknown) => {
+    if (!(err instanceof WorkflowProblems)) throw err;
+    const parsed = WorkflowSchema.safeParse(err.spec);
+    if (!parsed.success) throw err;
+    return { workflow: parsed.data, version: 0, source: 'ui', createdAt: '', updatedAt: '', grants: { pending: [], refused: [] }, trigger: '', lastRun: null, broken: err.problems };
+  })), [bare]);
   const catalog = useResource(async () => ({
     endpoints: (await endpointsApi.list()).endpoints.map((e) => e.name),
     tools: (await toolsApi.list()).tools.map((t) => t.name),
@@ -144,6 +159,8 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     }
     if (stored.data) {
       setDraft(stored.data.workflow);
+      const broken = 'broken' in stored.data ? stored.data.broken : null;
+      if (broken) { setServerProblems(broken); setNote('This workflow no longer validates. Fix what is marked, by hand or with Change with AI, and save it again.'); }
       // A run still going, started from a terminal or a schedule, is shown as it goes.
       if (opensRuns(query.get('runs'), stored.data.lastRun)) setShowRuns(true);
     }
@@ -153,7 +170,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
   // save is checked again there with each call's own arguments.
   const trustedOutputs = useMemo(() => new Set((catalog.data?.workflows ?? []).filter((w) => w.outputTrusted).map((w) => w.name)), [catalog.data]);
   const live = useMemo(() => (draft ? validateWorkflow(draft, { childOutputTrusted: (n, filled) => filled.size === 0 && trustedOutputs.has(n) }) : null), [draft, trustedOutputs]);
-  const problems = useMemo(() => group([...(live?.problems ?? []), ...serverProblems]), [live, serverProblems]);
+  const problems = useMemo(() => groupProblems([...(live?.problems ?? []), ...serverProblems]), [live, serverProblems]);
 
   // The run in flight names its node (the gateway knows; a label can repeat),
   // and the activity feed nudges the poll so the canvas moves as it does.
@@ -267,6 +284,7 @@ export function WorkflowPage({ name, query: routeQuery = null }: { name: string;
     if (!workflow) { setNote('The draft did not come out as a workflow the canvas can show; what went wrong is listed below.'); return; }
     change(workflow);
     setSelected(null);
+    setNote(null);
   }
 
   function addNode(kind: NodeKind): void {

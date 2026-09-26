@@ -46,7 +46,8 @@ export interface WorkflowProblem { node: string | null; field: string | null; me
 
 /** A workflow the gateway refused, with every problem keyed by node (D-149). */
 export class WorkflowProblems extends Error {
-  constructor(message: string, readonly problems: WorkflowProblem[]) {
+  /** A stored workflow that no longer validates comes with its spec as stored (D-151). */
+  constructor(message: string, readonly problems: WorkflowProblem[], readonly spec?: unknown) {
     super(message);
     this.name = 'WorkflowProblems';
   }
@@ -84,7 +85,7 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
     }
     // A workflow refusal names its nodes (D-149); the editor pins each one.
     const problems = (body as { problems?: WorkflowProblem[] }).problems;
-    if (Array.isArray(problems) && problems.length > 0) throw new WorkflowProblems(message, problems);
+    if (Array.isArray(problems) && problems.length > 0) throw new WorkflowProblems(message, problems, (body as { spec?: unknown }).spec);
     throw new Error(message);
   }
   return res.json() as Promise<T>;

@@ -77,3 +77,14 @@ describe('the box', () => {
     expect(html).toContain('Cancel');
   });
 });
+
+describe('problems said twice', () => {
+  it('are shown once: the gateway and the editor both find a broken result (live run, 2026-09-26)', async () => {
+    const { groupProblems } = await import('../src/views/WorkflowPage.js');
+    const p = { node: null, field: 'result', message: '"{{ nodes.a-b.output }}" is not something a template can read.' };
+    const q = { node: 'fetch', field: 'params.endpoint', message: 'No endpoint.' };
+    const out = groupProblems([p, q, { ...p }, { ...q }]);
+    expect(out.result).toEqual([p.message]);
+    expect(out.byNode['fetch']).toEqual(['No endpoint.']);
+  });
+});

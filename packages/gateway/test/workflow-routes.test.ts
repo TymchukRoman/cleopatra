@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Gateway } from '../src/gateway.js';
 import { OperatorToken } from '../src/http/operator-token.js';
+import { Store } from '../src/store/store.js';
 
 let dir: string; let gateway: Gateway; let base: string; let cookie: string; let token: string;
 const PASSWORD = 'workflow-routes-password';
@@ -102,6 +103,23 @@ describe('the workflow routes', () => {
 
   it('stop answers 404 for an unknown run', async () => {
     expect((await session('POST', '/api/workflow-runs/nope/stop')).status).toBe(404);
+  });
+});
+
+describe('a saved workflow that no longer validates (workflow author, 2026-09-26)', () => {
+  // A stricter check made a saved workflow "no longer validate", and the
+  // page said "Fix it and save it again" with nothing to fix it with. The
+  // refusal carries the stored spec, so the editor can open it with its
+  // problems marked, and Change with AI can mend it.
+  it('is refused with its problems and the spec as it is stored', async () => {
+    const stored = { ...spec(), result: '{{ nodes.s-ay.output }}' };
+    const other = Store.open(join(dir, 'cleopatra.sqlite'));
+    try { other.workflows.put({ name: 'demo', spec: JSON.stringify(stored), source: 'ui' }); } finally { other.close(); }
+    const res = await session('GET', '/api/workflows/demo');
+    expect(res.status).toBe(422);
+    const body = await res.json() as { problems: { field: string | null }[]; spec: unknown };
+    expect(body.problems.map((p) => p.field)).toContain('result');
+    expect(body.spec).toEqual(stored);
   });
 });
 
