@@ -25,6 +25,18 @@ let calls: { url: string; method: string; body: string | null }[];
 
 const ctx = () => ({ taskId: 't1', profile: 'host-work' as const });
 
+/**
+ * A redirect must not carry the host somewhere the owner did not register
+ * (D-69).
+ *
+ * `http_request` reaches an endpoint **by name** — a run cannot supply a URL,
+ * which is the whole control (D-49). But the endpoint itself can answer 302,
+ * and a followed redirect puts the host process wherever that points: loopback,
+ * the gateway's own API, anything on the owner's network. The run does not
+ * choose the destination; a careless or compromised endpoint does, which is
+ * exactly the threat `endpoints.ts` already names about its response body.
+ */
+
 function wire(respond: () => Response = () => new Response('{"ok":true}', { status: 200 })): void {
   registerEndpointTools({
     registry, endpoints, approvals, store,
@@ -34,6 +46,7 @@ function wire(respond: () => Response = () => new Response('{"ok":true}', { stat
         url: String(url),
         method: init?.method ?? 'GET',
         body: (init?.body as string | undefined) ?? null,
+        redirect: init?.redirect,
       });
       return respond();
     }) as unknown as typeof fetch,
@@ -204,5 +217,28 @@ describe('who gets them', () => {
       expect(profile.readsUntrusted, `${name} both reads the web and posts to endpoints`).toBe(false);
     }
     expect(PROFILES['host-work'].tools).toContain('http_request');
+  });
+});
+
+describe('a redirect cannot carry the host off the registered address (D-69)', () => {
+  it('never follows one', async () => {
+    endpoints.add({ name: 'status', url: 'https://example.com/s', method: 'GET', description: '' });
+    wire();
+    await registry.invoke('http_request', { endpoint: 'status', why: 'checking' }, ctx());
+
+    expect(calls[0]?.redirect).toBe('manual');
+  });
+
+  it('reports a redirect as what it is, rather than following it', async () => {
+    endpoints.add({ name: 'status', url: 'https://example.com/s', method: 'GET', description: '' });
+    wire(() => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1:8787/api/health' } }));
+
+    const result = await registry.invoke(
+      'http_request', { endpoint: 'status', why: 'checking' }, ctx(),
+    ) as { called: boolean; status?: number };
+
+    // One call, not two: the hop was refused rather than taken.
+    expect(calls).toHaveLength(1);
+    expect(result.status).toBe(302);
   });
 });

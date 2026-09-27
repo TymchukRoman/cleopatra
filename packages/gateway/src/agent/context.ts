@@ -1,22 +1,16 @@
-import { timeContext } from '../memory/time.js';
-import { assembleContext, budgetFor, estimateTokens, type ContextPiece } from '../memory/context-budget.js';
-import type { MemoryStore } from '../memory/memory-store.js';
+import { timeContext } from './time.js';
+import { assembleContext, budgetFor, estimateTokens, type ContextPiece } from './context-budget.js';
+import { Provenance, type Source } from './provenance.js';
 import type { SkillLibrary } from '../quality/skills.js';
 import type { ProfileName } from '../mcp/tools.js';
 
 /**
  * What Cleopatra knows before she reads the message (Blueprint §4).
  *
- * Three things go in, in this order, because that is their order of authority:
- * the clock, the owner's standing instructions, and the playbooks for this kind
- * of work. Everything here is trusted-by-construction — it comes from the owner
- * or from Cleopatra's own reviewed memory, never from anything fetched.
- *
- * The quarantine namespace is not merely omitted; it is not reachable from this
- * file at all. `readTrusted` throws on it, and the assembler drops anything
- * flagged quarantined regardless of budget. Two independent refusals for the same
- * rule, because this is the path where an injected instruction would become
- * permanent (Concerns §2, §9).
+ * Two things go in, in this order, because that is their order of authority:
+ * the clock and the playbooks for this kind of work. Everything here is
+ * trusted-by-construction — it comes from the owner, never from anything
+ * fetched (Concerns §2, §9).
  *
  * It is assembled once per *session*, not once per turn. A resumed session
  * already holds it, and repeating it every message would spend the budget on
@@ -24,7 +18,6 @@ import type { ProfileName } from '../mcp/tools.js';
  */
 
 export interface ContextInput {
-  memory: MemoryStore;
   skills: SkillLibrary;
   timezone: string;
   runProfile: ProfileName;
@@ -53,6 +46,14 @@ export interface AssembledPrompt {
   dropped: string[];
   tokensUsed: number;
   tokensBudget: number;
+  /**
+   * What of the owner's actually went in (ledger #112).
+   *
+   * Collected here, where the assembling happens, rather than worked out
+   * afterwards — deciding later which documents *look* relevant would be a
+   * guess, and a guess is what this exists to remove.
+   */
+  sources: Source[];
 }
 
 /** A short line for every turn, including resumed ones. Time moves; memory does not. */
@@ -65,23 +66,17 @@ export function timeLine(now: Date, timezone: string, previousMessageAt?: Date):
 export function assemblePrompt(input: ContextInput): AssembledPrompt {
   const sections = new Map<string, string>();
 
+  /**
+   * What of the owner's goes in, recorded as it goes (ledger #112).
+   *
+   * Here rather than afterwards: deciding later which documents *look*
+   * relevant would be a guess, and a guess is exactly what a provenance list
+   * exists to remove.
+   */
+  const provenance = new Provenance();
+
   if (input.brief) sections.set('brief', input.brief);
   sections.set('time', timeLine(input.now, input.timezone, input.previousMessageAt));
-
-  // Owner-written, agent-unwritable. Standing instructions she cannot be talked
-  // into editing are the reason this namespace exists.
-  const profile = input.memory.readSafe('profile', 'owner');
-  if (profile.ok && profile.content) {
-    sections.set('profile', `What you know about the owner:\n${profile.content.trim()}`);
-  } else if (!profile.ok) {
-    // Corrupt memory degrades to amnesia with an alert, never a crash loop.
-    sections.set('memory-warning', `Your profile memory could not be read (${profile.reason}). Work without it and say so.`);
-  }
-
-  const learned = input.memory.readSafe('preferences', 'learned');
-  if (learned.ok && learned.content) {
-    sections.set('preferences', `Things you have learned and they approved:\n${learned.content.trim()}`);
-  }
 
   /**
    * The owner's choice, narrowed to what this profile may load.
@@ -104,9 +99,6 @@ export function assemblePrompt(input: ContextInput): AssembledPrompt {
   const priority: Record<string, ContextPiece['priority']> = {
     brief: 'pinned',
     time: 'pinned',
-    'memory-warning': 'pinned',
-    profile: 'high',
-    preferences: 'normal',
     skills: 'low',
   };
 
@@ -124,11 +116,24 @@ export function assemblePrompt(input: ContextInput): AssembledPrompt {
     .filter((s): s is string => Boolean(s))
     .join('\n\n');
 
+  /**
+   * The skills that actually loaded, named.
+   *
+   * A playbook shapes an answer, so leaving it out of the provenance would be
+   * an omission.
+   */
+  for (const skill of input.chosenSkills && input.chosenSkills.length > 0
+    ? input.skills.byNames(input.chosenSkills)
+    : input.skills.for(input.jobProfile, input.runProfile)) {
+    provenance.used('skill', skill.name);
+  }
+
   return {
     text,
     included: assembled.included,
     dropped: assembled.dropped,
     tokensUsed: assembled.tokensUsed,
     tokensBudget: assembled.tokensBudget,
+    sources: provenance.list(),
   };
 }

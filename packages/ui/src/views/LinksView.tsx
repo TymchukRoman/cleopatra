@@ -1,7 +1,12 @@
-import { useState, type ReactElement } from 'react';
+import { useState, type ReactElement, useEffect } from 'react';
 import { links as api, type LinkRecord } from '../api.js';
-import { Loading, Empty, Failed, useResource } from './shared.js';
+import { Loading, Empty, Failed, useResource, relative } from './shared.js';
+import { Icon } from '../design/icons.js';
+import { useCreate } from '../create/CreationManager.js';
+import { Clip, IconAction, Meta, PageHead, RowMenu } from '../ui/controls.js';
+import { TagPicker, parseTags } from '../ui/TagPicker.js';
 import { useActivities, useActivityOutcome, ActivityLine } from '../activity.js';
+import { LinkHubBar, GroupOpen, CategoryPicker, sortLinks, OPEN_AT_ONCE, type LinkSort } from '../links/Hub.js';
 
 /**
  * Quick links (D-47).
@@ -60,14 +65,97 @@ function group(all: LinkRecord[]): [string, LinkRecord[]][] {
     .map((c) => [c, byCategory.get(c)!] as [string, LinkRecord[]]);
 }
 
+/**
+ * A copy of a page, as it was when Cleo last reached it (D-109).
+ *
+ * **This is text a stranger wrote.** It is shown, never acted on: no tool reads
+ * this table, it is absent from search, and nothing composes it into a prompt.
+ * Presented as a quotation with the date it was taken, so it can never be
+ * mistaken for the live page or for something Cleo is saying.
+ */
+function KeptCopy({ id, onClose }: { id: string; onClose: () => void }): ReactElement {
+  const { data, error, loading } = useResource(() => api.copy(id), [id]);
+
+  return (
+    <section className="clp-card kept-copy">
+      <header className="kept-copy__head">
+        <div>
+          <div className="clp-card__title">{data?.copy.title || 'A kept copy'}</div>
+          <div className="clp-card__sub">
+            {data ? `Taken ${relative(data.copy.at)} · ${data.copy.words} words` : ''}
+          </div>
+        </div>
+        <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" onClick={onClose}>
+          Close
+        </button>
+      </header>
+
+      {loading && <Loading rows={3} />}
+      {error && <Failed reason={error} />}
+      {data && (
+        <>
+          <p className="kept-copy__warn">
+            This is the page as it was, kept by Cleo. It is text somebody else
+            wrote — read it as you would the site.
+          </p>
+          <blockquote className="kept-copy__text">{data.copy.text}</blockquote>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function LinksView(): ReactElement {
-  const { data, error, loading, reload } = useResource(() => api.list());
+  const create = useCreate();
+  const { data, error, loading, reload } = useResource(() => api.list(), [create.created]);
   const { runningOfKind, byId } = useActivities();
   const [url, setUrl] = useState('');
   const [label, setLabel] = useState('');
   const [tags, setTags] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** Which kept copy is open, if any (D-109). */
+  const [reading, setReading] = useState<string | null>(null);
+  /** Which link is being re-checked right now (D-62). */
+  const [checking, setChecking] = useState<string | null>(null);
+  /** Which link's address is being corrected, and the draft for it (D-65). */
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [draftUrl, setDraftUrl] = useState('');
+
+  /**
+   * Check one link now.
+   *
+   * The weekly sweep gets to it eventually; this is for the moment you are
+   * looking at a row and wondering. The route has existed since D-60 with no
+   * button — the shape D-55 was written to stop.
+   */
+  /**
+   * Correct the address in place (D-65).
+   *
+   * Inline, like the chat rename and the schedule cell — a native `prompt`
+   * blocks the page and looks nothing like the rest of the product.
+   */
+  async function retarget(id: string): Promise<void> {
+    const next = draftUrl.trim();
+    setFixing(null);
+    if (!next) return;
+    try {
+      await api.retarget(id, next);
+      reload();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function checkOne(id: string): Promise<void> {
+    setChecking(id);
+    try {
+      await api.check(id);
+      reload();
+    } finally {
+      setChecking(null);
+    }
+  }
   /** Which link's tags are being edited, and the draft for it. */
   const [editing, setEditing] = useState<string | null>(null);
   const [draftTags, setDraftTags] = useState('');
@@ -81,6 +169,18 @@ export function LinksView(): ReactElement {
 
   // The list refreshes when the filing finishes, wherever it was started from.
   useActivityOutcome(pending, () => reload());
+  // Filed from ⌘K or the Make modal, a link finishes after the page stopped
+  // looking, so it only appeared on the next visit (UI audit C1). Any filing
+  // that ends while this screen is open reloads it.
+  const filing = runningOfKind('link.add').length;
+  const [wasFiling, setWasFiling] = useState(filing);
+  useEffect(() => {
+    if (filing < wasFiling) reload();
+    setWasFiling(filing);
+  }, [filing]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The hub's order (round 2): as filed, most used, opened lately, or by name. */
+  const [sort, setSort] = useState<LinkSort>('kept');
 
   async function add(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -89,7 +189,7 @@ export function LinksView(): ReactElement {
     setProblem(null);
     try {
       const { activity } = await api.add(
-        url.trim(), label.trim() || undefined, undefined, tags.trim() || undefined,
+        url.trim(), label.trim() || undefined, tags.trim() || undefined,
       );
       setPending(activity.id);
       setUrl('');
@@ -180,31 +280,26 @@ export function LinksView(): ReactElement {
 
   return (
     <>
-      <header className="view__head">
-        <div>
-          <h2 className="view__title">Links</h2>
-          <p className="view__lede">
+      <PageHead
+        title="Links"
+        info={
+          <>
             Everything worth keeping, filed by what it is. Tags are yours; the
-            category is her guess.
-          </p>
-        </div>
-      </header>
-
-      <form className="link-add" onSubmit={(e) => void add(e)}>
-        <input className="clp-input" type="url" value={url} placeholder="Paste a link"
-          onChange={(e) => setUrl(e.target.value)} aria-label="Link URL"
+            category is Cleo's guess. Kept links are checked from time to time
+            that they still answer.
+          </>
+        }
+      >
+        <IconAction
+          label="Keep a link" icon={Icon.plus({ size: 16 })} below
+          onSelect={() => create.open({ entity: 'link' })}
         />
-        <input className="clp-input" type="text" value={label} placeholder="Label (optional)"
-          onChange={(e) => setLabel(e.target.value)} aria-label="Label"
-        />
-        <input className="clp-input" type="text" value={tags} placeholder="Tags, comma-separated"
-          onChange={(e) => setTags(e.target.value)} aria-label="Tags"
-        />
-        <button className="clp-btn clp-btn--primary clp-btn--md" type="submit" disabled={!url.trim()}>
-          Add
-        </button>
-      </form>
+      </PageHead>
       {problem && <p className="clp-field__error">{problem}</p>}
+
+      <LinkHubBar shown={shown} sort={sort} onSort={setSort} onChanged={reload} onProblem={setProblem} />
+
+      {reading && <KeptCopy id={reading} onClose={() => setReading(null)} />}
 
       {all.length > 0 && (
         <div className="link-filters">
@@ -280,6 +375,12 @@ export function LinksView(): ReactElement {
           >
             Remove
           </button>
+          {selected.size <= OPEN_AT_ONCE && (
+            <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm" disabled={busy}
+                    onClick={() => { api.open([...selected]).catch((err: unknown) => setProblem(err instanceof Error ? err.message : String(err))); }}>
+              Open
+            </button>
+          )}
           <button type="button" className="clp-btn clp-btn--ghost clp-btn--sm"
                   onClick={() => setSelected(new Set())}>
             Clear
@@ -316,63 +417,177 @@ export function LinksView(): ReactElement {
         </Empty>
       )}
 
-      {data && group(shown).map(([category, items]) => (
+      {data && group(sortLinks(shown, sort)).map(([category, items]) => (
         <section key={category} style={{ marginBottom: 'var(--sp-5)' }}>
-          <h3 className="clp-caps section-title">{category}</h3>
-          <ul className="link-list">
+          <div className="links-group__head">
+            <h3 className="clp-caps section-title">{category}</h3>
+            <GroupOpen ids={items.map((l) => l.id)} onProblem={setProblem} />
+          </div>
+          <ul className="rows link-list">
             {items.map((link) => (
-              <li key={link.id} className={selected.has(link.id) ? 'is-selected' : ''}>
-                <input
-                  className="link-select" type="checkbox" checked={selected.has(link.id)}
-                  aria-label={`Select ${link.label ?? link.title}`}
-                  onChange={() => toggle(link.id)}
-                />
-                <span className="link-icon" aria-hidden="true">{GLYPH[link.icon] ?? GLYPH['globe']}</span>
-                <a href={link.url} target="_blank" rel="noreferrer noopener">
-                  {link.label ?? link.title}
-                </a>
-                <span className="link-service">{link.service}</span>
+              <li key={link.id} className={`row link-row${selected.has(link.id) ? ' is-selected' : ''}`}>
+                <span className="row__lead">
+                  <input
+                    className="link-select" type="checkbox" checked={selected.has(link.id)}
+                    aria-label={`Select ${link.label ?? link.title}`}
+                    onChange={() => toggle(link.id)}
+                  />
+                  <span className="link-icon" aria-hidden="true">
+                    {GLYPH[link.icon] ?? GLYPH['globe']}
+                  </span>
+                </span>
 
-                {/* The owner's words, beside the model's one guess. */}
-                {(link.tags ?? []).map((tag) => (
-                  <span className="link-tag" key={tag}>{tag}</span>
-                ))}
+                <div className="row__main">
+                  <a className="row__title link-row__a" href={link.url}
+                     target="_blank" rel="noreferrer noopener"
+                     onClick={() => { void api.opened(link.id).catch(() => { /* the count is a nicety */ }); }}>
+                    <Clip>{link.label ?? link.title}</Clip>
+                  </a>
+                  {/* The address itself, quiet and truncated. It was absent
+                      entirely before, so two links to the same service with the
+                      same label were indistinguishable. */}
+                  <span className="row__sub"><Clip>{link.url}</Clip></span>
+                </div>
 
-                {/* Says it plainly rather than pretending the guess was good. */}
-                {!link.classified && <span className="clp-badge clp-badge--soft clp-badge--warn">unfiled</span>}
+                <div className="row__meta">
+                  {/* The owner's words, beside the model's one guess. Two of
+                      them, then a count — a row that shows nine tags is a row
+                      with no title left. */}
+                  {(link.tags ?? []).slice(0, 2).map((tag) => (
+                    <Meta key={tag}>{tag}</Meta>
+                  ))}
+                  {(link.tags ?? []).length > 2 && (
+                    <Meta tone="quiet" title={(link.tags ?? []).join(', ')}>
+                      +{(link.tags ?? []).length - 2}
+                    </Meta>
+                  )}
+                  <Meta tone="quiet">{link.service}</Meta>
+                  {/* Says it plainly rather than pretending the guess was good. */}
+                  {!link.classified && <Meta tone="warn">unfiled</Meta>}
+                  {/* An unsorted link could only be deleted (UI audit C2); now it can be filed. */}
+                  {link.category === 'unsorted' && <CategoryPicker id={link.id} category={link.category} onChanged={reload} onProblem={setProblem} />}
+                  {/*
+                    * Whether it still goes anywhere (D-60).
+                    *
+                    * Only shown when the answer is no. `null` means never
+                    * checked — every link older than the weekly sweep — and a
+                    * badge on those would mark most of the list as suspect for
+                    * no reason. Never colour alone: the word is the signal
+                    * (D-19 §4).
+                    */}
+                  {link.reachable === false && (
+                    <Meta tone="danger" title={link.lastCheckedAt
+                      ? `Last checked ${relative(link.lastCheckedAt)}` : undefined}>
+                      does not resolve
+                    </Meta>
+                  )}
+                  {/**
+                    * The payoff (D-109). Detecting rot and keeping nothing meant
+                    * the moment an archive would earn its keep — the page is
+                    * gone — was the moment there was nothing to show. On a dead
+                    * link this is the only useful thing on the row.
+                    */}
+                  {/* How long it takes, where the words were actually counted
+                      (D-143). Never a guess — see the note on the field. */}
+                  {link.minutes && (
+                    <Meta tone="quiet" num>{link.minutes} min</Meta>
+                  )}
+                  {link.copy && (
+                    <button
+                      type="button"
+                      className={`clp-btn clp-btn--ghost clp-btn--sm${link.reachable === false ? ' link-copy--saves' : ''}`}
+                      onClick={() => setReading(link.id)}
+                    >
+                      {link.reachable === false ? 'Read the copy' : 'copy kept'}
+                    </button>
+                  )}
+                </div>
 
-                <button
-                  type="button" className="link-tag-edit"
-                  aria-label={`Edit tags for ${link.title}`}
-                  onClick={() => {
-                    setEditing(editing === link.id ? null : link.id);
-                    setDraftTags((link.tags ?? []).join(', '));
-                  }}
-                >
-                  {(link.tags ?? []).length === 0 ? '+ tag' : 'edit tags'}
-                </button>
+                <div className="row__acts">
+                  <RowMenu
+                    label={`Actions for ${link.label ?? link.title}`}
+                    items={[
+                      {
+                        /*
+                         * Watch something you already keep (D-65). The address
+                         * was already here and had to be retyped into the Jobs
+                         * form — the join between two of the three nouns.
+                         */
+                        label: 'Watch it for changes', icon: Icon.eye({ size: 15 }),
+                        onSelect: () => create.open({ entity: 'watch', seed: { url: link.url } }),
+                      },
+                      {
+                        /*
+                         * Check this one now (D-62). The weekly sweep gets to it
+                         * eventually and the route has existed since D-60 — with
+                         * no button, which is the shape D-55 was written to stop.
+                         */
+                        label: checking === link.id ? 'Checking…' : 'Check it now',
+                        icon: Icon.refresh({ size: 15 }),
+                        disabled: checking === link.id,
+                        onSelect: () => void checkOne(link.id),
+                      },
+                      {
+                        label: (link.tags ?? []).length === 0 ? 'Add tags' : 'Edit tags',
+                        icon: Icon.edit({ size: 15 }),
+                        onSelect: () => {
+                          setEditing(editing === link.id ? null : link.id);
+                          setDraftTags((link.tags ?? []).join(', '));
+                        },
+                      },
+                      {
+                        /*
+                         * Correct it, rather than delete and re-add (D-65).
+                         * Disabled rather than hidden on a link that has not
+                         * failed: a menu whose items move about between rows is
+                         * a menu you have to read every time.
+                         */
+                        label: 'Fix the address', icon: Icon.link({ size: 15 }),
+                        disabled: link.reachable !== false,
+                        onSelect: () => { setFixing(link.id); setDraftUrl(link.url); },
+                      },
+                      {
+                        label: 'Remove', icon: Icon.trash({ size: 15 }),
+                        danger: true, separated: true,
+                        onSelect: () => void remove(link.id),
+                      },
+                    ]}
+                  />
+                </div>
 
-                <button
-                  type="button" className="link-remove" aria-label={`Remove ${link.title}`}
-                  onClick={() => void remove(link.id)}
-                >
-                  ×
-                </button>
+                {fixing === link.id && (
+                  <input
+                    className="clp-input clp-input--sm link-row__fix" type="url"
+                    value={draftUrl} autoFocus
+                    aria-label={`New address for ${link.label ?? link.title}`}
+                    onChange={(e) => setDraftUrl(e.target.value)}
+                    onBlur={() => void retarget(link.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void retarget(link.id);
+                      if (e.key === 'Escape') setFixing(null);
+                    }}
+                  />
+                )}
 
                 {editing === link.id && (
                   <form
                     className="link-tag-form"
                     onSubmit={(e) => { e.preventDefault(); void saveTags(link.id); }}
                   >
-                    <input
-                      className="clp-input" type="text" value={draftTags} autoFocus
-                      aria-label={`Tags for ${link.title}`}
-                      placeholder="read-later, boiler"
-                      onChange={(e) => setDraftTags(e.target.value)}
+                    {/* The vocabulary is right there in `allTags`, and the old
+                        text box could not show it — which is how one idea ends
+                        up filed under `infra`, `Infra` and `infrastructure`. */}
+                    <TagPicker
+                      label={`Tags for ${link.title}`}
+                      value={parseTags(draftTags)}
+                      known={allTags}
+                      onChange={(tags) => setDraftTags(tags.join(', '))}
                     />
-                    <button className="clp-btn clp-btn--secondary clp-btn--sm" type="submit">Save</button>
-                    <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
-                      onClick={() => setEditing(null)}>Cancel</button>
+                    <div className="link-tag-form__acts">
+                      <button className="clp-btn clp-btn--ghost clp-btn--sm" type="button"
+                        onClick={() => setEditing(null)}>Cancel</button>
+                      <button className="clp-btn clp-btn--secondary clp-btn--sm" type="submit">Save</button>
+                    </div>
                   </form>
                 )}
               </li>

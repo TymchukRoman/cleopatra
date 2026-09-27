@@ -1,9 +1,8 @@
-/* Cleopatra color system — dark (obsidian) is the primary theme; [data-theme="light"] is the papyrus theme. */
+/* Cleopatra color system — obsidian, the one theme. */
 :root{
 /* base scales */
 --obsidian-950:#0B0A08;--obsidian-900:#11100D;--obsidian-850:#161511;--obsidian-800:#1D1B16;--obsidian-700:#26231C;--obsidian-600:#332F26;--obsidian-500:#4B4536;
 --stone-500:#5F584A;--stone-400:#7A7260;--stone-300:#948B76;--stone-200:#B4AB95;--stone-100:#CFC6B0;
---sand-50:#FAF6EB;--sand-100:#F4EDDC;--sand-200:#EBE1CB;--sand-300:#DED1B4;--sand-400:#CCBC9B;
 --ivory:#F5EFDF;
 --gold-200:#EDDFB8;--gold-300:#DFC98F;--gold-400:#D2B674;--gold-500:#C2A05A;--gold-600:#A28442;--gold-700:#7C6434;--gold-800:#5C4A26;
 --nile-200:#A8C4D4;--nile-300:#7FA6BC;--nile-400:#54809B;--nile-500:#3A637E;--nile-600:#2B4C63;--nile-700:#20394C;--nile-800:#16293A;
@@ -11,20 +10,13 @@
 --terracotta-200:#E5B69C;--terracotta-300:#D89877;--terracotta-400:#C57A54;--terracotta-500:#AC5F3C;--terracotta-600:#8C4A2E;
 /* semantic status */
 --ok:#5FAE8C;--warn:#CE9243;--danger:#CE7259;--info:#6B9DC2;
-/* theme: dark (default) */
+/* theme */
 --bg:var(--obsidian-900);--bg-sunken:var(--obsidian-950);--surface:var(--obsidian-850);--surface-2:var(--obsidian-800);--surface-3:var(--obsidian-700);
 --text-1:var(--ivory);--text-2:var(--stone-200);--text-3:var(--stone-300);--text-disabled:var(--stone-500);--text-inverse:#26221A;
 --accent:var(--gold-500);--accent-hover:var(--gold-400);--accent-down:var(--gold-600);--accent-text:var(--gold-300);--on-accent:#231D10;
 --border-1:rgba(245,239,223,.09);--border-2:rgba(245,239,223,.16);--border-3:rgba(245,239,223,.26);--border-gold:rgba(194,160,90,.5);
 --focus-ring:rgba(210,182,116,.45);--scrim:rgba(8,7,5,.62);
 --hover-wash:rgba(245,239,223,.045);--gold-wash:rgba(194,160,90,.1);
-}
-[data-theme="light"]{
---bg:var(--sand-100);--bg-sunken:var(--sand-200);--surface:var(--sand-50);--surface-2:#FDFAF2;--surface-3:var(--sand-200);
---text-1:#26221A;--text-2:var(--stone-500);--text-3:#686051;--text-disabled:#AFA790;--text-inverse:var(--ivory);
---accent:#BC9A54;--accent-hover:#A98745;--accent-down:#97783B;--accent-text:var(--gold-700);--on-accent:#241F13;
---border-1:rgba(38,34,26,.12);--border-2:rgba(38,34,26,.2);--border-3:rgba(38,34,26,.32);--border-gold:rgba(160,132,66,.55);
---focus-ring:rgba(162,132,66,.4);--scrim:rgba(31,27,20,.45);
---hover-wash:rgba(38,34,26,.05);--gold-wash:rgba(162,132,66,.12);
---ok:#356B54;--warn:#82591E;--danger:#A34B33;--info:#38617D;
+/* paper (D-147): print is white whatever the screen is */
+--paper:#fff;--ink:#111;--ink-rule:#ccc;--ink-soft:#555;
 }

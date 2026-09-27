@@ -19,6 +19,15 @@ export const Preferences = z.object({
   /** An IANA zone. Everything scheduled is local to the owner, not to UTC. */
   timezone: z.string().min(1).max(60),
   /** 24-hour `HH:MM`. Approval expiry pauses inside this window (D-15). */
+  /**
+   * Quiet until a moment, on top of the daily window (D-72).
+   *
+   * The window is a shape of the day — 22:00 to 08:00, every day. It could not
+   * say "not today" or "until Friday", so the only way to go quiet for an
+   * afternoon was to move the window and remember to move it back. ISO, or
+   * empty for the ordinary case.
+   */
+  quietUntil: z.string().max(40).default(''),
   quietStart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   quietEnd: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   /** When the morning digest is composed. */
@@ -30,6 +39,8 @@ export type Preferences = z.infer<typeof Preferences>;
 
 export const DEFAULT_PREFERENCES: Preferences = {
   timezone: 'Europe/Kyiv',
+  // Empty is the ordinary case: quiet follows the daily window and nothing else.
+  quietUntil: '',
   quietStart: '22:00',
   quietEnd: '08:00',
   digestHour: 7,
@@ -54,6 +65,7 @@ export function readPreferences(store: Store): Preferences {
 
   return {
     timezone: one('timezone', store.getSetting('timezone')),
+    quietUntil: one('quietUntil', store.getSetting('quiet.until')),
     quietStart: one('quietStart', store.getSetting('quiet.start')),
     quietEnd: one('quietEnd', store.getSetting('quiet.end')),
     digestHour: one('digestHour', store.getSetting('digest.hour')),
@@ -65,6 +77,7 @@ export function readPreferences(store: Store): Preferences {
 export function writePreferences(store: Store, input: unknown): Preferences {
   const prefs = Preferences.parse(input);
   store.setSetting('timezone', prefs.timezone);
+  store.setSetting('quiet.until', prefs.quietUntil);
   store.setSetting('quiet.start', prefs.quietStart);
   store.setSetting('quiet.end', prefs.quietEnd);
   store.setSetting('digest.hour', String(prefs.digestHour));

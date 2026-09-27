@@ -11,40 +11,15 @@ import { EngineRegistry } from '../src/engines/engine.js';
  * CLI to API-key auth and the owner's subscription login stops being used.
  */
 
-const bare = { omnirouteUrl: null, omnirouteToken: null, ollamaUrl: null };
+const bare = { ollamaUrl: null };
 
 describe('engine profiles', () => {
   it('gives the subscription engine no environment at all', () => {
     expect(new EngineRegistry(bare).get('claude-subscription').env()).toEqual({});
   });
 
-  it('points claude at OmniRoute for that engine only', () => {
-    const registry = new EngineRegistry({
-      omnirouteUrl: 'http://127.0.0.1:20128', omnirouteToken: 'tok', ollamaUrl: null,
-    });
-    const env = registry.get('omniroute').env();
-
-    expect(env['ANTHROPIC_BASE_URL']).toBe('http://127.0.0.1:20128');
-    expect(env['ANTHROPIC_AUTH_TOKEN']).toBe('tok');
-    // A separate config dir, so the subscription profile is never written to.
-    expect(env['CLAUDE_CONFIG_DIR']).toMatch(/omniroute/);
-  });
-
-  it('still sets a base url when OmniRoute needs no token', () => {
-    // The default context on this machine has Auth: ✗. A missing token must not
-    // silently disable the whole engine.
-    const registry = new EngineRegistry({
-      omnirouteUrl: 'http://127.0.0.1:20128', omnirouteToken: null, ollamaUrl: null,
-    });
-    const env = registry.get('omniroute').env();
-    expect(env['ANTHROPIC_BASE_URL']).toBe('http://127.0.0.1:20128');
-    expect(env['ANTHROPIC_AUTH_TOKEN']).toBeDefined();
-  });
-
   it('reports an unconfigured engine as a state, never an error', () => {
-    const registry = new EngineRegistry(bare);
-    expect(registry.get('omniroute').capability().status).toBe('unconfigured');
-    expect(registry.get('local').capability().status).toBe('unconfigured');
+    expect(new EngineRegistry(bare).get('local').capability().status).toBe('unconfigured');
   });
 
   it('lists only what is actually usable', () => {

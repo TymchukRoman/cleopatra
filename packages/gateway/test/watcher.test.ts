@@ -151,8 +151,19 @@ describe('a watch fires on change and stays silent otherwise', () => {
     await watcher.sweep();
 
     const stored = trackers.all()[0]!.lastValue!;
-    expect(stored).toMatch(/^[0-9a-f]{16,}$/);
+
+    /**
+     * A hash and two counts (ledger #141).
+     *
+     * The stored state gained `:lines:chars` so the *next* check can say how
+     * much moved — "12 lines added" rather than "something changed". Both are
+     * numbers computed here, so the property this test exists for is
+     * unchanged and asserted below: no page text at rest, and none available
+     * to cross back to the owner (Concerns §2).
+     */
+    expect(stored).toMatch(/^[0-9a-f]{16,}:\d+:\d+$/);
     expect(stored).not.toContain('long page body');
+    expect(stored).not.toMatch(/[a-z]{4,}/);
   });
 });
 

@@ -19,9 +19,8 @@ import type { SecretStore } from '../secrets/secret-store.js';
  *
  * What goes where (D-06):
  *
- *   **In the clear** — memory documents and skills. These are what git is
- *   genuinely good at: documents a human reviews as diffs. The weekly
- *   consolidation approving a memory rewrite *is* a git diff.
+ *   **In the clear** — skills. These are what git is genuinely good at:
+ *   documents a human reviews as diffs.
  *   **Encrypted** — the SQLite snapshot, which carries task records and the audit
  *   ledger. Opaque to GitHub's UI by design.
  *   **Never** — secrets, tokens, the Claude credential, the encryption key itself.
@@ -252,7 +251,7 @@ export class GitMirror implements StorageSync {
   private async stage(): Promise<{ plaintext: number; encrypted: boolean }> {
     const { stateDir, passphrase } = this.options;
 
-    for (const dir of ['memory', 'skills']) {
+    for (const dir of ['skills']) {
       const target = join(this.workDir, dir);
       rmSync(target, { recursive: true, force: true });
       const source = join(stateDir, dir);
@@ -280,7 +279,7 @@ export class GitMirror implements StorageSync {
       [
         '# Cleopatra backup',
         '',
-        'Plaintext here is meant to be read as diffs: memory documents and skills.',
+        'Plaintext here is meant to be read as diffs: your skills.',
         '`snapshot.enc` holds the task records and the audit ledger, encrypted with',
         'your backup passphrase — Cleopatra restores it; GitHub cannot read it.',
         '',
@@ -332,7 +331,7 @@ export class GitMirror implements StorageSync {
       encrypted = true;
     }
 
-    const plaintext = ['memory', 'skills'].filter((d) => existsSync(join(this.workDir, d))).length;
+    const plaintext = ['skills'].filter((d) => existsSync(join(this.workDir, d))).length;
     return { plaintext, encrypted };
   }
 

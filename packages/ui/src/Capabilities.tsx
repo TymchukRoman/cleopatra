@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { api, type CapabilityReport, type Summary } from './api.js';
+import { api, type CapabilityReport, type Reach, type Summary } from './api.js';
 
 /**
  * Capability rows (Design §8, D-37).
@@ -24,19 +24,15 @@ import { api, type CapabilityReport, type Summary } from './api.js';
  */
 const SETUP_HELP: Record<string, { note: string; command?: string }> = {
   'remote.tailscale': {
-    note: 'Reachable from your phone over Tailscale. Cleopatra binds to the tailnet '
+    note: 'Reachable from your phone over Tailscale. Cleo binds to the tailnet '
       + 'only once a dashboard password exists (D-41), and picks it up on restart.',
-  },
-  'engine.omniroute': {
-    note: 'Optional. Gives her other models through a local router — she works fine without it.',
-    command: 'cleo connect omniroute',
   },
   'engine.local': {
     note: 'Optional. A small local model does the cheap judging for automatic model choice.',
     command: 'cleo connect ollama',
   },
   calendar: {
-    note: 'Needs a Google OAuth project of your own. Until then she simply has no calendar.',
+    note: 'Needs a Google OAuth project of your own. Until then there is simply no calendar.',
   },
   'sandbox.docker': {
     note: 'Docker Desktop, running. Everything that reads the open web happens '
@@ -112,7 +108,7 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
       <Orb
         state="waiting"
         label="Waiting for you"
-        detail="Set a password to unlock the dashboard. Until one exists, Cleopatra listens only on this machine and refuses remote access."
+        detail="Set a password to unlock the dashboard. Until one exists, Cleo listens only on this machine and refuses remote access."
       />
 
       <form className="clp-card gate__panel" onSubmit={submit}>
@@ -152,7 +148,7 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
         {error && <p className="clp-field__error">{error}</p>}
 
         <p className="gate__hint">
-          This is the only thing Cleopatra requires before you can use her. Everything
+          This is the only thing Cleo requires before you can use it. Everything
           else — Claude, Telegram, Discord, backups — is optional and can be set up
           later, here or with <code>cleo secret set</code>.
         </p>
@@ -182,7 +178,7 @@ function SignIn({ onDone }: { onDone: () => void }): ReactElement {
 
   return (
     <>
-      <Orb state="idle" label="Locked" detail="Sign in to see what Cleopatra has been doing." />
+      <Orb state="idle" label="Locked" detail="Sign in to see what Cleo has been doing." />
       <form className="clp-card gate__panel" onSubmit={submit}>
         <h2 className="gate__title">Sign in</h2>
         <label className="clp-field">
@@ -223,8 +219,11 @@ function capTone(status: string): string {
   return '';
 }
 
-export function Capabilities({ caps, summary, onChanged }: {
-  caps: CapabilityReport[]; summary: Summary; onChanged?: () => void;
+export function Capabilities({ caps, summary, reach, onChanged }: {
+  caps: CapabilityReport[]; summary: Summary;
+  /** Where anything urgent would land (D-102). Absent while still loading. */
+  reach?: Reach | undefined;
+  onChanged?: () => void;
 }): ReactElement {
   const [open, setOpen] = useState<string | null>(null);
   const [value, setValue] = useState('');
@@ -242,13 +241,49 @@ export function Capabilities({ caps, summary, onChanged }: {
     <section className="clp-card caps">
       <div className="clp-card__head">
         <div>
-          <div className="clp-card__title">What Cleopatra can do</div>
+          <div className="clp-card__title">What Cleo can do</div>
           <div className="clp-card__sub">
             {summary.ready} ready · {summary.unconfigured} not set up
             {summary.failed > 0 ? ` · ${summary.failed} failed` : ''}
           </div>
         </div>
       </div>
+
+      {/**
+        * The line every monitoring feature in this product depends on (D-102).
+        *
+        * `notify()` returned an empty array *successfully* when nothing was
+        * configured, so a watch could fire at three in the morning and reach
+        * nobody with no screen saying so. It sits above the capability rows
+        * because it is the same question asked of the whole set.
+        *
+        * Marked by the word, never by tone alone (D-19 §4).
+        */}
+      {reach && (
+        <div className="cap reach-line" data-state={
+          reach.landing.length === 0 ? 'none' : reach.elsewhere ? 'ok' : 'here'
+        }>
+          <span className="cap__dot"
+                data-status={reach.landing.length === 0 ? 'failed'
+                  : reach.elsewhere ? 'ready' : 'degraded'}
+                aria-hidden="true" />
+          <div className="cap__body">
+            <div className="cap__name">If something urgent happened now</div>
+            <div className="cap__note">
+              {reach.said}
+              {reach.missed > 0 && (
+                <>
+                  {' '}
+                  <strong>
+                    {reach.missed} notification{reach.missed === 1 ? '' : 's'} in the
+                    last 30 days reached nobody.
+                  </strong>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {caps.map((cap) => {
         const needs = cap.state.status === 'unconfigured' ? cap.state.needs : [];

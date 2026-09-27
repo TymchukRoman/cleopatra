@@ -274,6 +274,23 @@ export class ApprovalBook {
     return this.approvals.get(id);
   }
 
+  /**
+   * What has already been decided (D-62).
+   *
+   * Every decision carries `decidedAt` and, for a denial, the reason — and no
+   * screen ever showed one. That is the tier-3 audit trail, and the moment you
+   * want it most is after something went wrong: "did I approve that, and what
+   * exactly did I approve?" had to be answered from the raw ledger.
+   *
+   * Newest first, and bounded: this is a recent history, not an archive.
+   */
+  decided(limit = 25): Approval[] {
+    return [...this.approvals.values()]
+      .filter((a) => a.status !== 'pending')
+      .sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))
+      .slice(0, limit);
+  }
+
   pending(): Approval[] {
     return [...this.approvals.values()].filter((a) => a.status === 'pending');
   }

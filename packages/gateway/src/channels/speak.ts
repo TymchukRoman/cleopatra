@@ -104,7 +104,22 @@ export async function voiceCapability(): Promise<CapabilityState> {
  * a path that carries model output straight to a shell.
  */
 export async function speak(text: string): Promise<Spoken | null> {
-  const said = speakable(text);
+  return render(speakable(text));
+}
+
+/**
+ * The same synthesis, for text that has already been made speakable (D-101).
+ *
+ * A briefing is minutes long and has been assembled and budgeted by
+ * `briefing.ts`. Putting it through `speakable()` again would apply the
+ * 1,200-character cap — which is what makes `speak()` a *note* — and silently
+ * return the first twenty seconds of a ten-minute briefing.
+ *
+ * The timeout scales with the text for the same reason: SAPI synthesises far
+ * faster than real time, but a fixed two minutes is a ceiling somebody would
+ * eventually walk into with no idea why the file was empty.
+ */
+export async function render(said: string): Promise<Spoken | null> {
   if (!said) return null;
 
   const dir = mkdtempSync(join(tmpdir(), 'cleo-say-'));
@@ -123,7 +138,7 @@ export async function speak(text: string): Promise<Spoken | null> {
       // message becomes a command.
       `$s.Speak([IO.File]::ReadAllText('${textPath.replace(/'/g, "''")}')); ` +
       '$s.Dispose()',
-    ], { timeout: 120_000, windowsHide: true });
+    ], { timeout: Math.max(120_000, said.length * 40), windowsHide: true });
 
     return { wav: await readFile(wavPath), said };
   } catch {

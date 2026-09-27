@@ -1,40 +1,75 @@
 ---
 name: cleopatra-task-scan
 description: >-
-  Use when asked to "generate a todo list", "find what to work on next", "review
-  the repo and propose tasks", "what should we build", or to refresh a backlog
-  for Cleopatra. Also use before starting a work session with no agreed goal.
+  Use when asked to "generate a todo list", "find what to work on next", "what
+  should we build", "review the repo and propose tasks", or to refresh a backlog
+  for Cleopatra. Produces bugs, gaps and new features — not only defects.
   Do NOT load for executing a task that already exists, for reviewing a diff, or
   for planning the implementation of one agreed feature.
 ---
 
 # Cleopatra — task scan
 
-Produce a backlog whose every entry is a thing the owner would notice, and whose
-every claim was verified in the code before it was written down.
+Produce a backlog of work worth doing — **bugs, gaps, and features** — whose
+every entry is a thing the owner would notice, and whose every claim was
+verified in the code before it was written down.
 
 Read `PROBES.md` in this skill directory for the concrete commands. This file is
 the method and the judgement.
 
+## Two engines, not one
+
+A scan that only hunts defects goes dry. Once the seams are clean it reports
+"nothing found", which is true and useless — a healthy tree still has a product
+that is not finished. **Both engines run every time:**
+
+| Engine | Asks | Section |
+| --- | --- | --- |
+| **Defects** | What is built and wrong, or built and unreachable? | Step 3 |
+| **New work** | What should exist and does not? | Step 4 |
+
+If the defect engine returns little, that is a result to report, not a reason to
+stop. Go to Step 4 and keep going.
+
 ## The output
 
-**Report in the conversation. Write no backlog file.** This repo deleted its
-`ideas.md` wishlist on purpose, and says a plan that has been carried out is a
-worse description of the system than the system. A file of unbuilt intentions
-rots the same way. Group findings as **confirmed defects**, **gaps**, and
-**needs a decision**, and say plainly which are blocked.
+**Write `docs/tasks.md`, and report the same table in the conversation.**
 
-Each entry carries:
+One row per task, newest scan on top. The file is a *ledger*, not a wishlist:
+nothing is ever deleted from it, and every row ends in a terminal status. That
+distinction is the whole reason it is allowed to exist — this repo deleted its
+`ideas.md` on purpose, and a list of unbuilt intentions rots exactly the way it
+did. A row marked `rejected` with a reason is the opposite: it is what stops the
+next scan proposing the same thing.
 
-- **A subject naming the defect or the change**, not the area. "The digest
-  archive lists mornings nobody can open" — not "improve Mornings".
-- **Evidence with `file:line`.** The reader must be able to confirm it without
-  redoing the search.
-- **Why it matters to the owner**, in one sentence.
+| Status | Means |
+| --- | --- |
+| `open` | Proposed, not yet acted on. |
+| `done` | Shipped. Cite the decision or the file. |
+| `cancelled` | Dropped without a decision — a false positive, superseded, or no longer true. Say which. |
+| `rejected` | Decided against. **Also goes in the decisions doc's "deliberately not built" list**, with the reason. |
 
-Default to 15 entries unless a count is given. Prefer cutting a weak one to
-padding the list — an unverified entry costs more than a missing one, because
-someone will act on it.
+The table's columns are fixed, and short enough to read at a glance:
+
+```markdown
+| # | Task | Kind | Status | Note |
+|---|------|------|--------|------|
+| 1 | A watch cannot be told to only check during the day | new | open | `watch-spec.ts` has modes, no schedule |
+| 2 | `checkedAt` timed the request, not the probe | defect | done | D-59 |
+| 3 | Fall back to the local model when quota is spent | new | rejected | Manual by design — decisions.md:390 |
+```
+
+`Kind` is one of `defect`, `gap`, `new`, `decision`. Keep `Task` to one line —
+the subject names the defect or the change, not the area.
+
+**Longer reasoning goes in the conversation, not the file.** The file stays a
+table; the scan's prose — evidence, `file:line`, why it matters — is reported in
+chat where it can be argued with. A row that needs a paragraph to justify it is
+a row that has not been verified yet.
+
+**Default to 20 entries unless a count is given.** Prefer cutting a weak one to
+padding — an unverified entry costs more than a missing one, because someone
+will act on it. But a short list is only honest if Step 4 actually ran.
 
 ## Step 1 — the documents are a gate, not background
 
@@ -42,16 +77,18 @@ This repo keeps its own worklog, in halves. Read them before proposing anything.
 
 | Source | What it forecloses |
 | --- | --- |
-| `docs/cleopatra-decisions.md` — "What was deliberately **not** built, and why" (end of D-49) | The rejected list. Credentialed HTTP endpoints, deleting a built-in job, a Library document viewer, generated tools in `host-work`. Each has a reason. Re-proposing one without new information wastes a round. |
-| `docs/build-record.md` — "Still open" | Already known, and waiting on an account, a file, or elapsed time — not on someone deciding to do it. Proposing these reads as noise. |
-| `docs/build-record.md` — "What the building taught" | The bugs this repo has already paid for. A task recreating one of these shapes is the highest-value kind; a task that *is* one of them, already fixed, is the most embarrassing. |
+| **`packages/gateway/src/store/store.ts` — the migration list** | **Read this first, before anything else.** Forty-five-odd migrations, each with a paragraph saying what was missing and why it was added. It is the only place in the tree where every shipped feature wrote down what it replaced, and one `awk` reads the lot: `awk '/version: [0-9]+,/{v=$0} /^      -- /{if(v!=""){print v; v=""} print}' packages/gateway/src/store/store.ts`. A survey that skipped it once claimed nine features as missing that had all shipped (D-79). |
+| **`docs/tasks.md`** | Every task ever proposed, and how each ended. Read it first: an `open` row is already filed, and a `rejected` or `cancelled` row carries the reason it was dropped. Re-proposing either wastes a round. |
+| `docs/cleopatra-decisions.md` — "What was deliberately **not** built, and why" (end of D-49) | The rejected list. Each has a reason. Re-proposing one without new information wastes a round. |
+| `docs/cleopatra-feature-blueprint.md` **§9 Anti-features** | Popular ideas cut on purpose: email in any form, ambient voice input, GUI automation, browser login, public exposure, multi-user. A feature idea that is one of these is not a task. |
+| `docs/build-record.md` — "Still open" | Already known, waiting on an account, a file, or elapsed time — not on someone deciding to do it. |
+| `docs/build-record.md` — "What the building taught" | The bugs already paid for. A task recreating one of these shapes is the highest-value kind; a task that *is* one of them, already fixed, is the most embarrassing. |
 | `CLAUDE.md` — Invariants | Thirteen binding rules. A task that violates one is not a task. See Step 2. |
-| `docs/cleopatra-feature-blueprint.md` | What the product claims to be. A source of claims to check, never of facts. |
 
 Then grep the whole `docs/` tree for the feature's noun before writing it up:
 
 ```bash
-grep -rni "<noun>" docs/          # e.g. calendar, watch, transcription, digest
+grep -rni "<noun>" docs/          # calendar, watch, transcription, digest, …
 ```
 
 A hit inside a **[settled]** or **[superseded]** decision means the question has
@@ -62,80 +99,105 @@ been answered. Read it before writing, whatever the code shows.
 Four of the thirteen kill task ideas outright, and all four look helpful:
 
 - **No profile both reads untrusted content and executes on the host (D-02).**
-  "Let `web-research` write its result to the workspace" is not a task.
-- **All capability goes through the gateway MCP server (D-31).** "Give the
-  runner `Bash` for this one case" is not a task.
+- **All capability goes through the gateway MCP server (D-31).**
 - **Untrusted content leaves the sandbox only as a typed extract.** "Return a
   short summary of the page" is a smuggling channel, not a feature.
-- **Cleopatra starts with zero credentials (D-36, D-37).** "Throw when the token
-  is missing" is not a task; absence is a `CapabilityState`.
+- **Cleopatra starts with zero credentials (D-36, D-37).** Absence is a
+  `CapabilityState`, never a throw.
 
 If a good idea requires breaking one, the task is *amending that decision*. It
 goes under **needs a decision**, with the invariant named.
 
-## Step 3 — hunt at the seams
+## Step 3 — the defect engine: hunt at the seams
 
-The best findings are not inside a layer. They are where two layers disagree and
-neither is wrong alone. Every shape below has produced a real bug here, and each
-is recorded in `build-record.md`.
+The best defects are not inside a layer. They are where two layers disagree and
+neither is wrong alone. Every shape below has produced a real bug here.
 
 **A capability with no profile.** A tool defined in `mcp/register.ts` and absent
-from every `tools` list in `mcp/tools.ts` is unreachable. This is what the D-49
-audit found. The probe is now a regression guard — a hit means it recurred.
+from every `tools` list in `mcp/tools.ts` is unreachable. Regression guard now.
 
 **A mechanism wired and pointed at the wrong place.** `chooseProfile` tested for
-a URL first, so every "watch this page" went to `web-research`, the one profile
-with no `watch_for`. It had passing tests. Look for a routing rule whose *first*
-condition is the one most requests happen to satisfy.
+a URL first, so every "watch this page" went to the one profile with no
+`watch_for`. Look for a routing rule whose *first* condition is the one most
+requests happen to satisfy.
 
-**Something computed and rendered nowhere.** `bind.restartPending` was computed
-on every health check and shown to nobody, so Tailscale stayed off. This has now
-happened twice. Any field on a health or capability object is a candidate.
+**Something computed and rendered nowhere.** `restartPending`, then `setupHref`,
+then `checkedAt` — three instances. Any field crossing the wire is a candidate.
 
-**A message describing a mechanism that does not exist.** The quota governor said
-it was "keeping 30% in reserve" for months; there was no reserve. Check the
-sentence against the comparison, not against the field.
+**A message describing a mechanism that does not exist.** The quota governor
+advertised a 30% reserve that was in no comparison anywhere. Check the sentence
+against the code that would implement it, not against a field of the same name.
 
 **Something asking its own process for history it cannot have.** `healthOf` read
-`Cron.previousRun()`, which is null for a cron built at boot — so every job read
-healthy for one interval after each restart. Anything deriving "has this
+`Cron.previousRun()`, null for a cron built at boot. Anything deriving "has this
 happened" from in-process state is suspect across a restart.
 
-**An image, agent or profile that has never been run.** `cleo-browser` had all
-three and had never started: Chromium cannot run without a writable `/tmp`. A
-declared thing is not an exercised thing.
+**A declared thing that has never been run.** `cleo-browser` had an image, an
+agent and a profile, and had never started.
 
-**A spawn that assumes a console.** Nine spawn sites set `windowsHide`; the tenth
-ran on every chat and put a window on the desktop once she started detached.
-Enumerate the callers of any agreed pattern and look for the one that was missed.
+**A guard applied to some of its callers.** Nine spawn sites set `windowsHide`;
+the tenth ran on every chat.
 
-## Step 4 — verify before writing
+**An alarm built for one layer and not its neighbours.** Jobs and watches
+watched themselves; capabilities — underneath both — watched nothing.
+
+## Step 4 — the new-work engine: what should exist and does not
+
+Run this every time, and hardest when Step 3 came back clean.
+
+**Source 1 — the blueprint's own survey.** `docs/cleopatra-feature-blueprint.md`
+§10 catalogues what the 2026 platform generation does well, each with an explicit
+**"Lesson:"** line. These are transferable feature ideas the product wrote down
+for itself and has not finished acting on: monitoring jobs with *time windows*
+and a frequency floor, a "curate for tomorrow" feedback loop on the morning
+delivery, push-on-completion for long tasks, "go do the legwork, come back with
+options before committing".
+
+**Source 2 — the specified sections.** §§1–8 describe the product. Read one, and
+ask what it names that the code does not have. §3 (Proactivity), §5
+(Capabilities) and §8 (Operations & owner UX) are the richest for daily work.
+
+**Source 3 — the three nouns, taken seriously.** For each of *automate, monitor,
+reach*, ask what an owner would obviously want next. A watch that can only run
+every fifteen minutes forever is a monitor with one setting.
+
+**Source 4 — the shape of what already exists.** A feature with one dimension
+usually wants a second: watches have modes but no schedule; automations have
+schedules and delivery but no way to run a *one-off*; the digest can pause
+itself but cannot be tuned.
+
+**The discipline is the same as for defects.** Before writing a feature down:
+
+1. Check the rejected list and §9 anti-features. (The cap on automations *looks*
+   unbuilt and is built — `job-book.ts:36`. The gate earns its keep here.)
+2. Find where it *would* live and read it. `ls packages/gateway/src/jobs/` costs
+   one call and settles most of these.
+3. Cite what is there now, so the reader can see the gap rather than trust it.
+
+## Step 5 — verify before writing
 
 Grep locates; it does not confirm. Three failure modes, by name:
 
 - **Proxy metrics.** A count of files, routes or violations is not a defect.
-  Open the file and decide whether the behaviour is wrong.
-- **Your own filter lying to you.** The Store probe in `PROBES.md` first searched
-  only `src/` and reported five dead methods; all five are exercised by tests.
-  When a result reads "nothing calls this", confirm a second way before
-  believing it.
-- **Zero results read as a missing feature.** The dangerous one. Before writing
-  "X does not exist", find where X *would* live and read it — the module, the
-  profile table, the screen the owner would open. `ls packages/gateway/src/`
-  costs one call.
+- **Your own filter lying to you.** The Store probe first searched only `src/`
+  and reported five dead methods; all five are exercised by tests.
+- **Zero results read as a missing feature.** The dangerous one, and the one
+  Step 4 makes easy to commit. Before writing "X does not exist", find where X
+  *would* live and read it.
 
 The asymmetry: a false "this is broken" is corrected the moment you open the
 file. A false "this is missing" survives all the way to someone building it
 twice.
 
-## Step 5 — apply the relevance test
+## Step 6 — apply the relevance test
 
 **The three nouns are the test (D-49): automate, monitor, reach.** A task that is
-none of them needs a reason. Repo and project work is built, works, and is
-explicitly not the point — propose it only when something there is broken.
+none of them needs a reason. Repo and project work, records, memory, search and
+the rest of the D-148 list were removed on purpose — never propose them back.
 
-**A task must change what the owner experiences.** A bug fix, an unreachable
-control, a failure that reports as silence, a capability with no surface.
+**A task must change what the owner experiences.** A bug fix, **a feature**, an
+unreachable control, a failure that reports as silence, a capability with no
+surface.
 
 **Excluded outright:** test coverage as its own goal, refactors justified only by
 cleanliness, CI tooling, and anything whose whole benefit is tidier code. If a
@@ -147,10 +209,16 @@ unattended, or reach the network in a new way. Name the decision and state the
 open question. Where the choice is genuinely the owner's, give both options and
 their cost rather than picking one.
 
-## Step 6 — close the loop
+## Step 7 — close the loop
 
-The record is maintained by the change that does the work. When a task from this
-scan ships, the decision it touched is updated, and `build-record.md` gets the
-lesson if it cost one. When a task is dropped, it goes in the decisions doc's
-"deliberately not built" list **with the reason** — that list is the next scan's
-Step 1, and a scan that never feeds it degrades the one after.
+**The ledger is updated by the change that does the work, not afterwards from
+memory.** When a task ships, its row becomes `done` and cites the decision or
+the file. When one is dropped, it becomes `cancelled` or `rejected` **with the
+reason in the Note** — and a `rejected` row is also written into the decisions
+doc's "deliberately not built" list, because that is the gate a future reader
+consults when they have not opened this file.
+
+A row must never be deleted, and `open` is not a terminal state. A scan that
+leaves last round's rows untouched has broken its own Step 1: the next scan will
+re-derive findings that were already answered, which is precisely what the three
+scans before this contract existed spent their effort on.

@@ -94,7 +94,7 @@ export function LifecycleOverlay({ phase, dismiss }: {
             {phase.name === 'restarting' && 'Restarting'}
             {phase.name === 'stopping' && 'Stopping'}
             {phase.name === 'stopped' && 'Stopped'}
-            {phase.name === 'lost' && 'She has not come back'}
+            {phase.name === 'lost' && 'Cleo has not come back'}
             {phase.name === 'failed' && 'That did not work'}
           </h2>
         </div>
@@ -102,28 +102,28 @@ export function LifecycleOverlay({ phase, dismiss }: {
         <div className="clp-modal__body stack">
           {phase.name === 'restarting' && (
             <p>
-              She is going down and coming back up. This page will reload itself
+              Going down and coming back up. This page will reload itself
               the moment a new process answers.
             </p>
           )}
-          {phase.name === 'stopping' && <p>Asking her to stop.</p>}
+          {phase.name === 'stopping' && <p>Asking Cleo to stop.</p>}
           {phase.name === 'stopped' && (
             <>
-              <p>Cleopatra is no longer running. Nothing is watching or scheduled.</p>
+              <p>Cleo is no longer running. Nothing is watching or scheduled.</p>
               <p className="settings-block__note">
-                Start her again from a terminal with <code className="clp-code">cleo start</code>,
-                or log out and back in if she is registered to start at logon.
+                Start it again from a terminal with <code className="clp-code">cleo start</code>,
+                or log out and back in if it is registered to start at logon.
               </p>
             </>
           )}
           {phase.name === 'lost' && (
             <>
               <p>
-                The replacement was started but never answered. She may still be
-                coming up, or she may have failed on the way.
+                The replacement was started but never answered. It may still be
+                coming up, or it may have failed on the way.
               </p>
               <p className="settings-block__note">
-                Her own output went to <code className="clp-code">logs\restart.log</code> in the
+                Its own output went to <code className="clp-code">logs\restart.log</code> in the
                 state directory. <code className="clp-code">cleo start</code> will
                 say the same thing to your face.
               </p>
@@ -163,7 +163,7 @@ export function LifecycleOverlay({ phase, dismiss }: {
  * a moment where the app knows exactly what needs doing and sent the owner to a
  * terminal to do it.
  */
-export function RestartButton({ label = 'Restart Cleopatra', variant = 'secondary' }: {
+export function RestartButton({ label = 'Restart Cleo', variant = 'secondary' }: {
   label?: string;
   variant?: 'primary' | 'secondary' | 'ghost';
 }): ReactElement {
@@ -240,7 +240,7 @@ export function ServiceBlock(): ReactElement {
               port <span className="clp-num">{info.port}</span>, up for{' '}
               <span className="clp-num">{since(info.startedAt, info.uptimeMs)}</span>
               {' '}on node <span className="clp-num">{info.node}</span>.</>
-          : 'Asking her what she is running as…'}
+          : 'Asking Cleo what it is running as…'}
       </p>
 
       {/*
@@ -262,7 +262,7 @@ export function ServiceBlock(): ReactElement {
           ))}
           {addresses.length === 1
             ? ' — this machine only. Remote access over Tailscale is off.'
-            : ' — the second one reaches her from your phone on the tailnet.'}
+            : ' — the second one reaches Cleo from your phone on the tailnet.'}
         </p>
       )}
 
@@ -311,7 +311,7 @@ export function ServiceBlock(): ReactElement {
           <p className="settings-block__note">
             {/* Said plainly, because it is the part people forget: this is not
                 closing a window, it is ending everything unattended. */}
-            Ends every watch, schedule and channel until something starts her
+            Ends every watch, schedule and channel until something starts it
             again. There is no button to undo this — the button would have to be
             served by the thing it was starting.
           </p>
@@ -324,7 +324,7 @@ export function ServiceBlock(): ReactElement {
             </button>
             <button className="clp-btn clp-btn--danger clp-btn--md" type="button"
                     disabled={phase.name !== 'idle'} onClick={() => void stop()}>
-              Yes, stop her
+              Yes, stop Cleo
             </button>
           </div>
         ) : (

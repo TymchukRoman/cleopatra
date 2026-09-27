@@ -75,3 +75,52 @@ describe('shouldReport — monitoring is silent by default (Blueprint §3)', () 
     expect(r.summary).toContain('140');
   });
 });
+
+/**
+ * The morning is the only surface that reaches anybody on the day a passport
+ * expires — every other one has to be opened first, and nobody opens a list of
+ * appliances on a Tuesday. So the phrasing matters more here than anywhere:
+ * "expires in 12 days" and "expired 12 days ago" are the same number and
+ * opposite situations.
+ */
+describe('a year ago today', () => {
+  it('says how long ago, worked out from the entry rather than assumed', () => {
+    const d = composeDigest({
+      ...base(),
+      onThisDay: [{ kind: 'link', at: '2024-08-24T10:00:00.000Z', what: 'That article on caching' }],
+    });
+    const line = d.items.find((i) => /caching/.test(i.text))!.text;
+    expect(line).toMatch(/^2 years ago today/);
+  });
+
+  it('takes one, never a list — it is the thing you read if still reading', () => {
+    const d = composeDigest({
+      ...base(),
+      onThisDay: [
+        { kind: 'link', at: '2025-08-24T10:00:00.000Z', what: 'One' },
+        { kind: 'link', at: '2025-08-24T11:00:00.000Z', what: 'Two' },
+      ],
+    });
+    expect(d.items.filter((i) => /^1 year ago/.test(i.text))).toHaveLength(1);
+    expect(d.items.some((i) => /Two/.test(i.text))).toBe(false);
+  });
+
+  it('is not on its own a reason to send a morning', () => {
+    // A digest whose only content is a nice memory is a daily message that is
+    // usually furniture, and that is how the one that matters gets missed.
+    const d = composeDigest({
+      ...base(),
+      onThisDay: [{ kind: 'link', at: '2025-08-24T10:00:00.000Z', what: 'A memory' }],
+    });
+    expect(d.quiet).toBe(true);
+  });
+
+  it('can be turned off like any other topic', () => {
+    const d = composeDigest({
+      ...base(),
+      onThisDay: [{ kind: 'link', at: '2025-08-24T10:00:00.000Z', what: 'A memory' }],
+      suppressed: ['onthisday'],
+    });
+    expect(d.items.some((i) => /A memory/.test(i.text))).toBe(false);
+  });
+});

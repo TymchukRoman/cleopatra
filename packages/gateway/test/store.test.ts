@@ -21,6 +21,23 @@ describe('Store migrations', () => {
     expect(store.pragma('journal_mode')).toMatch(/wal|memory/i);
     expect(String(store.pragma('foreign_keys'))).toBe('1');
   });
+
+  it('drops the tables of the removed features, and keeps the one still referenced', () => {
+    /**
+     * D-148 took twelve surfaces out. Their tables go with them, except
+     * `projects`, which `conversations` and `todos` still reference — dropping
+     * it would refuse every chat and every to-do, so it is emptied instead.
+     */
+    for (const table of ['records', 'drafts', 'facts', 'saved_queries', 'feed_items', 'repos']) {
+      expect(() => store.rawExec(`SELECT 1 FROM ${table}`), table).toThrow(/no such table/);
+    }
+    expect(() => store.rawExec('SELECT 1 FROM projects')).not.toThrow();
+    // And a to-do still inserts against the emptied table.
+    expect(() => store.putTodo({
+      id: 't1', title: 'still works', notes: '', priority: 'should', dueAt: null, doOn: null,
+      estimateMinutes: null, status: 'open', createdAt: new Date().toISOString(), completedAt: null,
+    })).not.toThrow();
+  });
 });
 
 describe('Store tasks', () => {
@@ -52,19 +69,6 @@ describe('Store tasks', () => {
     store.transition(t.id, 'awaiting_approval');
     store.transition(t.id, 'expired');
     expect(() => store.transition(t.id, 'running')).toThrow(InvalidTransition);
-  });
-
-  it('records every transition, so a task row explains itself', () => {
-    const t = store.createTask({ source: 'cron', payload: {} });
-    // Deferral happens from queued, before routing — the governor checks before
-    // dequeue (D-09), so a task that has reached routing already passed the gate.
-    store.transition(t.id, 'deferred_quota', { reason: 'below reserve floor' });
-    store.transition(t.id, 'queued', { reason: 'window reset' });
-    store.transition(t.id, 'routing', { reason: 'dequeued' });
-    const history = store.taskHistory(t.id);
-    expect(history.map((h) => h.toState)).toEqual(['deferred_quota', 'queued', 'routing']);
-    expect(history[0]?.reason).toBe('below reserve floor');
-    expect(history[0]?.fromState).toBe('queued');
   });
 
   it('dedupes by key so at-least-once delivery cannot double-process', () => {

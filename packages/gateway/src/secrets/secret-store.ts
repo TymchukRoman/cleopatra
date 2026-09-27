@@ -17,10 +17,9 @@ export const SECRET_NAMES = [
   'storage.gitToken',
   'storage.backupKey',
   'calendar.oauth',
-  // Engines (D-42). A base url is not really a secret, but it lives here so
-  // there is exactly one place credentials and endpoints are configured (D-39).
-  'omniroute.baseUrl',
-  'omniroute.token',
+  // The local engine (D-42). A base url is not really a secret, but it lives
+  // here so there is exactly one place credentials and endpoints are
+  // configured (D-39).
   'ollama.baseUrl',
 ] as const;
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import { Unauthorized } from '../api.js';
 import { Icon } from '../design/icons.js';
 import { Sun } from '../design/motifs.js';
+import { GlyphMark } from '../ui/marks.js';
 
 /**
  * The pieces every Inspect view uses (Design §5, §8).
@@ -66,15 +67,29 @@ export function Loading({ rows = 4 }: { rows?: number }): ReactElement {
  * these describe a state with no single next step ("the clock is not running" is
  * a bug report, not an offer).
  */
-export function Empty({ title, children, action }: {
+export function Empty({ title, children, action, mark }: {
   title: string;
   children: ReactNode;
   action?: { label: string; onSelect: () => void };
+  /**
+   * Which of the eleven signs stands over this particular emptiness (D-77).
+   *
+   * Every screen used to show the same sun, which is the state a house style
+   * ends up in when nobody spends the extra minute: correct, coherent, and
+   * saying nothing. The signs already mean things — the wedjat is watching, the
+   * lotus opens each morning, the feather is the record you check — so a screen
+   * that has one may as well use its own. Falls back to the sun, which is the
+   * mark for "nothing here yet, and the day is starting".
+   */
+  mark?: string | undefined;
 }): ReactElement {
   return (
     <div className="clp-empty">
-      {/* The sun over the Nile — a motif, decorative, never a control. */}
-      <div className="clp-empty__icon"><Sun size={18} /></div>
+      {/* A motif, decorative, never a control — and it carries its own gloss,
+          so an empty screen is also somewhere to find one of these out. */}
+      <div className="clp-empty__icon">
+        {mark ? <GlyphMark name={mark} size={20} /> : <Sun size={18} />}
+      </div>
       <div className="clp-empty__title">{title}</div>
       <div className="clp-empty__desc">{children}</div>
       {action && (

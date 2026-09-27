@@ -10,6 +10,9 @@ import { ChatOptions } from './ChatOptions.js';
 import { takeHandoff } from './palette-actions.js';
 import type { RunOptionsChoice } from './api.js';
 import { go } from './nav.js';
+import { pinMenuItem, usePins } from './pins.js';
+import { IconAction, RowMenu } from './ui/controls.js';
+import { Icon } from './design/icons.js';
 
 /**
  * Chat (Design §8).
@@ -109,6 +112,8 @@ export function Chat({ engineReady, conversationId }: {
    */
   const routedRef = useRef<typeof routed>(null);
   /** Which conversation is being renamed, and the draft for it (D-55). */
+  /** Which conversation was just kept, for the tick (D-62). */
+  const [kept, setKept] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const socketRef = useRef<WebSocket | null>(null);
@@ -503,6 +508,29 @@ export function Chat({ engineReady, conversationId }: {
     refreshList();
   }
 
+  async function keep(id: string): Promise<void> {
+    await api.keep(id);
+    setKept(id);
+    // Long enough to read, short enough not to look like state.
+    setTimeout(() => setKept(null), 2_000);
+  }
+
+  /**
+   * Splits one and opens the branch (D-72).
+   *
+   * Goes straight to the new conversation: forking and staying where you were
+   * would mean finding it in the list, and the reason to fork is to say the
+   * next thing somewhere else.
+   */
+  async function branch(id: string): Promise<void> {
+    const { conversation } = await api.fork(id);
+    refreshList();
+    go('chat', conversation.id);
+  }
+
+  /** Read once for the whole list; see the note in `pins.tsx`. */
+  const pins = usePins();
+
   async function remove(id: string): Promise<void> {
     await api.remove(id).catch(() => {});
     refreshList();
@@ -522,7 +550,8 @@ export function Chat({ engineReady, conversationId }: {
           )}
           {list.map((conversation) => (
             <div
-              className={`chat-list__item${conversation.id === active ? ' is-active' : ''}`}
+              className={`chat-list__item${conversation.id === active ? ' is-active' : ''}`
+                + `${pins.isPinned(`#/chat/${conversation.id}`) ? ' is-pinned' : ''}`}
               key={conversation.id}
             >
               {/*
@@ -531,7 +560,9 @@ export function Chat({ engineReady, conversationId }: {
                 * Titles are generated from the first message, which is right
                 * most of the time and wrong exactly when a conversation turns
                 * into something worth keeping. `conversations.rename` existed
-                * and no screen called it.
+                * and no screen called it. It is a menu item now as well as a
+                * double-click, because a gesture with no visible equivalent is
+                * a feature only its author knows about.
                 */}
               {renaming === conversation.id ? (
                 <input
@@ -552,18 +583,66 @@ export function Chat({ engineReady, conversationId }: {
                     setRenaming(conversation.id);
                     setDraftTitle(conversation.title);
                   }}
-                  title="Double-click to rename"
                 >
-                  {conversation.title}
+                  <span className="clip" title={conversation.title}>{conversation.title}</span>
                 </button>
               )}
-              <button
-                type="button" className="link-remove"
-                aria-label={`Delete ${conversation.title}`}
-                onClick={() => void remove(conversation.id)}
-              >
-                ×
-              </button>
+
+              {/*
+                * The row used to carry five text buttons — rename, keep,
+                * branch, pin, delete — in a 260px column. At that width the
+                * title had about eighty pixels left and every conversation
+                * read as "Ho…".
+                *
+                * Everything is behind `⋯` now, the pin included. It was left
+                * inline at first because it shows *state* — but the state does
+                * not need a control to carry it: the row itself is marked
+                * (`.is-pinned` draws the gold edge), which says the same thing
+                * in no width at all. That is the better trade in a column this
+                * narrow, and the menu item still says which way it will go.
+                */}
+              <RowMenu
+                label={`Actions for ${conversation.title}`}
+                items={[
+                  pinMenuItem(
+                    { kind: 'chat', label: conversation.title, href: `#/chat/${conversation.id}` },
+                    pins,
+                  ),
+                  {
+                    label: 'Rename', icon: Icon.edit({ size: 15 }),
+                    onSelect: () => {
+                      setRenaming(conversation.id);
+                      setDraftTitle(conversation.title);
+                    },
+                  },
+                  {
+                    /*
+                     * Keep it as a document (D-62). The Library held what a
+                     * tool or an automation wrote and nothing the two of you
+                     * worked out together.
+                     */
+                    label: kept === conversation.id ? 'Kept in the Library' : 'Keep in the Library',
+                    icon: Icon.book({ size: 15 }),
+                    disabled: kept === conversation.id,
+                    onSelect: () => void keep(conversation.id),
+                  },
+                  {
+                    /*
+                     * Try a different direction (D-72). Chat was one line with
+                     * no branches: a conversation that had gone somewhere useful
+                     * and then somewhere wrong could only be continued or
+                     * deleted, so going back to the good part meant retyping it.
+                     */
+                    label: 'Branch off here', icon: Icon.branch({ size: 15 }),
+                    onSelect: () => void branch(conversation.id),
+                  },
+                  {
+                    label: 'Delete', icon: Icon.trash({ size: 15 }),
+                    danger: true, separated: true,
+                    onSelect: () => void remove(conversation.id),
+                  },
+                ]}
+              />
             </div>
           ))}
         </div>
@@ -579,7 +658,7 @@ export function Chat({ engineReady, conversationId }: {
               <div className="clp-empty__desc">
                 {engineReady
                   ? 'Say something. Long answers stream as they are written, and everything said is kept.'
-                  : 'Cleopatra needs Claude connected before she can answer. Settings → Connections.'}
+                  : 'Cleo needs Claude connected before it can answer. Settings → Connections.'}
               </div>
             </div>
           )}
@@ -607,16 +686,29 @@ export function Chat({ engineReady, conversationId }: {
                 ? <div className="chat-msg__text"><Markdown text={m.text} /></div>
                 : <div className="chat-msg__text chat-msg__text--plain">{m.text}</div>
               )}
-              {m.meta && <div className="chat-meta">{m.meta}</div>}
-              {m.role === 'cleopatra' && m.text && speechSupported() && (
-                <button
-                  className="clp-btn clp-btn--ghost clp-btn--sm chat-msg__speak"
-                  type="button"
-                  aria-label={speakingIndex === i ? 'Stop reading aloud' : 'Read aloud'}
-                  onClick={() => toggleSpeak(i, m.text)}
-                >
-                  {speakingIndex === i ? 'Stop' : 'Read aloud'}
-                </button>
+              {/*
+                * One lane under the answer: what it cost, and what you can do
+                * with it.
+                *
+                * The receipt was a line and “Read aloud” was a text button on
+                * the line below it, so every answer ended in two rows of
+                * furniture — one of them a full-width button for something
+                * used occasionally. Same information, one row, and the action
+                * is an icon that lights up while it is speaking.
+                */}
+              {(m.meta || (m.role === 'cleopatra' && m.text && speechSupported())) && (
+                <div className="chat-foot">
+                  {m.meta && <span className="chat-meta">{m.meta}</span>}
+                  <span className="chat-foot__spacer" />
+                  {m.role === 'cleopatra' && m.text && speechSupported() && (
+                    <IconAction
+                      label={speakingIndex === i ? 'Stop reading' : 'Read aloud'}
+                      icon={speakingIndex === i ? Icon.close({ size: 14 }) : Icon.send({ size: 14 })}
+                      on={speakingIndex === i}
+                      onSelect={() => toggleSpeak(i, m.text)}
+                    />
+                  )}
+                </div>
               )}
             </div>
             )

@@ -26,18 +26,26 @@ afterEach(async () => {
 
 const PASSWORD = 'owner-control-password';
 
+/**
+ * Every case here signs in, and signing in hashes with argon2id — twice.
+ *
+ * That is deliberately expensive (D-34), so vitest's 5s default is the wrong
+ * budget: these passed alone and failed under parallel load as timeouts that
+ * read like broken routes. D-63 settled the rule; this is it applied.
+ */
+
 /** Signs in and returns the cookie header a request needs. */
 async function signIn(base: string): Promise<string> {
   await fetch(`${base}/api/setup/password`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({ password: PASSWORD }),
-  });
+  }, 30_000);
   const res = await fetch(`${base}/api/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({ password: PASSWORD }),
-  });
+  }, 30_000);
   return res.headers.getSetCookie().join('; ');
 }
 
@@ -72,7 +80,7 @@ describe('a stored credential can be removed, not only written', () => {
     const after = await (await fetch(`${base}/api/secrets`, { headers })).json() as
       { secrets: { name: string }[] };
     expect(after.secrets.map((s) => s.name)).not.toContain('telegram.botToken');
-  });
+  }, 30_000);
 
   it('never returns the value, on the way in or the way out', async () => {
     gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
@@ -88,7 +96,7 @@ describe('a stored credential can be removed, not only written', () => {
     const body = await (await fetch(`${base}/api/secrets`, { headers })).text();
     // Concerns §10. A list that leaks what it lists is not a list.
     expect(body).not.toContain('super-secret-value');
-  });
+  }, 30_000);
 
   it('refuses a name it does not recognise rather than storing anything', async () => {
     gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
@@ -100,7 +108,7 @@ describe('a stored credential can be removed, not only written', () => {
       method: 'DELETE', headers: { origin: base, cookie },
     });
     expect(res.status).toBe(400);
-  });
+  }, 30_000);
 });
 
 describe('a sign-in can be revoked', () => {
@@ -124,7 +132,7 @@ describe('a sign-in can be revoked', () => {
      * cannot help you when the browser you are worried about is elsewhere.
      */
     expect((await fetch(`${base}/api/secrets`, { headers })).status).toBe(401);
-  });
+  }, 30_000);
 
   it('says how many sessions are active without revealing a token', async () => {
     gateway = await Gateway.start({ stateDir: dir, port: 0, silent: true });
@@ -138,7 +146,7 @@ describe('a sign-in can be revoked', () => {
     expect(JSON.parse(body)).toMatchObject({ active: expect.any(Number) });
     // A count, never the tokens themselves.
     expect(body).not.toContain(cookie.split('=')[1]?.split(';')[0] ?? 'no-token');
-  });
+  }, 30_000);
 });
 
 describe('quiet hours can be seen, not only obeyed', () => {
@@ -152,5 +160,5 @@ describe('quiet hours can be seen, not only obeyed', () => {
     expect(res.status).toBe(200);
     // Empty is the ordinary case and still an answer.
     expect(await res.json()).toMatchObject({ held: [] });
-  });
+  }, 30_000);
 });

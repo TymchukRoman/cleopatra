@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { useVisibleInterval } from './visible-interval.js';
 import { engine as api, type EngineState } from './api.js';
+import { floodForStatus } from './ui/egypt.js';
+import { Nilometer } from './ui/marks.js';
 
 /**
  * Which model answers, and how much window is left (D-09 as amended).
@@ -24,7 +26,6 @@ const SHORT: Record<string, string> = {
   auto: 'Auto',
   subscription: 'Claude',
   'claude-subscription': 'Claude',
-  omniroute: 'OmniRoute',
   local: 'Local',
 };
 
@@ -51,6 +52,29 @@ export function EngineSwitch(): ReactElement | null {
   // a top-bar control that polls hard is a background process nobody asked for.
   // And it rests while the tab is hidden (UI audit A4).
   useVisibleInterval(refresh, 60_000);
+
+  /**
+   * The popover must not survive a navigation, or an Escape.
+   *
+   * Found while photographing the nilometers: open it, go to Settings, and it
+   * is still there — over a different screen, with no way out that anybody
+   * would guess, because the only thing that closes it is pressing the same
+   * button again. The palette and the shortcut sheet already have exactly this
+   * guard (`useClosedOnNavigation` in Shell); this one never got it, which is
+   * what happens when a layer is added by a different change from the layers
+   * around it.
+   */
+  useEffect(() => {
+    if (!open) return;
+    const close = (): void => setOpen(false);
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') close(); };
+    window.addEventListener('hashchange', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('hashchange', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
 
   // A gateway that does not know this endpoint is an older one. Showing nothing
   // beats showing a switch that cannot switch.
@@ -97,22 +121,39 @@ export function EngineSwitch(): ReactElement | null {
             <p className="engine-switch__note">{state.quota.warning}</p>
           )}
 
+          {/* Each window as a nilometer (D-77).
+              A rate-limit window is a flood: it fills, is drawn down, and comes
+              back on a schedule nobody at the well controls. The reading is the
+              *status* — the only quantity the stream reports — so the water sits
+              at one of three heights and the ladder behind it is the instrument,
+              not a claim. "The flood is low" is a sentence people have a feeling
+              about; "43% remaining" is a number they do not, and would be
+              invented besides. */}
           {state.quota.windows.length > 0 && (
             <ul className="engine-switch__windows">
-              {state.quota.windows.map((w) => (
-                <li key={w.type} data-status={w.status}>
-                  <span className="clp-num">{w.type.replace(/_/g, ' ')}</span>
-                  <span>{w.status === 'allowed' ? 'fine' : w.status.replace(/_/g, ' ')}</span>
-                  <span className="clp-num">resets in {resetsIn(w.resetsAt)}</span>
-                </li>
-              ))}
+              {state.quota.windows.map((w) => {
+                const read = floodForStatus(w.status, w.isUsingOverage);
+                return (
+                  <li key={w.type} data-status={w.status}>
+                    <Nilometer step={read} size={34} />
+                    <span className="engine-switch__win">
+                      <span className="clp-num">{w.type.replace(/_/g, ' ')}</span>
+                      <span className="engine-switch__read" title={`${read.cubits} cubits — ${read.means}`}>
+                        {w.status === 'allowed' ? 'fine' : w.status.replace(/_/g, ' ')}
+                        <span className="engine-switch__cubits"> · {read.name}</span>
+                      </span>
+                      <span className="clp-num">resets in {resetsIn(w.resetsAt)}</span>
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
           <div className="engine-switch__options">
             {/* Auto first: it is the standing answer, and the others are the
                 deliberate departures from it. */}
-            {[{ id: 'auto', label: 'Auto — she decides', state: 'ready', spendsQuota: true },
+            {[{ id: 'auto', label: 'Auto — Cleo decides', state: 'ready', spendsQuota: true },
               ...state.engines].map((option) => (
               <button
                 type="button" role="menuitemradio" key={option.id}

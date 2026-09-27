@@ -8,8 +8,6 @@ import { ToolRegistry, type ToolContext } from '../src/mcp/tools.js';
 import { registerTools } from '../src/mcp/register.js';
 import { ApprovalBook, DEFAULT_APPROVAL_TTL_MS } from '../src/tiers/approvals.js';
 import { RevertBook } from '../src/tiers/revert.js';
-import { MemoryStore } from '../src/memory/memory-store.js';
-import { ProposalBook } from '../src/memory/proposals.js';
 import { TrackerBook } from '../src/jobs/followups.js';
 import { SandboxRuntime } from '../src/sandbox/runtime.js';
 
@@ -41,14 +39,11 @@ beforeEach(() => {
   raised = [];
   registry = new ToolRegistry();
 
-  const memory = new MemoryStore(join(workspace, 'memory'));
   registerTools(registry, {
     store,
     workspace,
     approvals,
     reverts: new RevertBook(),
-    memory,
-    proposals: new ProposalBook(store, memory),
     trackers: new TrackerBook(),
     sandbox: new SandboxRuntime(),
     notifyOwner: async () => { /* delivery is the notifier's job */ },
@@ -193,11 +188,9 @@ describe('the run can be resumed after a decision (D-32)', () => {
 describe('tier-2 actions leave something to undo (D-14)', () => {
   it('records a reversal for a workspace write', async () => {
     const reverts = new RevertBook();
-    const memory = new MemoryStore(join(workspace, 'memory'));
     const registry2 = new ToolRegistry();
     registerTools(registry2, {
-      store, workspace, approvals, reverts, memory,
-      proposals: new ProposalBook(store, memory),
+      store, workspace, approvals, reverts,
       trackers: new TrackerBook(),
       sandbox: new SandboxRuntime(),
       notifyOwner: async () => {},

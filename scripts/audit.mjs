@@ -115,11 +115,9 @@ add('UI', 'Control UI served', ui === 200 ? 'WORKS' : 'UNWIRED', `index ${ui}`);
  */
 const GATEWAY_SRC = read('gateway.ts');
 for (const [name, path] of [
-  ['Approvals', '/api/approvals'], ['Jobs', '/api/jobs'], ['Memory', '/api/memory'],
-  ['Proposals', '/api/proposals'], ['Undo', '/api/reverts'], ['Tasks', '/api/tasks'],
-  ['Audit', '/api/audit'], ['Steer', '/api/tasks/:id/steer'],
-  ['Links', '/api/links'], ['Tools', '/api/tools'], ['Projects', '/api/projects'],
-  ['Repos', '/api/repos'], ['Conversations', '/api/conversations'],
+  ['Approvals', '/api/approvals'], ['Jobs', '/api/jobs'],
+  ['Audit', '/api/audit'],
+  ['Links', '/api/links'], ['Tools', '/api/tools'], ['Conversations', '/api/conversations'],
   ['Activities', '/api/activities'], ['Backup', '/api/backup'],
 ]) {
   const mounted = GATEWAY_SRC.includes(`'${path}'`);
@@ -168,16 +166,10 @@ wired('Safety', 'Danger classifier', 'tiers/danger.ts', 'tier-3 commands are ref
 wired('Safety', 'Host execution', 'tiers/host-exec.ts', 'command lines only, audited');
 wired('Safety', 'Revert', 'tiers/revert.ts', 'tier-2 writes record a receipt', 'reverts.record');
 
-wired('Memory', 'Layered namespaces', 'memory/memory-store.ts', 'profile/preferences/quarantine/episodic',
-  'new MemoryStore\(');
-wired('Memory', 'Sessions / resume', 'memory/sessions.ts', 'per-surface sessions, resumed by id',
+wired('Context', 'Sessions / resume', 'agent/sessions.ts', 'per-surface sessions, resumed by id',
   'new SessionModel\(');
-wired('Memory', 'Time awareness', 'memory/time.ts', 'clock in every turn', 'timeContext\(');
-wired('Memory', 'Review-gated proposals', 'memory/proposals.ts', 'remember() proposes, owner approves',
-  'new ProposalBook\(');
-wired('Memory', 'Dreaming', 'memory/dreaming.ts', 'weekly consolidation, at most one proposal',
-  'dream\(');
-wired('Memory', 'Context budgets', 'memory/context-budget.ts', 'per task type, quarantine ineligible',
+wired('Context', 'Time awareness', 'agent/time.ts', 'clock in every turn', 'timeContext\(');
+wired('Context', 'Context budgets', 'agent/context-budget.ts', 'per task type, quarantine ineligible',
   'assembleContext\(');
 
 /**
@@ -200,8 +192,6 @@ wired('Proactivity', 'Auto-pause', 'jobs/automations.ts', 'an unread digest stop
 
 wired('Engines', 'Engine profiles', 'engines/engine.ts', 'subscription untouched; others per-spawn',
   'new EngineRegistry\(');
-wired('Engines', 'OmniRoute', 'engines/omniroute.ts', 'optional; degraded until a provider connects',
-  'new OmniRoute\(');
 wired('Engines', 'Local model', 'engines/local.ts', 'tool-less classification on ollama',
   'new LocalModel\(');
 wired('Engines', 'Auto model choice', 'router/classifier.ts', 'local verdict, owner-authored text only',
@@ -217,13 +207,6 @@ wired('Tools', 'Sandboxed tool runs', 'tools-creator/execute.ts', 'tar in, base6
 wired('Tools', 'Tools are MCP tools', 'tools-creator/registry.ts', 'granted to code-work only',
   'new GeneratedTools\(');
 
-wired('Repos', 'Registered repositories', 'repos/repos.ts', 'explicit, confined, git or git init',
-  'new RepoBook\(');
-wired('Repos', 'Repo tools', 'repos/repo-tools.ts', 'same tier engine as host_exec',
-  'registerRepoTools\(');
-wired('Repos', 'Agent roles', 'agents/roles.ts', 'planner, coder, reviewer, tester');
-wired('Repos', 'Multi-agent workflow', 'agents/workflow.ts', 'bounded handoffs, reported',
-  'new Workflow\(');
 
 wired('Storage', 'SQLite store', 'store/store.ts', 'single writer, migrations, audit ledger');
 wired('Storage', 'Durable queue', 'queue/queue.ts', 'dedupe, retry, orphan recovery');
@@ -302,10 +285,6 @@ add('UI', 'Every destination renders', deadLinks.length === 0 ? 'WORKS' : 'UNWIR
     ? `${DESTINATIONS.length} destinations, all wired to a view`
     : `in the rail but rendering nothing: ${deadLinks.join(', ')}`);
 
-wired('Projects', 'Project workspaces', 'projects/projects.ts', 'repos, links, facts and chats in one place',
-  'new ProjectBook\(');
-wired('Projects', 'Project tools', 'projects/project-tools.ts', 'she can read and add to a project herself',
-  'registerProjectTools\(');
 wired('Continuity', 'Conversations kept', 'chat/chat.ts', 'transcript is the record, not the model’s memory',
   'chats.record\(');
 wired('Continuity', 'Activity ledger', 'activity/activity.ts', 'work outlives the request that started it',

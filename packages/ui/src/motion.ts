@@ -7,12 +7,12 @@
  * cannot cover: wanting less motion than the machine is set to without changing
  * the machine, and wanting the full thing on a machine set to reduce.
  *
- * Same three-state shape as the theme, and for the same reason: "follow the
- * system" has to be a real, selectable state rather than the absence of a
- * choice, or there is no way back to it once something else is picked.
+ * Three states, not two: "follow the system" has to be a real, selectable
+ * state rather than the absence of a choice, or there is no way back to it
+ * once something else is picked.
  *
  * Implemented as an attribute on the root element rather than a class, so the
- * CSS reads the same way `data-theme` does.
+ * CSS can key off it directly.
  */
 
 export type MotionChoice = 'system' | 'full' | 'reduced';

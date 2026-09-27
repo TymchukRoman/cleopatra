@@ -35,6 +35,8 @@ interface GoogleEvent {
   summary?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
+  /** Where it is. Bounded on the way out, like the summary (D-83). */
+  location?: string;
 }
 
 export class CalendarAuthError extends Error {
@@ -153,6 +155,7 @@ export class GoogleCalendar implements CalendarBackend {
       title: e.summary ?? '(untitled)',
       startsAt: e.start?.dateTime ?? e.start?.date ?? '',
       endsAt: e.end?.dateTime ?? e.end?.date ?? '',
+      ...(e.location ? { location: e.location } : {}),
     }));
   }
 

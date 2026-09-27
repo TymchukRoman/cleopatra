@@ -114,6 +114,51 @@ export class EndpointBook {
     return endpoint;
   }
 
+  /**
+   * Whether each registered endpoint still answers (D-62).
+   *
+   * Links got this in D-60 and endpoints did not, though the failure is worse:
+   * a dead link is a click that goes nowhere, a dead endpoint is a run that
+   * fails halfway through doing something.
+   *
+   * **Only a verdict is stored.** A HEAD request, its body discarded — a
+   * response body is untrusted content whoever serves it (D-49), and a boolean
+   * is the narrowest typed extract there is.
+   */
+  async checkAll(report: (text: string) => void = () => {}): Promise<{
+    checked: number; unreachable: number;
+  }> {
+    const endpoints = this.list();
+    let unreachable = 0;
+
+    for (const [i, endpoint] of endpoints.entries()) {
+      report(`Checking endpoint ${i + 1} of ${endpoints.length}`);
+      const ok = await this.answers(endpoint.url);
+      if (!ok) unreachable += 1;
+      this.store.recordEndpointCheck(endpoint.name, ok);
+    }
+    return { checked: endpoints.length, unreachable };
+  }
+
+  private async answers(url: string): Promise<boolean> {
+    try {
+      const res = await fetch(url, {
+        method: 'HEAD',
+        // A moved endpoint is a fact to report, not a hop to take (D-69).
+        redirect: 'manual',
+        signal: AbortSignal.timeout(8_000),
+      });
+      // Any answer is an answer. A 404 from a live host still tells the owner
+      // something different from a host that is not there at all — but for
+      // "can she reach this", both are a no. A 3xx counts as reachable: the
+      // address answers, it has simply moved, and that is worth knowing
+      // separately from being dead.
+      return res.ok || (res.status >= 300 && res.status < 400);
+    } catch {
+      return false;
+    }
+  }
+
   remove(name: string): boolean {
     return this.store.deleteEndpoint(name.trim().toLowerCase());
   }
@@ -209,6 +254,22 @@ export function registerEndpointTools(deps: EndpointToolDeps): void {
       try {
         const res = await doFetch(target.url, {
           method: target.method,
+          /**
+           * A redirect is not a call the owner registered (D-69).
+           *
+           * `http_request` reaches an endpoint **by name** and a run cannot
+           * supply a URL — that is the whole control (D-49). But the endpoint
+           * itself can answer 302, and a followed hop puts this process
+           * wherever that points: loopback, the gateway's own API, anything on
+           * the owner's network. The run does not choose the destination; a
+           * careless or compromised endpoint does, which is the same threat
+           * this tool already names about the response body.
+           *
+           * `manual` surfaces the 3xx as the status it is. The owner registered
+           * an address; if it has moved, that is something for them to see and
+           * re-register, not for the host to follow silently.
+           */
+          redirect: 'manual',
           ...(body && target.method !== 'GET'
             ? { body, headers: { 'content-type': 'application/json' } }
             : {}),

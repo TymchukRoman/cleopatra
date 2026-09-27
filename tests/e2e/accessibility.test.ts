@@ -7,9 +7,8 @@ import { join } from 'node:path';
  *
  * These checks are static — they read the stylesheets rather than driving a
  * browser — because the things most likely to regress are contract violations a
- * reviewer would not notice: a raw hex slipped into a component, a colour whose
- * only definition lives inside one theme, a gold-filled button quietly becoming
- * the third one on a screen.
+ * reviewer would not notice: a raw hex slipped into a component, a gold-filled
+ * button quietly becoming the third one on a screen.
  *
  * Two things are being tested, and it is worth keeping them apart.
  *
@@ -37,7 +36,15 @@ const COLORS = read('design', 'tokens', 'colors.css');
 const MOTION = read('design', 'tokens', 'motion.css');
 const APP_CSS = read('app.css');
 const SHELL_CSS = read('shell.css');
-const APP_OWN_CSS = `${APP_CSS}\n${SHELL_CSS}`;
+/**
+ * The app's own stylesheets, with comments removed.
+ *
+ * The checks below read colour, shadow and font *declarations*, and a comment
+ * is none of those. Without this, a comment citing a ledger row — "(ledger
+ * #107)" — reads as a three-digit hex and fails the colour-literal rule, which
+ * sends the reader hunting for a colour that was never there.
+ */
+const APP_OWN_CSS = `${APP_CSS}\n${SHELL_CSS}`.replace(/\/\*[\s\S]*?\*\//g, ' ');
 
 function hexes(css: string): string[] {
   return css.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
@@ -77,8 +84,7 @@ function block(css: string, selector: string): Record<string, string> {
 }
 
 const BASE = block(COLORS, ':root{');
-const DARK = BASE;                                   // dark is the bare :root
-const LIGHT = { ...BASE, ...block(COLORS, '[data-theme="light"]{') };
+const DARK = BASE;                                   // obsidian is the bare :root
 
 /**
  * Resolves a token to a hex, following `var(--other)` indirection.
@@ -99,7 +105,7 @@ function hex(theme: Record<string, string>, name: string): string | null {
 }
 
 describe('contrast floors (WCAG 2.2 AA)', () => {
-  const themes = [['obsidian', DARK], ['papyrus', LIGHT]] as const;
+  const themes = [['obsidian', DARK]] as const;
 
   it.each(themes)('%s body text clears 4.5:1 on a surface', (_name, theme) => {
     const fg = hex(theme, 'text-1');
@@ -115,7 +121,7 @@ describe('contrast floors (WCAG 2.2 AA)', () => {
 
   it.each(themes)('%s accent text clears 4.5:1 on the app background', (_name, theme) => {
     // The readme claims ≥ 7:1 for gold on obsidian; 4.5 is the floor that must
-    // hold in both themes, and the claim gets its own check below.
+    // hold, and the claim gets its own check below.
     expect(contrast(hex(theme, 'accent-text')!, hex(theme, 'bg')!)).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -138,11 +144,10 @@ describe('contrast floors (WCAG 2.2 AA)', () => {
    * status tone is read against a wash of itself — always a worse ratio than the
    * same tone on the bare surface, and never the number anyone checks.
    *
-   * Four of the eight combinations were failing when this was written: `ok`,
-   * `warn` and `info` in papyrus, and `danger` in obsidian. Axe found exactly
-   * one of them, because "READY" was the only badge on the two pages it scanned.
-   * A colour bug is a property of the palette, not of the page that happened to
-   * render it.
+   * `danger` was failing when this was written, and axe did not find it,
+   * because "READY" was the only badge on the two pages it scanned. A colour
+   * bug is a property of the palette, not of the page that happened to render
+   * it.
    */
   it.each(themes)('%s status badges clear 4.5:1 against their own soft tint', (_name, theme) => {
     const surface = hex(theme, 'surface')!;
@@ -158,9 +163,9 @@ describe('contrast floors (WCAG 2.2 AA)', () => {
    * The muted tone, on every ground it is actually used on.
    *
    * This suite checked `text-1` and `text-2` against `surface` and never
-   * `text-3` against anything — so the rail's group labels shipped at **2.93:1**
-   * in the papyrus theme, and it took an axe run in a browser to find them. A
-   * tone that exists is a tone that will be used; the floor applies to it too.
+   * `text-3` against anything — so the rail's group labels shipped below the
+   * floor, and it took an axe run in a browser to find them. A tone that
+   * exists is a tone that will be used; the floor applies to it too.
    */
   it.each(themes)('%s muted text clears 4.5:1 on every ground it sits on', (_name, theme) => {
     const fg = hex(theme, 'text-3')!;
@@ -171,23 +176,13 @@ describe('contrast floors (WCAG 2.2 AA)', () => {
     }
   });
 
-  it('never uses pure white on dark, or pure black on light', () => {
+  it('never uses pure white on dark', () => {
     expect(hex(DARK, 'text-1')?.toUpperCase()).not.toBe('#FFFFFF');
     expect(hex(DARK, 'bg')?.toUpperCase()).not.toBe('#000000');
-    expect(hex(LIGHT, 'bg')?.toUpperCase()).not.toBe('#FFFFFF');
   });
 });
 
 describe('token discipline', () => {
-  it('defines every themed colour in both themes, not only one', () => {
-    // A colour defined in only one theme borrows the other's value silently,
-    // which is how a light mode ends up with one unreadable component.
-    const themed = Object.keys(block(COLORS, '[data-theme="light"]{'));
-    for (const name of themed) {
-      expect(BASE, `--${name} is defined for light but not for the default theme`).toHaveProperty(name);
-    }
-  });
-
   it('uses no raw hex in the app’s own CSS — a colour literal is a review failure', () => {
     // The design system owns colour. Anything here reaching past it is either a
     // value that should be a token, or a token that should exist.
@@ -198,7 +193,7 @@ describe('token discipline', () => {
     const adHoc = [...APP_OWN_CSS.matchAll(/box-shadow:\s*([^;]+);/g)]
       .map((m) => m[1]!)
       // `none` removes a shadow rather than inventing one.
-      .filter((v) => !v.includes('var(--') && v.trim() !== 'none');
+      .filter((v) => !v.includes('var(--') && v.replace(/!important/, '').trim() !== 'none');
     expect(adHoc).toEqual([]);
   });
 
@@ -239,13 +234,10 @@ describe('the gold budget (one filled element per view)', () => {
    * important thing" stops meaning anything.
    */
   // One entry per *view*, which is why a file holding two screens gets split
-  // rather than exempted — that split is what this test asked for the first
-  // time ProjectsView grew a second primary action.
+  // rather than exempted.
   const views = [
     'Home.tsx', 'Chat.tsx', 'Cartouche.tsx', 'Capabilities.tsx',
     join('views', 'LinksView.tsx'), join('views', 'ToolsView.tsx'),
-    join('views', 'ProjectsView.tsx'), join('views', 'ProjectPage.tsx'),
-    join('views', 'ReposView.tsx'),
   ];
 
   it.each(views)('%s fills at most one element with gold', (file) => {

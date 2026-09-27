@@ -123,28 +123,18 @@ theatrical; the writing may not. Microcopy rules in §10.
 
 ---
 
-## 3. Theming — Nightside and Alabaster
+## 3. Theming — one theme
 
-- **Dark ("Nightside") is the signature.** The neon system is native to it and the
-  product should be designed dark-first.
-- **Light ("Alabaster") ships fully designed**, not as an afterthought. It expresses
-  the same identity by trading emission for luminosity: tinted gradient washes,
-  colored soft shadows in place of halos, gold deepened until it passes contrast on
-  white. It should feel like the same product in daylight, not a bleached copy.
-- **Default follows the OS** (`prefers-color-scheme`); a manual override
-  (Nightside / Alabaster / System) lives in Settings and the command palette, and
-  persists per device.
-- **No theme flash.** The chosen theme is applied before first paint via an inline
-  script reading stored preference. Switching is instant, with no layout shift.
-- **Semantic tokens only.** Components reference roles — `--bg-surface`,
-  `--text-primary`, `--accent`, `--glow-md` — never raw hex, and *never* an ad-hoc
-  `box-shadow`. The entire theme switch is a token swap (§11).
-- **Contrast floors, both themes:** body text ≥ 4.5:1, large text ≥ 3:1, interactive
-  boundaries and focus indicators ≥ 3:1 (WCAG 2.2 AA). Verified in CI **with glow
-  layers composited** — a halo behind text changes the effective background and the
-  check must see what the eye sees.
-- **Media adapts:** charts, log-level colors, and syntax highlighting have per-theme
-  palettes; user-supplied images get a neutral backdrop so they read on both.
+- **Obsidian is the only theme (D-148).** A light theme shipped fully designed,
+  was used by nobody, and was removed: its token blocks are gone from
+  `packages/ui/src/design/tokens/`, nothing sets `data-theme`, and there is no
+  toggle. Design dark, once.
+- **Semantic tokens only.** Components reference roles — `--surface`,
+  `--text-1`, `--accent` — never raw hex, and *never* an ad-hoc `box-shadow`.
+- **Contrast floors:** body text ≥ 4.5:1, large text ≥ 3:1, interactive
+  boundaries and focus indicators ≥ 3:1 (WCAG 2.2 AA), verified against the
+  tokens in `tests/e2e/accessibility.test.ts` and in a browser by
+  `tests/e2e/axe.test.ts`.
 
 ---
 
@@ -152,18 +142,37 @@ theatrical; the writing may not. Microcopy rules in §10.
 
 - **Grid & spacing:** 8px base unit (4px half-step); one scale
   (4/8/12/16/24/32/48/64) used everywhere. No arbitrary values.
-- **Navigation:** left rail, collapsible to icons, **eight destinations in three
-  groups** (supersedes the earlier "exactly six" — see decisions D-20):
-  - *Operate* — Home · Chat · Approvals
-  - *Inspect* — Tasks · Jobs · Memory · Logs
-  - *Settings*, pinned bottom
+- **Navigation:** left rail, collapsible to icons, **eleven destinations in two
+  groups** (see decision D-20, amended three times; D-148):
+  - *Overview* — Home · Chat · To do · Approvals · Tools
+  - *Ledger* — Jobs · Mornings · Library · Links · Logs
+  - *Settings*, pinned bottom — in the rail's **foot**, outside the scrolling
+    list, beside Sign out. The two controls you reach for when a screen has gone
+    wrong must never be the two the screen will not show you.
+
+  Rows are 32px and the group label sits in an 8/4 band. On a short panel the
+  middle band scrolls and the foot does not; the rail brings the active
+  destination into view on arrival. `tests/e2e/rail.test.ts` measures all of
+  this in a real browser — the rail's height is the sum of the rendered rows
+  against a viewport, and no static check can see it.
 
   The active item carries a lapis aura. No nesting deeper than two levels anywhere.
 - **Responsive:** desktop-first workspace degrading gracefully to tablet and phone
   (rail becomes a bottom bar; tables become cards; bloom and particle layers drop on
   small screens for battery). Nothing requires hover.
-- **Density:** default comfortable; Logs and Tasks offer a compact toggle. Chat is
-  never compact.
+- **Density:** default comfortable; Logs offers a compact toggle. Chat is never
+  compact.
+- **Rows:** one `.row` layout for every list — an optional lead control, a body
+  that shrinks (`min-width: 0`, which is what makes truncation fire at all),
+  chips that drop away below 760px, and the actions. **At most two inline
+  actions; everything else behind `⋯`.** An inline action earns its width by
+  being frequent *and* by showing state. An icon control always carries a
+  `label` that becomes its accessible name and its tooltip, from one string
+  (D-74).
+- **Page headers:** a title, the explanation behind an `ⓘ`, and the one thing
+  the page makes. No screen opens with a paragraph.
+- **Creating things:** one modal, reached by `+` in the topbar and by `c`
+  anywhere. Pages do not carry inline creation forms.
 - **Borders & radius:** one subtle border token per theme, plus a glow-border token
   for active states. Radius 6px (controls) / 10px (cards) / full (pills, avatars).
   The cartouche uses 16px.
@@ -261,8 +270,7 @@ a screensaver.
 
 **Home** — the centerpiece, and the reason the visual direction exists.
 Full-bleed void with two blooms and a faint perspective grid; grain over everything.
-Top: the CLEOPATRA wordmark in Cinzel with aura, a live status dot, ⌘K, theme
-toggle. Left: the presence orb at hero scale with its state written beneath it.
+Top: the CLEOPATRA wordmark in Cinzel with aura, a live status dot, ⌘K. Left: the presence orb at hero scale with its state written beneath it.
 Right: four stat tiles — **quota window consumed**, **tasks today**, **active
 jobs**, **uptime** — every one real telemetry, every one clicking through to its
 source. Below: the live activity rail (steps streaming from running tasks), a 7-day
@@ -288,20 +296,10 @@ Shows expiry as an absolute time, her one-line rationale behind a disclosure, an
 the tier and profile that produced it. Approving takes one deliberate action.
 Bulk-approve does not exist.
 
-**Tasks.** Timeline (queued → running → done/failed) with per-task model, duration,
-turns, and tokens; filters by job, status, date; every row expands to its full audit
-trail and its correlation ID. Failures are first-class objects with a Retry.
-
 **Jobs.** Scheduled automations as *definitions* — create, edit, pause, run-now,
 and see the next fire time in your timezone. Natural-language creation lands here as
 a structured job you confirm. Shows each job's recent run history and flags any job
 auto-paused for being ignored.
-
-**Memory browser.** The layered stores as editable documents with change history
-(git-backed, so history is real). Pending memory proposals — including the weekly
-dreaming consolidation — appear as diffs to approve or reject. Search across
-episodic memory. The quarantined untrusted namespace is visually distinct and
-labelled as such.
 
 **Logs.** Monospace, level-colored per theme, timestamped, filterable, tail-follow
 toggle; correlation-ID click-through from any task row.
@@ -388,99 +386,15 @@ morning digest and any open cartouche actually get read.
 
 ---
 
-## 11. Design-token starter set
+## 11. Design tokens
 
-```css
-:root {
-  /* ── Alabaster (light) ─────────────────────────────── */
-  --bg-void:        #EFEDE6;
-  --bg-app:         #F7F6F2;
-  --bg-surface:     #FFFFFF;
-  --bg-raised:      #FFFFFF;
-  --text-primary:   #12151C;
-  --text-secondary: #565D6B;
-  --text-muted:     #838B99;
-  --border-subtle:  #E3E1DA;
-
-  --lapis-600:      #1C3494;
-  --lapis-500:      #2440B3;   /* Egyptian blue */
-  --lapis-400:      #3A57D0;
-  --lapis-halo:     rgba(36, 64, 179, .18);
-  --lapis-bloom:    rgba(36, 64, 179, .07);
-
-  --gold-600:       #8A5E11;
-  --gold-500:       #A87516;   /* deepened to pass on white */
-  --gold-400:       #C9963A;
-  --gold-halo:      rgba(168, 117, 22, .20);
-  --gold-bloom:     rgba(168, 117, 22, .08);
-
-  --accent:         var(--lapis-500);
-  --accent-text:    var(--lapis-600);
-  --on-accent:      #FFFFFF;
-  --success: #1F7A3D;  --warning: #9A6700;  --danger: #B3251E;
-  --focus-ring:     var(--lapis-500);
-
-  /* light trades emission for luminosity */
-  --glow-sm:   0 2px 10px var(--lapis-halo);
-  --glow-md:   0 6px 24px var(--lapis-halo);
-  --glow-lg:   0 12px 48px var(--lapis-halo);
-  --glow-gold: 0 6px 28px var(--gold-halo);
-  --grain-opacity: 0;
-
-  --radius-ctl: 6px;  --radius-card: 10px;  --radius-cartouche: 16px;
-  --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
-  --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
-
-  --motion-fast: 120ms; --motion-base: 180ms; --motion-slow: 240ms;
-  --motion-ambient: 4s;
-}
-
-[data-theme="dark"] {
-  /* ── Nightside (signature) ─────────────────────────── */
-  --bg-void:        #05070F;   /* deepest, behind bloom */
-  --bg-app:         #0A0E1A;
-  --bg-surface:     #111726;
-  --bg-raised:      #182033;   /* elevation = lighter, not shadow */
-  --text-primary:   #E8EAF5;   /* never pure white */
-  --text-secondary: #97A0BA;
-  --text-muted:     #5E6883;
-  --border-subtle:  #1E2740;
-
-  --lapis-600:      #2440B3;
-  --lapis-500:      #4C6FFF;   /* emissive core */
-  --lapis-400:      #92A9FF;   /* text-safe on --bg-app */
-  --lapis-halo:     rgba(76, 111, 255, .35);
-  --lapis-bloom:    rgba(76, 111, 255, .14);
-
-  --gold-600:       #C9963A;
-  --gold-500:       #F5C24B;   /* emissive core */
-  --gold-400:       #FFD97A;
-  --gold-halo:      rgba(245, 194, 75, .30);
-  --gold-bloom:     rgba(245, 194, 75, .12);
-
-  --accent:         var(--lapis-500);
-  --accent-text:    var(--lapis-400);
-  --on-accent:      #05070F;
-  --success: #4CC38A;  --warning: #E5B455;  --danger: #F2726B;
-  --focus-ring:     var(--lapis-400);
-
-  --glow-sm:   0 0 12px var(--lapis-halo);
-  --glow-md:   0 0 24px var(--lapis-halo), 0 0 48px var(--lapis-bloom);
-  --glow-lg:   0 0 40px var(--lapis-halo), 0 0 96px var(--lapis-bloom);
-  --glow-gold: 0 0 28px var(--gold-halo), 0 0 64px var(--gold-bloom);
-  --grain-opacity: 0.035;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root { --motion-fast: 0ms; --motion-base: 0ms;
-          --motion-slow: 0ms; --motion-ambient: 0s; }
-}
-```
-
-Token names are the contract. Values may be tuned — but only through the tokens, and
-only with contrast checks re-run. **A raw hex or an ad-hoc `box-shadow` in a
-component is a review failure**; that discipline is what keeps the glow coherent
-across two hundred elements.
+The tokens are the vendored design system's, in
+`packages/ui/src/design/tokens/` (D-45): one `:root` block per file — colours,
+shadows, spacing, typography, motion — and no second theme block (D-148).
+Token names are the contract. Values may be tuned, but only through the tokens
+and only with the contrast checks re-run. **A raw hex or an ad-hoc `box-shadow`
+in a component is a review failure**; that discipline is what keeps the surface
+coherent across two hundred elements.
 
 ---
 
@@ -495,11 +409,11 @@ has been replaced (decisions D-17); what remains is safety, honesty, and access.
 - **Numbers that aren't real.** No invented metrics, no placeholder telemetry, no
   tile that exists because the row looked empty. Every value has a source you can
   click through to.
-- **Contrast below the floors**, in either theme, with or without glow behind it.
-  Unreadable neon is just unreadable.
+- **Contrast below the floors**, with or without glow behind it. Unreadable neon
+  is just unreadable.
 - **Motion that ignores `prefers-reduced-motion`**, or that can't be turned off in
   Settings.
-- **Theme flash on load**, mixed icon families, a third saturated hue.
+- **Mixed icon families**, a third saturated hue.
 - **Engagement mechanics** — streaks, gamification, confetti, unread inflation,
   infinite feeds. Glow is fine; manipulation is not.
 - **Chat walls-of-text** in channels; unprovenanced proactive messages.
@@ -508,9 +422,8 @@ has been replaced (decisions D-17); what remains is safety, honesty, and access.
 
 ## 13. Acceptance checklist
 
-- [ ] Both themes pass AA contrast on every token pair, **with glow layers
-      composited**; automated check in CI
-- [ ] Nightside/Alabaster/System switch persists per device; zero FOUC on cold load
+- [ ] Every token pair passes AA contrast, **with glow layers composited**;
+      automated check in CI
 - [ ] Every view demonstrates designed loading / empty / error states
 - [ ] Full app operable by keyboard; focus visible everywhere; ⌘K palette complete
 - [ ] `prefers-reduced-motion` collapses **all** ambient motion — orb, particles,

@@ -30,6 +30,27 @@ export interface RunReceipt {
   costUsd: number | null;
   /** `end`, `max_turns`, `max_tokens`, `timeout`, `error`, `quota`, … */
   stoppedBy: string;
+  /**
+   * What of the owner's fed the answer (ledger #112).
+   *
+   * The receipt said how she answered and never what she answered *from*, so a
+   * reply grounded in three of the owner's documents looked exactly like one
+   * the model invented. An empty list is a real and useful answer.
+   */
+  sources?: { kind: string; ref: string }[];
+  /**
+   * Which profile the run was given (D-60).
+   *
+   * The D-02 boundary, and the thing that decides what she could actually do.
+   * It was carried on `TurnOutcome` and shown nowhere — so when a run answered
+   * "I cannot monitor that", the reason was a profile choice the owner had no
+   * way to see. That is exactly how `chooseProfile` sending every "watch this
+   * page" to `web-research` stayed invisible while its tests passed.
+   *
+   * Optional: activities that never route (a backup, a link being filed) have
+   * no profile, and inventing one would be worse than leaving it out.
+   */
+  profile?: string;
 }
 
 /**
@@ -95,5 +116,18 @@ export function describeReceipt(receipt: RunReceipt): string {
   if (receipt.costUsd !== null && receipt.costUsd > 0) {
     parts.push(receipt.costUsd < 0.01 ? '<$0.01' : `$${receipt.costUsd.toFixed(2)}`);
   }
+  /**
+   * And what it drew on (ledger #112).
+   *
+   * Counted rather than listed: the receipt is one line under a card, and four
+   * filenames in it would push the model and the token count off the end. The
+   * names are on the card itself, where there is room.
+   *
+   * Silent when nothing was used — which is most answers, and is exactly the
+   * fact worth being able to see.
+   */
+  const used = receipt.sources?.length ?? 0;
+  if (used > 0) parts.push(`${used} source${used === 1 ? '' : 's'}`);
+
   return parts.join(' · ');
 }

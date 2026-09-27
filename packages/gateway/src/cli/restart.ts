@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { stopGateway, readLock, type StopOptions, type StopResult } from './stop.js';
 import { entrypoint } from './service.js';
+import { HIDDEN_DETACHED } from '../util/hidden.js';
 
 /**
  * `cleo restart`, and the button in the UI that ends up here.
@@ -142,9 +143,8 @@ export function launchDetached(options: LaunchOptions): number | null {
   const out = logTarget(options.stateDir);
   try {
     const child = spawn(process.execPath, argv, {
-      detached: true,
+      ...HIDDEN_DETACHED,
       stdio: ['ignore', out, out],
-      windowsHide: true,
       env: { ...process.env, CLEOPATRA_STATE: options.stateDir },
     });
     // A failed launch arrives as an 'error' event; unheard, it is thrown into

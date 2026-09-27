@@ -34,7 +34,7 @@ const GAP = 8;
  */
 const CONTAINERS = [
   '.clp-card', '.clp-frame__inner', '.palette',
-  '.chat-msg', '.clp-alert', '.clp-code', '.clp-empty', '.workflow', '.review-card',
+  '.chat-msg', '.clp-alert', '.clp-code', '.clp-empty',
 ].join(', ');
 
 let preview: Preview | null = null;
@@ -178,17 +178,16 @@ async function flushEdges(view: string): Promise<string[]> {
  * the card until someone opened one and looked.
  */
 const INTERACTIONS: Record<string, { view: string; click: string; expect: string }> = {
-  // A repository is a page now, with its sessions and the transcript of one.
-  'a repo': { view: 'repos', click: '.repo-row__open', expect: '.repo-page' },
   // A tool is a page now, not a row that expands. The form, the inputs editor
   // and the program are all on it, so one interaction covers what took two.
-  'a tool': { view: 'tools', click: '.tool-row__open', expect: '.tool-page' },
-  'a project': { view: 'projects', click: '.project-card', expect: '.fact-add' },
+  // `.row__open` since the lists were rebuilt on one shared row layout — the
+  // tool list had its own `.tool-row__open`, and six others each had their own.
+  'a tool': { view: 'tools', click: '.rows .row__open', expect: '.tool-page' },
 };
 
 const VIEWS = [
-  'home', 'chat', 'approvals', 'search', 'projects', 'repos', 'tools',
-  'tasks', 'jobs', 'watches', 'digest', 'library', 'memory', 'links', 'logs', 'settings',
+  'home', 'chat', 'todos', 'approvals', 'tools',
+  'jobs', 'digest', 'library', 'links', 'logs', 'settings',
   ...Object.keys(INTERACTIONS),
 ];
 

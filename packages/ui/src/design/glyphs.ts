@@ -83,4 +83,13 @@ export const GLYPHS: Glyph[] = [
     d: 'M12 20V6.5 M12 6.5c-2.6 1.2-4 3.4-4 6.5 M12 6.5c2.6 1.2 4 3.4 4 6.5'
       + ' M12 4.2c-1 .8-1.6 1.6-1.8 2.3 M12 4.2c1 .8 1.6 1.6 1.8 2.3',
   },
+  {
+    // Shabti — the figure that answers when it is called (D-77). Mummiform,
+    // arms crossed, standing on its plinth. The best object Egypt has for what
+    // an automation actually is, so it earned a place among the other eleven.
+    name: 'shabti',
+    d: 'M8.6 8.4c0-3 1.5-5 3.4-5s3.4 2 3.4 5 M12 3.4v5'
+      + ' M8.6 8.4c-.6 4-.8 8.4-.4 12.2h7.6c.4-3.8.2-8.2-.4-12.2z'
+      + ' M9.2 12.4h5.6 M9.6 14.4h4.8 M12 16.6v4 M7.2 20.6h9.6',
+  },
 ];

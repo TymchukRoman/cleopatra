@@ -69,8 +69,124 @@ export const WatchSpec = z.discriminatedUnion('mode', [
     threshold: z.number(),
   }),
 
+  /**
+   * A price, which a bare number cannot express (ledger #142).
+   *
+   * `number` has a threshold and no idea what a price is, so "tell me if it
+   * drops 20%" and "tell me when it comes back" were specs the owner had to
+   * build by hand every time — and proportional moves could not be built at
+   * all.
+   *
+   * `below`/`above` cross a line; `drops`/`rises` move by a proportion of what
+   * was last seen, which is the shape most price watching actually wants.
+   */
+  z.object({
+    mode: z.literal('price'),
+    op: z.enum(['below', 'above', 'drops', 'rises']),
+    label: z.string().max(200).optional(),
+    threshold: z.number().optional(),
+    /** For drops/rises. 20 means "by a fifth". */
+    percent: z.number().min(0.1).max(100).optional(),
+  }),
+
+  /**
+   * In stock, or gone (ledger #142).
+   *
+   * Recognised from the phrases shops actually use rather than from a number,
+   * because a restock has no value to compare — it is a state.
+   */
+  z.object({
+    mode: z.literal('stock'),
+    op: z.enum(['in', 'out']),
+  }),
+
+  /**
+   * What the page looks like, not what it says (ledger #140).
+   *
+   * Every other mode hashes text, so a layout break, a changed image or a
+   * banner appearing is invisible — and those are exactly the changes a person
+   * notices instantly and a text hash never does.
+   *
+   * The state is a digest of the rendered pixels. The image itself never
+   * leaves the container: it is attacker-composed, and a number is all a
+   * change detector needs.
+   */
+  z.object({ mode: z.literal('appearance') }),
+
   z.object({ mode: z.literal('feed') }),
+
+  /**
+   * A question, rather than an address (D-82, ledger #231).
+   *
+   * Every watch has needed a URL, which means the owner had to already know
+   * where the thing would show up — and the commonest monitoring wish is the
+   * opposite: *tell me when anything new appears anywhere about this.* The
+   * search runs in the same sandboxed container `web_search` uses, and only a
+   * title and an address cross back, which is the established line (Concerns
+   * §2 — a result snippet is attacker-chosen prose in a field that exists to
+   * be read).
+   */
+  z.object({ mode: z.literal('search') }),
+
+  /**
+   * A section of a site, rather than one page of it (D-80, ledger #218).
+   *
+   * A watch on `/blog` never fires when `/blog/the-post-you-wanted` is created,
+   * because the index page's *text* may not have changed in any way the page
+   * mode can see — a new card in a grid rendered by script, a link added below
+   * the fold, a sitemap entry. The event the owner wants is not "this page
+   * changed", it is "a page appeared", and those are different questions.
+   *
+   * The source can be a sitemap or an ordinary page; both are just places
+   * addresses are listed. `under` narrows to a path prefix, which is what makes
+   * "the blog, not the whole site" expressible.
+   */
+  z.object({
+    mode: z.literal('pages'),
+    /** Only addresses whose path starts with this. Empty means all of them. */
+    under: z.string().max(200).optional(),
+  }),
+
+  /**
+   * A folder on this machine (D-130).
+   *
+   * Every other mode is a URL. The inbox sweep (D-86) is a scheduled scan, not
+   * a watch — so "tell me when something lands in this folder" was unavailable
+   * on the one machine Cleo actually runs on, which is the machine the scanner
+   * puts things on.
+   *
+   * **Names and counts only.** What crosses is how many files there are and
+   * what they are called, never their contents: a file dropped into a watched
+   * folder by anything other than the owner is untrusted, and a watch that read
+   * it would be a channel straight past D-02. Reading one is `read_document`,
+   * behind the tiers, as it already was.
+   *
+   * The folder is resolved against the workspace roots, so this cannot be
+   * pointed at the rest of the disk.
+   */
+  z.object({
+    mode: z.literal('folder'),
+    /** Relative to the workspace. Never an absolute path. */
+    folder: z.string().min(1).max(300),
+    /** Only files matching this suffix, e.g. `.pdf`. Empty means all of them. */
+    ending: z.string().max(20).optional(),
+  }),
 ]);
+
+/**
+ * Steps to take before a watch reads (ledger #144).
+ *
+ * A page behind a cookie banner or a collapsed section could not be watched at
+ * all. Two verbs only, and deliberately no way to type into a field — that is
+ * the shape a password takes, and D-24 says the browser is never
+ * authenticated.
+ */
+export const WatchSteps = z.array(z.union([
+  z.object({ click: z.string().min(1).max(300) }),
+  z.object({ waitMs: z.number().int().min(0).max(10_000) }),
+])).max(5);
+
+export type WatchSteps = z.infer<typeof WatchSteps>;
 
 export type WatchSpec = z.infer<typeof WatchSpec>;
 
@@ -157,6 +273,14 @@ export interface FeedEntry {
   id: string;
   /** Bounded, like every title that crosses this boundary. */
   title: string;
+  /**
+   * Where the entry points, for the inbox (ledger #120).
+   *
+   * Feed-chosen rather than owner-pasted, so the surface shows its host beside
+   * it — the same treatment a shortlist's link gets (D-72). Bounded like every
+   * other field that crosses.
+   */
+  url?: string | null;
 }
 
 const MAX_TITLE = 200;
@@ -215,7 +339,12 @@ export function parseFeed(body: string): FeedEntry[] {
      */
     const id = tagText(block, 'guid', 'id', 'link') ?? title;
 
-    entries.push({ id: id.slice(0, 400), title: title.slice(0, MAX_TITLE) });
+    const link = tagText(block, 'link') ?? null;
+    entries.push({
+      id: id.slice(0, 400),
+      title: title.slice(0, MAX_TITLE),
+      url: link && /^https?:/i.test(link) ? link.slice(0, 500) : null,
+    });
     if (entries.length >= MAX_ENTRIES) break;
   }
   return entries;
@@ -231,7 +360,9 @@ function parseJsonFeed(body: string): FeedEntry[] {
       const id = typeof item.id === 'string' ? item.id
         : typeof item.url === 'string' ? item.url
         : title;
-      return { id: id.slice(0, 400), title: title.slice(0, MAX_TITLE) };
+      const url = typeof item.url === 'string' && /^https?:/i.test(item.url)
+        ? item.url.slice(0, 500) : null;
+      return { id: id.slice(0, 400), title: title.slice(0, MAX_TITLE), url };
     });
   } catch {
     return [];
@@ -268,18 +399,211 @@ export interface WatchVerdict {
  * silence would be a wrong answer. So those fire on a first sighting when the
  * condition holds, and thereafter only on the crossing.
  */
+/**
+ * Named rather than written inline.
+ *
+ * A `'\n'` literal in this file has been silently turned into a real newline by
+ * a shell round-trip more than once; a constant cannot be mangled that way and
+ * the tests cannot pass for the wrong reason because of it.
+ */
+const NEWLINE = String.fromCharCode(10);
+
+/** Splits on either line ending, for the same reason. */
+const LINE_BREAK = new RegExp(String.fromCharCode(13) + '?' + String.fromCharCode(10));
+
+/**
+ * The size of a page, as two numbers (ledger #141).
+ *
+ * Blank lines and inconsistent indentation are dropped first: most pages
+ * re-render with different whitespace, and counting that as a change is what
+ * gets a watch deleted.
+ */
+function pageShape(text: string): { lines: number; chars: number } {
+  const kept = text
+    .split(LINE_BREAK)
+    .map((line) => line.trim().replace(/\s+/g, ' '))
+    .filter((line) => line.length > 0);
+  // Joined on a newline so the character count reflects the text as read,
+  // not the array's punctuation.
+  return { lines: kept.length, chars: kept.join(NEWLINE).length };
+}
+
+/**
+ * How much moved, from the stored counts.
+ *
+ * Only numbers cross into this string — the counts were computed by us, and
+ * the words are ours. That is what makes it safe in a notification.
+ */
+function describeShapeChange(
+  previous: string | null,
+  now: { lines: number; chars: number },
+): string | null {
+  const parts = (previous ?? '').split(':');
+  if (parts.length < 3) return null;
+
+  const wasLines = Number(parts[1]);
+  const wasChars = Number(parts[2]);
+  if (!Number.isFinite(wasLines) || !Number.isFinite(wasChars)) return null;
+
+  const lineDelta = now.lines - wasLines;
+  if (lineDelta > 0) return `${lineDelta} line${lineDelta === 1 ? '' : 's'} added.`;
+  if (lineDelta < 0) {
+    const gone = -lineDelta;
+    return `${gone} line${gone === 1 ? '' : 's'} removed.`;
+  }
+
+  // Same number of lines, different text inside them — a price, a date, a
+  // count. The commonest interesting change there is.
+  const charDelta = now.chars - wasChars;
+  if (charDelta !== 0) {
+    return `The same ${now.lines} lines, ${Math.abs(charDelta)} character`
+      + `${Math.abs(charDelta) === 1 ? '' : 's'} ${charDelta > 0 ? 'longer' : 'shorter'}.`;
+  }
+  return 'Something changed within the page.';
+}
+
+/**
+ * Every address a document lists, absolute and de-duplicated.
+ *
+ * Handles both shapes with one regex because both are the same thing: a sitemap
+ * puts them in `<loc>`, a page puts them in `href`, and neither is being parsed
+ * as a document — this is a scan for addresses, not an HTML parser, and it does
+ * not need to be one.
+ */
+export function addressesIn(text: string, base: string): string[] {
+  const found = new Set<string>();
+  const patterns = [/<loc>\s*([^<\s]+)\s*<\/loc>/gi, /href\s*=\s*["']([^"'#\s]+)["']/gi];
+
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const raw = match[1];
+      if (!raw) continue;
+      try {
+        const url = new URL(raw, base);
+        // http(s) only. `mailto:`, `javascript:` and `tel:` are not pages, and
+        // one of those is a scheme nothing here should ever be collecting.
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+        url.hash = '';
+        found.add(url.toString());
+      } catch { /* not an address; the scan is allowed to find rubbish */ }
+    }
+  }
+  return [...found].sort();
+}
+
 export function evaluateWatch(
   spec: WatchSpec,
   text: string,
   previous: string | null,
   fingerprint: (value: string) => string,
+  /**
+   * The address the text came from, for resolving relative links.
+   *
+   * Only the `pages` mode needs it, and it is optional so the four call sites
+   * that predate that mode keep working unchanged. Absent, a relative address
+   * is simply skipped rather than guessed at — a wrong absolute URL in a
+   * "new pages" alert is worse than a missing one.
+   */
+  base?: string,
 ): WatchVerdict {
   if (spec.mode === 'page') {
-    const state = fingerprint(text);
+    /**
+     * The fingerprint, and two counts beside it (ledger #141).
+     *
+     * A hash answers "did it change" and nothing else, so the alert said
+     * "something is different" and the owner went and looked anyway. Storing
+     * the line and character counts next to it means the *next* check can say
+     * how much moved — a delta between two numbers we computed, which carries
+     * nothing the page chose (Concerns §2).
+     *
+     * A state written before this existed has no colons and simply yields no
+     * delta, which is the old behaviour rather than a break.
+     */
+    const shape = pageShape(text);
+    const state = `${fingerprint(text)}:${shape.lines}:${shape.chars}`;
+    const fired = previous !== null && previous !== state;
+
     return {
-      fired: previous !== null && previous !== state,
+      fired,
       state,
-      message: null,
+      message: fired ? describeShapeChange(previous, shape) : null,
+    };
+  }
+
+  if (spec.mode === 'search') {
+    /**
+     * The hits, as a set of addresses.
+     *
+     * `text` here is not a page — the watcher hands over the search extract
+     * already serialised as one address per line, because this mode never sees
+     * a document. Same set-diff as `pages` and `feed`, because it is the same
+     * question asked of a different source.
+     */
+    const found = text.split(NEWLINE).map((line) => line.trim()).filter(Boolean);
+    if (found.length === 0) {
+      // A search that returned nothing is a search that went wrong far more
+      // often than it is the internet having no opinion — and overwriting the
+      // set with nothing makes every result new tomorrow.
+      return { fired: false, state: previous ?? '', message: null };
+    }
+
+    const state = found.join(NEWLINE);
+    if (previous === null) return { fired: false, state, message: null };
+
+    const seen = new Set(previous.split(NEWLINE).filter(Boolean));
+    const fresh = found.filter((url) => !seen.has(url));
+    if (fresh.length === 0) return { fired: false, state, message: null };
+
+    return {
+      fired: true,
+      state,
+      message: `${fresh.length} new result${fresh.length === 1 ? '' : 's'}: `
+        + fresh.slice(0, 3).join(', ')
+        + (fresh.length > 3 ? `, and ${fresh.length - 3} more.` : '.'),
+    };
+  }
+
+  if (spec.mode === 'pages') {
+    /**
+     * The same "set of ids, fire on the new ones" the feed mode uses, over
+     * addresses instead of entries — because it is the same question.
+     *
+     * Nothing but the URLs crosses this boundary. A page title would be text
+     * the watched site chose, and this mode exists precisely for sites whose
+     * index page is not trustworthy to render; the address is a typed field and
+     * `links` has displayed one since Phase 1 (Concerns §2).
+     */
+    const all = base ? addressesIn(text, base) : addressesIn(text, 'https://unresolvable.invalid');
+    const under = spec.under?.trim();
+    // With no base, anything that had to be resolved landed on the sentinel
+    // host and is dropped: a made-up address in an alert is worse than none.
+    const usable = all.filter((u) => !u.startsWith('https://unresolvable.invalid'));
+    const kept = under
+      ? usable.filter((url) => {
+        try { return new URL(url).pathname.startsWith(under); } catch { return false; }
+      })
+      : usable;
+
+    if (kept.length === 0) {
+      // A fetch that found no addresses is a fetch that went wrong, not a site
+      // that emptied — and overwriting the set with nothing would make every
+      // page look new on the next sweep.
+      return { fired: false, state: previous ?? '', message: null };
+    }
+
+    const state = kept.join(NEWLINE);
+    if (previous === null) return { fired: false, state, message: null };
+
+    const seen = new Set(previous.split(NEWLINE).filter(Boolean));
+    const fresh = kept.filter((url) => !seen.has(url));
+    if (fresh.length === 0) return { fired: false, state, message: null };
+
+    return {
+      fired: true,
+      state,
+      message: `${fresh.length} new page${fresh.length === 1 ? '' : 's'}: `
+        + fresh.slice(0, 3).join(', ')
+        + (fresh.length > 3 ? `, and ${fresh.length - 3} more.` : '.'),
     };
   }
 
@@ -339,6 +663,98 @@ export function evaluateWatch(
     };
   }
 
+  /**
+   * A price, which knows what it is looking at (ledger #142).
+   *
+   * `below`/`above` cross a line and behave like the numeric mode. `drops`/
+   * `rises` compare against what was last seen, which is why they can never
+   * fire on a first sighting — there is nothing to have moved from.
+   */
+  if (spec.mode === 'price') {
+    const value = extractNumber(text, spec.label);
+    if (value === null) {
+      return { fired: false, state: 'no-number', message: null };
+    }
+
+    const label = spec.label ? `${spec.label}: ` : '';
+    const was = previous === null ? null : Number(previous);
+    const had = was !== null && Number.isFinite(was) ? was : null;
+
+    if (spec.op === 'below' || spec.op === 'above') {
+      const threshold = spec.threshold ?? 0;
+      const meets = spec.op === 'below' ? value < threshold : value > threshold;
+      const met = had === null ? false : (spec.op === 'below' ? had < threshold : had > threshold);
+      return {
+        fired: meets && !met,
+        state: String(value),
+        message: `${label}${value} — ${spec.op} ${threshold}.`,
+      };
+    }
+
+    // Proportional. Nothing to compare against on a first look, which is not a
+    // change and must not fire.
+    if (had === null || had === 0) {
+      return { fired: false, state: String(value), message: null };
+    }
+    const moved = ((value - had) / had) * 100;
+    const by = spec.percent ?? 0;
+    const enough = spec.op === 'drops' ? moved <= -by : moved >= by;
+    return {
+      fired: enough,
+      state: String(value),
+      // Both numbers are ours: one we stored, one we parsed. Neither is page text.
+      message: `${label}${had} → ${value} (${moved > 0 ? '+' : ''}${moved.toFixed(1)}%).`,
+    };
+  }
+
+  /**
+   * In stock, or gone (ledger #142).
+   *
+   * A restock has no value to compare, so it is read from the phrases shops
+   * actually use. The *absence* of an out-of-stock phrase is the signal, which
+   * is why both lists are checked rather than one.
+   */
+  if (spec.mode === 'stock') {
+    const lower = text.toLowerCase();
+    const outOfStock = /\b(out of stock|sold out|currently unavailable|no longer available|back ?order)\b/.test(lower);
+    const inStock = /\b(in stock|add to (?:cart|basket|bag)|buy now|available)\b/.test(lower);
+
+    // Undecidable pages are common — a shop that says neither. Reporting a
+    // state of "unknown" keeps the watch honest instead of guessing "in".
+    const state = outOfStock ? 'out' : inStock ? 'in' : 'unknown';
+    if (state === 'unknown') return { fired: false, state, message: null };
+
+    const wanted = spec.op === state;
+    const wasWanted = previous === null ? false : previous === spec.op;
+    return {
+      fired: wanted && !wasWanted,
+      state,
+      message: spec.op === 'in' ? 'It is back in stock.' : 'It has gone out of stock.',
+    };
+  }
+
+  /**
+   * An appearance watch is not decided from text (ledger #140).
+   *
+   * The watcher compares two screenshot digests and calls `appearanceVerdict`;
+   * reaching here at all means it was evaluated down the text path, and the
+   * honest answer is that this function cannot decide it.
+   */
+  if (spec.mode === 'appearance') {
+    return { fired: false, state: previous ?? '', message: null };
+  }
+
+  /**
+   * A folder watch is not decided from fetched text either (D-130).
+   *
+   * It is evaluated on the host against the workspace, before any of this — so
+   * reaching here means it was routed down the page path, and the honest answer
+   * is the same one `appearance` gives.
+   */
+  if (spec.mode === 'folder') {
+    return { fired: false, state: previous ?? '', message: null };
+  }
+
   const present = text.toLowerCase().includes(spec.phrase.toLowerCase());
   const wanted = spec.op === 'appears' ? present : !present;
 
@@ -372,15 +788,73 @@ export function describeWatch(spec: WatchSpec): string {
   switch (spec.mode) {
     case 'page': return 'anything changes';
     case 'feed': return 'a new entry appears';
+    case 'price': {
+      const label = (spec.label ?? 'the price').replace(/[:\s]+$/, '');
+      if (spec.op === 'below' || spec.op === 'above') {
+        return `${label} goes ${spec.op} ${spec.threshold ?? 0}`;
+      }
+      return `${label} ${spec.op} by ${spec.percent ?? 0}%`;
+    }
+    case 'stock':
+      return spec.op === 'in' ? 'it comes back in stock' : 'it goes out of stock';
+    case 'appearance':
+      return 'the page looks different';
     case 'number': {
       // People type the label as it appears on the page — "Price:" — and
       // "Price: goes below 40" reads as a typo rather than as a sentence.
       const label = (spec.label ?? 'the number').replace(/[:\s]+$/, '');
       return `${label} goes ${spec.op} ${spec.threshold}`;
     }
+    case 'search':
+      return 'anything new appears for this search';
+    case 'pages':
+      return spec.under
+        ? `a new page appears under ${spec.under}`
+        : 'a new page appears';
+    case 'folder':
+      return spec.ending
+        ? `a ${spec.ending} file lands in ${spec.folder}`
+        : `anything lands in ${spec.folder}`;
     default:
       return spec.op === 'appears'
         ? `\u201c${spec.phrase}\u201d appears`
         : `\u201c${spec.phrase}\u201d disappears`;
   }
+}
+
+
+/**
+ * Two rendered-pixel digests, compared (ledger #140).
+ *
+ * Kept apart from `evaluateWatch` because it is not decided from text: the
+ * watcher takes the screenshot and hands the digest here. A first sighting is
+ * never a change, as everywhere else.
+ *
+ * The message says the size when it moved and nothing at all about content —
+ * a digest carries no content, which is the whole reason it is the thing
+ * stored.
+ */
+export function appearanceVerdict(
+  shot: { hash: string; width: number; height: number } | null,
+  previous: string | null,
+): WatchVerdict {
+  // No screenshot is not a change: the browser being unavailable must not
+  // fire every watch on the machine.
+  if (!shot) return { fired: false, state: previous ?? '', message: null };
+
+  const state = `${shot.hash}:${shot.width}x${shot.height}`;
+  if (previous === null || previous === state) {
+    return { fired: previous !== null && previous !== state, state, message: null };
+  }
+
+  const wasSize = previous.split(':')[1] ?? '';
+  const nowSize = `${shot.width}x${shot.height}`;
+
+  return {
+    fired: true,
+    state,
+    message: wasSize && wasSize !== nowSize
+      ? `The page looks different, and it is now ${nowSize} rather than ${wasSize}.`
+      : 'The page looks different.',
+  };
 }

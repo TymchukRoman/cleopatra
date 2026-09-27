@@ -2,6 +2,7 @@ import { spawn as nodeSpawn, type SpawnOptions, type ChildProcess } from 'node:c
 import { existsSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import type { Logger } from 'pino';
+import { HIDDEN_DETACHED } from '../util/hidden.js';
 
 /**
  * Starts ollama when nothing answers, and never stops it (D-51).
@@ -78,6 +79,22 @@ export function isLoopback(url: string): boolean {
   return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
 }
 
+/**
+ * How to launch what was found.
+ *
+ * Node has refused to `spawn` a `.cmd` or `.bat` without a shell since the fix
+ * for CVE-2024-27980 — it throws `EINVAL`. This code caught that and reported
+ * `not-installed`, which was the one thing ollama certainly was on a machine
+ * where it had arrived as a shim: the owner could run it perfectly from a
+ * terminal and Cleo said it was not there.
+ *
+ * A shell is used only for the shim case, and only on a path this code resolved
+ * itself by walking PATH — never on anything a caller supplied.
+ */
+export function spawnShapeFor(binary: string): { shell: boolean } {
+  return { shell: /\.(?:cmd|bat)$/i.test(binary) };
+}
+
 /** `ollama` on PATH, as an absolute path, or null. */
 function findOllama(): string | null {
   const names = process.platform === 'win32' ? ['ollama.exe', 'ollama.cmd'] : ['ollama'];
@@ -103,6 +120,42 @@ export class OllamaStarter {
 
   private get locate(): () => string | null {
     return this.options.locate ?? findOllama;
+  }
+
+  /** Is ollama on this machine at all? What separates "install it" from "press this". */
+  installed(): boolean {
+    return this.locate() !== null;
+  }
+
+  /**
+   * Is there something here worth offering a button for?
+   *
+   * Both halves matter. Pointed at another machine the honest answer is "that
+   * host is down" — starting a daemon here would bind a port nobody is looking
+   * at and report success for a machine that is still off.
+   */
+  canStart(): boolean {
+    const url = this.options.url;
+    return Boolean(url) && isLoopback(url!) && this.installed();
+  }
+
+  /**
+   * The owner pressed the button.
+   *
+   * Deliberately ignores the attempt budget and the grace period. Those exist
+   * to stop a *timer* spawning-and-failing every sixty seconds forever; a
+   * person pressing a button is new information — they have just installed it,
+   * or fixed whatever was wrong — and making them wait out a counter nobody can
+   * see is how a product gets described as ignoring you.
+   *
+   * It also resets the budget, because a hand start is a fresh beginning rather
+   * than one more attempt against the old one.
+   */
+  async startNow(): Promise<EnsureOutcome> {
+    this.attempts = 0;
+    this.lastAttempt = 0;
+    this.saidNotInstalled = false;
+    return this.ensure(false);
   }
 
   /**
@@ -141,14 +194,14 @@ export class OllamaStarter {
 
     try {
       const child = (this.options.spawn ?? nodeSpawn)(binary, ['serve'], {
-        // Never dies with her (D-51). Both flags are the mechanism: `detached`
-        // puts it in its own process group so a signal to hers misses it, and
-        // `unref` stops it holding her event loop open.
-        detached: true,
-        // A daemon holding her stdio keeps the console handle open, and `cleo
-        // stop` then appears to hang waiting on a pipe nobody is reading.
+        ...spawnShapeFor(binary),
+        // Never dies with Cleo (D-51). Both flags are the mechanism: `detached`
+        // puts it in its own process group so a signal to Cleo's misses it, and
+        // `unref` stops it holding the event loop open.
+        ...HIDDEN_DETACHED,
+        // A daemon holding Cleo's stdio keeps the console handle open, and
+        // `cleo stop` then appears to hang waiting on a pipe nobody is reading.
         stdio: 'ignore',
-        windowsHide: true,
       });
       // A launch can fail after spawn returns (EACCES, a binary removed since
       // `locate`), as an 'error' event. With no listener that event is thrown

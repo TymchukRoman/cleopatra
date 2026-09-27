@@ -1,0 +1,17 @@
+{
+  "name": "Cleopatra",
+  "short_name": "Cleopatra",
+  "description": "A personal AI workspace that automates, monitors and reaches.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#11100D",
+  "theme_color": "#11100D",
+  "icons": [
+    { "src": "/brand/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "To do", "url": "/#/todos" },
+    { "name": "Ask her something", "url": "/#/chat" }
+  ]
+}

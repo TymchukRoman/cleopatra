@@ -58,6 +58,25 @@ describe('a capability that broke after setup (D-57)', () => {
   });
 });
 
+describe('addresses that stopped answering (D-64)', () => {
+  it('raises them as one row, not one per address', () => {
+    // Forty dead bookmarks is a tidy-up, not forty alarms.
+    const problems = problemsFrom([], [], false, [], { links: 40, endpoints: 2 });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]?.what).toBe('40 links and 2 endpoints no longer answer');
+  });
+
+  it('says nothing when everything still answers', () => {
+    expect(problemsFrom([], [], false, [], { links: 0, endpoints: 0 })).toEqual([]);
+  });
+
+  it('names only the kind that is actually dead', () => {
+    // And the verb agrees with the count.
+    expect(problemsFrom([], [], false, [], { links: 0, endpoints: 1 })[0]?.what)
+      .toBe('1 endpoint no longer answers');
+  });
+});
+
 describe('what Home says needs attention', () => {
   it('says nothing when everything is healthy', () => {
     expect(problemsFrom([job()], [watch()], false)).toEqual([]);

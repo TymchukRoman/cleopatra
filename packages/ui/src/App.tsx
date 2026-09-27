@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { api, Unauthorized, type Health } from './api.js';
-import { Sun } from './design/motifs.js';
+import { HerCartouche, HER_NAME_READ } from './ui/marks.js';
 import { Shell } from './Shell.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 
@@ -42,7 +42,7 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
   return (
     <>
       <p className="gate__lede">
-        Set a password to unlock the dashboard. Until one exists she listens only on
+        Set a password to unlock the dashboard. Until one exists Cleo listens only on
         this machine and refuses remote access.
       </p>
       <form className="clp-card gate__panel" onSubmit={submit}>
@@ -69,7 +69,7 @@ function SetupGate({ onDone }: { onDone: () => void }): ReactElement {
         {error && <p className="clp-field__error">{error}</p>}
 
         <p className="gate__hint">
-          This is the only thing Cleopatra requires before you can use her. Everything
+          This is the only thing Cleo requires before you can use it. Everything
           else — Claude, Telegram, Discord, backups — is optional and can be set up
           later, here or with <code>cleo secret set</code>.
         </p>
@@ -104,7 +104,7 @@ function SignIn({ onDone }: { onDone: () => void }): ReactElement {
           ReferenceError for anyone who was signed out.
 
           Bringing it back would need a state, and none of the five is true: the
-          gateway is plainly running (it served this page), yet nothing about her
+          gateway is plainly running (it served this page), yet nothing about its
           actual state is knowable without a session. `offline` announced "the
           gateway is not answering" on a screen the gateway had just answered.
           The mark and the word "locked" already say what this screen is. */}
@@ -173,9 +173,24 @@ export function App(): ReactElement {
         </ErrorBoundary>
       ) : (
         <main className="gate">
+          {/* Her actual name, on the screen that says her name (D-77).
+              These eleven signs are the ones on the Bankes obelisk, and reading
+              them against the Greek on the same stone is what let Champollion
+              establish, in 1822, that hieroglyphs were phonetic at all — a Greek
+              royal name had no Egyptian word to borrow, so it had to be spelled
+              out in sounds. This is the one place in the product with room for
+              it, and the only place where it is the subject rather than an
+              ornament on something else. */}
           <header className="gate__brand">
-            <span className="gate__mark"><Sun size={30} /></span>
+            <span className="gate__mark"><HerCartouche height={52} /></span>
             <h1 className="clp-brand gate__wordmark">Cleopatra</h1>
+            <span className="clp-num gate__read" title={
+              'The eleven signs above, in the transliteration Egyptologists use. '
+              + 'The last is an egg, which is not a sound — it says the name '
+              + 'belongs to a woman. ꜣ is aleph, and it is the vulture.'
+            }>
+              {HER_NAME_READ}
+            </span>
             <span className="clp-caps">
               {health ? (health.setupRequired ? 'first run' : locked ? 'locked' : 'ready') : 'connecting…'}
             </span>

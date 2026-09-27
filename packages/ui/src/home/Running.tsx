@@ -78,7 +78,7 @@ export function Running({ running, onChanged }: {
             <div className="home__run-head">
               <button
                 type="button" className="home__run-what"
-                onClick={() => go(activity.kind === 'chat' ? 'chat' : 'tasks')}
+                onClick={() => go(activity.kind === 'chat' ? 'chat' : 'jobs')}
               >
                 {activity.label}
               </button>

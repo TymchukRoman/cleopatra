@@ -7,6 +7,7 @@ import type {
   ChannelAdapter, InboundMessage, OutboundCard, DeliveredCard, DecisionHandler,
 } from './adapter.js';
 import type { SecretStore } from '../secrets/secret-store.js';
+import { Transcriber } from './transcribe.js';
 
 /**
  * Discord via the gateway websocket — outbound-only, like Telegram (D-13).
@@ -16,6 +17,15 @@ import type { SecretStore } from '../secrets/secret-store.js';
  * requires is exactly the least-scope failure Concerns §4 warns about.
  */
 export class DiscordAdapter implements ChannelAdapter {
+  /**
+   * Turns a voice note into the message body (D-35, D-60).
+   *
+   * Its own instance rather than one shared with Telegram: an adapter that
+   * reached into another adapter for a capability would be a coupling neither
+   * of them needs, and this reads only its own environment.
+   */
+  private readonly transcriber = new Transcriber();
+
   readonly id = 'discord' as const;
   readonly label = 'Discord';
   private client: Client | null = null;
@@ -56,12 +66,53 @@ export class DiscordAdapter implements ChannelAdapter {
 
     client.on(Events.MessageCreate, async (message) => {
       if (message.author.bot) return;
+
+      /**
+       * Voice notes, transcribed like Telegram's (D-35, D-60).
+       *
+       * Discord attaches audio rather than carrying a `voice` message type, so
+       * the branch is an attachment check rather than a separate event — but
+       * the rule is identical: **the owner check runs before the download.**
+       * An adapter that fetched the audio and spent a whisper run before
+       * emitting would have done both on a stranger's message, and text can
+       * afford downstream gating only because reading it costs nothing.
+       */
+      let text = message.content;
+      const audio = message.attachments.find(
+        (a) => a.contentType?.startsWith('audio/') ?? false,
+      );
+
+      if (!text.trim() && audio) {
+        const owner = this.secrets.get('channel.ownerId');
+        if (!owner || message.author.id !== owner) return;
+
+        if (!this.transcriber.available()) {
+          await message.reply(
+            'I cannot listen to voice notes yet — no local model is set up. Type it instead.',
+          );
+          return;
+        }
+        try {
+          const bytes = Buffer.from(await (await fetch(audio.url)).arrayBuffer());
+          text = await this.transcriber.transcribe(bytes, 'ogg');
+        } catch (err) {
+          await message.reply(
+            `I could not make that out: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return;
+        }
+        if (!text.trim()) {
+          await message.reply('That came through as silence — nothing to act on.');
+          return;
+        }
+      }
+
       await onMessage({
         channel: 'discord',
         senderId: message.author.id,
         username: message.author.username,
         isGroup: message.channel.type !== ChannelType.DM,
-        text: message.content,
+        text,
         messageId: `discord:${message.channelId}:${message.id}`,
         replyTo: async (text: string) => { await message.reply(text); },
         typing: async () => {

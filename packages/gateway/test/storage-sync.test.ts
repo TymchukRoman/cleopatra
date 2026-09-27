@@ -99,15 +99,15 @@ describe('GitMirror against a real repository', () => {
     const remote = join(root, 'remote.git');
     const work = join(root, 'work');
 
-    mkdirSync(join(state, 'memory'), { recursive: true });
-    writeFileSync(join(state, 'memory', 'owner.md'), '# Owner\n\nPrefers short answers.\n');
+    mkdirSync(join(state, 'skills'), { recursive: true });
+    writeFileSync(join(state, 'skills', 'owner.md'), '# Owner\n\nPrefers short answers.\n');
     writeFileSync(join(state, 'cleopatra.sqlite'), 'SQLite format 3 pretend database');
     execFileSync('git', ['init', '--bare', '--initial-branch=main', remote]);
 
     return { state, remote, work };
   }
 
-  it('pushes memory in the clear and the database encrypted', async () => {
+  it('pushes skills in the clear and the database encrypted', async () => {
     const { state, remote, work } = scratch();
     const mirror = new GitMirror({ remote, passphrase, stateDir: state, workDir: work });
 
@@ -120,10 +120,10 @@ describe('GitMirror against a real repository', () => {
       encoding: 'utf8',
     }).split('\n').filter(Boolean);
 
-    expect(files).toContain('memory/owner.md');
+    expect(files).toContain('skills/owner.md');
     expect(files).toContain('snapshot.enc');
 
-    const plaintext = execFileSync('git', ['--git-dir', remote, 'show', 'main:memory/owner.md'], {
+    const plaintext = execFileSync('git', ['--git-dir', remote, 'show', 'main:skills/owner.md'], {
       encoding: 'utf8',
     });
     expect(plaintext).toContain('Prefers short answers');

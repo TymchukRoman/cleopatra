@@ -43,10 +43,6 @@
    filled button would be a thumb on the scale. */
 .cartouche__btn { flex: 1; max-width: 200px; }
 
-.review-card { padding: var(--sp-5); margin-bottom: var(--sp-4); }
-.review-card__title { font-size: 14px; font-weight: var(--fw-semi); margin-bottom: var(--sp-3); }
-.review-card__actions { display: flex; gap: var(--sp-3); margin-top: var(--sp-3); }
-
 /* ── chat ──────────────────────────────────────────────────────── */
 
 /* Height comes from the layout above it now that the conversation list is a
@@ -64,13 +60,6 @@
 .chat-compose .clp-input { flex: 1; }
 
 /* ── quick links ───────────────────────────────────────────────── */
-
-/* A URL is not a paragraph and a name is not an essay. Capping the fields
-   stops a two-word answer being given a metre of runway. */
-.link-add { display: flex; gap: var(--sp-3); align-items: flex-start; margin-bottom: var(--sp-5); }
-.link-add .clp-input { flex: 1; min-width: 0; max-width: 420px; }
-.link-add .clp-input:first-child { flex: 2; max-width: 560px; }
-.link-add .clp-btn { flex: none; }
 
 .link-list { list-style: none; margin: 0; padding: 0; }
 .link-list li { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border-1); }
@@ -92,13 +81,13 @@
 .tool-add textarea { flex: 1; min-width: 0; max-width: 680px; resize: vertical; }
 .tool-add .clp-btn { flex: none; }
 
-.tool, .project { margin-bottom: var(--sp-4); }
+.tool { margin-bottom: var(--sp-4); }
 .tool-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); }
 /* A marker, because the row was a line of text with a stray × on the end and
    nothing suggesting the name did anything when clicked. */
 .tool-name { display: inline-flex; align-items: center; gap: var(--sp-2); background: none; border: 0; padding: 0; cursor: pointer; font-family: var(--font-data); color: var(--accent-text); font-size: 13px; }
 .tool-name::before { content: '\25B8'; color: var(--text-3); transition: transform var(--dur-1) var(--ease-out); }
-.tool.is-open .tool-name::before, .project.is-open .tool-name::before { transform: rotate(90deg); }
+.tool.is-open .tool-name::before { transform: rotate(90deg); }
 .tool-name:hover { text-decoration: underline; }
 .tool-desc { flex: 1; min-width: 0; color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -127,12 +116,6 @@
 
 /* The list row. No disclosure marker: it navigates, it does not expand, and a
    caret promising an accordion that never comes is a small lie every time. */
-.tool-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); margin-bottom: var(--sp-3); }
-.tool-row__open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-3); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-.tool-row__name { font-family: var(--font-data); color: var(--accent-text); font-size: 13px; flex: none; }
-.tool-row__open:hover .tool-row__name { text-decoration: underline; }
-.tool-row__desc { flex: 1; min-width: 0; color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-row__inputs { flex: none; color: var(--text-3); font-size: 12px; }
 
 .tool-page { display: flex; flex-direction: column; gap: var(--sp-4); }
 .tool-page__head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
@@ -158,34 +141,6 @@
 .tool-inputs__label { flex: 1; min-width: 180px; max-width: 320px; }
 .tool-inputs__toggle { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-2); cursor: pointer; flex: none; }
 .tool-inputs > .clp-btn { align-self: flex-start; }
-
-/* ── projects and multi-agent runs ─────────────────────────────── */
-
-.project-body { padding: 0 var(--sp-4) var(--sp-4); }
-
-/* The gold hairline marks a run as a thread of work, not a list of rows. */
-.workflow { border-left: 1px solid var(--border-gold); padding-left: var(--sp-4); margin: var(--sp-4) 0; }
-.workflow-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
-.workflow-task { flex: 1; font-size: 13px; }
-.workflow-stopped { font-family: var(--font-data); font-size: 11px; color: var(--text-3); }
-
-.workflow-steps { list-style: none; margin: 0; padding: 0; }
-.workflow-steps li { padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-1); }
-.workflow-steps li:last-child { border-bottom: 0; }
-/* The first line of what each role said, inline. The plan is the interface —
-   and a plan whose every step is a closed disclosure saying "what they said"
-   is five clicks away from telling you anything. */
-.workflow-said { display: block; font-size: 13px; color: var(--text-2); line-height: 1.6; margin-top: 2px; max-width: 78ch; }
-.workflow-steps details { margin-top: var(--sp-2); }
-.workflow-steps summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
-.workflow-steps li[data-state='failed'] .workflow-role { color: var(--danger); }
-/* Who did this, at a glance — the role is the point of the row. */
-.workflow-role { font-family: var(--font-display); font-size: 12px; letter-spacing: var(--ls-wide); color: var(--accent-text); }
-
-/* ── theme toggle ──────────────────────────────────────────────── */
-
-.theme-toggle__label { display: none; }
-@media (min-width: 1240px) { .theme-toggle__label { display: inline; } }
 
 /* ── capabilities ──────────────────────────────────────────────── */
 
@@ -219,13 +174,9 @@
 /* ── the presence orb (Design §2, roadmap 5.3) ─────────────────── */
 
 /* The sun disc. Rebuilt after D-45 deleted the neon sphere and left nothing
-   encoding run state — see design/Orb.tsx for why it is a disc now.
-
-   The two themes are genuinely different treatments rather than one inverted
-   (D-45). On obsidian the wash emits: light against dark is the only
-   thing that carries emphasis on a dark ground. On papyrus it tightens into a
-   shadow and the ring gains weight, because luminosity cannot signal against a
-   bright ground and line weight can. */
+   encoding run state — see design/Orb.tsx for why it is a disc now. On
+   obsidian the wash emits: light against dark is the only thing that carries
+   emphasis on a dark ground. */
 
 .orb-wrap { display: inline-flex; padding: 0; border: 0; background: none; }
 .orb-wrap--button { cursor: pointer; border-radius: var(--r-full); }
@@ -298,18 +249,6 @@
 }
 @keyframes orb-turn { to { transform: rotate(360deg); } }
 
-/* Papyrus: the wash stops emitting and becomes a contact shadow; the ring
-   carries the state instead. */
-:root[data-theme='light'] .orb__wash {
-  background: radial-gradient(
-    circle at 50% 54%,
-    color-mix(in oklab, var(--orb-hue) 26%, transparent) 0%,
-    transparent 62%
-  );
-}
-:root[data-theme='light'] .orb__ring { stroke-width: 2; opacity: 1; }
-:root[data-theme='light'] .orb__core { fill: color-mix(in oklab, var(--orb-hue) 14%, var(--surface)); }
-
 .orb-state { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 /* Where she is reachable from — true, useful, and not the headline. It was
    rendering at body size in monospace and became the longest line in the hero. */
@@ -319,7 +258,6 @@
 .orb-state__detail { font-size: 13px; color: var(--text-2); line-height: 1.6; max-width: 46ch; }
 
 /* ── home: the hero, the rail, the sparkline ───────────────────── */
-
 
 /* A sparkline is a graphic the size of a word. Stretched to the full measure it
    became a wobbling rule with its own two labels a thousand pixels apart, so it
@@ -362,53 +300,15 @@
   animation: orb-breath 1.6s var(--ease-in-out) infinite;
 }
 
-/* ── projects: the workspace ───────────────────────────────────── */
-
-.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
-.project-card { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-5); text-align: left; cursor: pointer; font: inherit; color: inherit; }
-.project-card__name { font-family: var(--font-display); font-size: 17px; color: var(--text-1); }
-.project-card__summary { font-size: 13px; color: var(--text-2); line-height: 1.5; }
-.project-card__meta { font-size: 11px; color: var(--text-3); margin-top: auto; }
-
-.project-page { display: flex; flex-direction: column; gap: var(--sp-5); }
-.project-page__head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
-.project-page__head h2 { font-family: var(--font-display); font-size: 26px; }
-.project-page__head .clp-btn--primary { margin-top: var(--sp-2); }
-/* Two columns of stacked cards rather than a two-column grid. A grid puts every
-   card in a row of its own height, so a short Repositories card left a hole the
-   height of the tall Links card beside it. */
-.project-page__grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-4); align-items: start; }
-.project-page__col { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
-.project-page__grid .clp-card { padding: var(--sp-5); }
-
-.repo-list, .conversation-list, .fact-list { list-style: none; margin: 0 0 var(--sp-3); padding: 0; }
-.repo-list li, .conversation-list li { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border-1); }
-/* No trailing rule under the last row — it reads as a divider before nothing. */
-.repo-list li:last-child, .conversation-list li:last-child, .fact-list li:last-child { border-bottom: 0; }
-.repo-list li .clp-num, .conversation-list li .clp-num { font-size: 11px; color: var(--text-3); }
-.conversation-list li button { flex: 1; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); cursor: pointer; }
-
-.fact-list li { display: flex; gap: var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-1); }
-.fact-body { flex: 1; min-width: 0; font-size: 13px; }
-.fact-body p { color: var(--text-2); margin: 2px 0 0; line-height: 1.5; }
-/* Provenance, in the smallest type on the row but never absent. */
-.fact-source { display: block; font-size: 11px; color: var(--text-3); margin-top: 4px; }
-.fact-add { display: grid; grid-template-columns: 100px 1fr 1fr auto; gap: var(--sp-2); }
-
-.repo-offer { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: 13px; margin: 0 0 var(--sp-4); }
-.repo-offer .muted { margin: 0; }
-
 /* ── conversations ─────────────────────────────────────────────── */
 
 .chat-layout { display: grid; grid-template-columns: 248px 1fr; gap: var(--sp-5); height: calc(100vh - var(--topbar-h) - 56px); min-height: 0; }
 .chat-list { display: flex; flex-direction: column; gap: var(--sp-3); min-height: 0; border-right: 1px solid var(--border-1); padding-right: var(--sp-4); }
 .chat-list__scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .chat-list__item { display: flex; align-items: center; gap: var(--sp-2); width: 100%; text-align: left; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-sm); background: none; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; }
-/* The delete only appears on the row you are pointing at. A column of × down
-   the side of every conversation is a column of ways to lose one. */
-.chat-list__item .link-remove { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
-.chat-list__item:hover .link-remove,
-.chat-list__item .link-remove:focus-visible { opacity: 1; }
+/* Delete is a menu item now, not a × on the row. The old rule hid the × until
+   hover — which kept the column calm and made deleting a conversation
+   impossible on a touch screen, and invisible to anyone who never hovers. */
 .chat-list__item:hover { background: var(--hover-wash); }
 .chat-list__item.is-active { background: var(--gold-wash); color: var(--text-1); }
 /* The row got the button resets and the title inside it did not, so every
@@ -424,22 +324,14 @@
 .chat-thinking { display: flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-3); padding: var(--sp-2) 0; }
 
 @media (max-width: 1100px) {
-  .project-page__grid { grid-template-columns: 1fr; }
   .chat-layout { grid-template-columns: 1fr; }
   .chat-list { display: none; }
 }
 
-/* ── jobs, tasks, memory: the actions those pages had none of ─── */
+/* ── jobs: the actions the page had none of ─────────────────── */
 
 .jobs-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); }
 .jobs-head .section-title { margin-bottom: var(--sp-3); }
-
-.profile-edit { display: flex; flex-direction: column; gap: var(--sp-3); margin-bottom: var(--sp-4); }
-/* The standing profile is prose that gets edited, so it wants a measure twice
-   over: to read, and to know where a line will land while typing it. */
-.profile-edit .clp-input { width: 100%; max-width: 74ch; font-family: var(--font-data); font-size: 12px; line-height: 1.7; }
-.profile-edit .clp-field { max-width: 74ch; }
-.profile-edit__actions { display: flex; gap: var(--sp-2); }
 
 /* ── settings ──────────────────────────────────────────────────── */
 
@@ -460,7 +352,6 @@
 .settings-grid .clp-field { min-width: 0; }
 .settings-grid .clp-input { width: 100%; }
 
-
 /* ── the measure, per surface ───────────────────────────────────── */
 
 /* Dense records read better narrower than the full 1120. A five-column table of
@@ -472,10 +363,6 @@
    header it belongs under. */
 .cell-action { text-align: right; white-space: nowrap; }
 
-/* Project cards keep a common height, so a one-line summary and a two-line one
-   do not produce a ragged row. */
-.project-card { min-height: 128px; }
-.project-card__meta { display: flex; align-items: baseline; gap: 6px; }
 /* Logs carries a wider detail column than the other ledgers, because its detail
    is the record rather than a reference to one. */
 .ledger--wide { max-width: 1120px; }
@@ -489,7 +376,6 @@
 .cartouche__why .clp-caps { color: var(--text-3); margin-right: var(--sp-2); }
 /* Quiet. It is a fact about the card, not a countdown — Design §12. */
 .cartouche__expiry { font-size: 12px; color: var(--text-3); margin: 0 0 var(--sp-5); max-width: 78ch; }
-
 
 /* ── transcript: what the run actually did (issue 5) ───────────── */
 
@@ -523,7 +409,6 @@
    pushes the conversation off the screen. */
 .tx-tool__body .clp-code { max-height: 320px; overflow: auto; }
 
-
 /* ── chat options: model, effort, engine, skills, tools (issue 3) ── */
 
 /* Collapsed and quiet. Auto is right almost always, and a row of dropdowns
@@ -540,71 +425,17 @@
 .chat-options__check { display: flex; align-items: center; gap: var(--sp-2); font-size: 12px; color: var(--text-2); padding: 2px 0; cursor: pointer; }
 .chat-options__panel > .clp-btn { align-self: flex-start; }
 
-
-/* ── repos: a list, and a page per repository (issue 2) ────────── */
-
-.repo-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); margin-bottom: var(--sp-3); }
-.repo-row__open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-3); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-.repo-row__name { flex: none; font-size: 14px; color: var(--text-1); font-weight: var(--fw-med); }
-.repo-row__open:hover .repo-row__name { text-decoration: underline; }
-.repo-row__root { flex: 1; min-width: 0; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repo-row__sessions { flex: none; color: var(--text-3); font-size: 12px; }
-
-.repo-page { display: flex; flex-direction: column; gap: var(--sp-4); }
-.repo-page__head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
-.repo-page__name { margin: 0; font-size: 18px; color: var(--text-1); }
-.repo-page__root { color: var(--text-3); font-size: 12px; }
-/* Sessions beside the session, not above it: the list is navigation and the
-   transcript is the content, and stacking them buries the content. */
-.repo-page__body { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: var(--sp-4); align-items: start; }
-@media (max-width: 900px) { .repo-page__body { grid-template-columns: 1fr; } }
-
-.session-list { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 70vh; overflow: auto; }
-.session-list__item { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-3); background: none; border: 1px solid var(--border-2); border-radius: var(--r-sm); cursor: pointer; text-align: left; }
-.session-list__item:hover { background: var(--hover-wash); }
-.session-list__item.is-active { border-color: var(--border-gold); }
-.session-list__task { font-size: 13px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.session-list__meta { display: flex; align-items: center; gap: var(--sp-2); font-size: 11px; color: var(--text-3); }
-
-.session { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-.session__head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
-.session__task { margin: 0; font-size: 15px; color: var(--text-1); }
-.session__crew { margin: 0; font-size: 12px; color: var(--text-2); }
-.session__reason { color: var(--text-3); }
-/* The line that used to be missing. `no-work-done` rendering as "done" is the
-   whole reported bug, so how a session ended gets its own row. */
-.session__stopped { margin: 0; padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--border-gold); font-size: 13px; color: var(--text-2); }
-
-.session__turns { display: flex; flex-direction: column; gap: var(--sp-4); }
-/* A turn in a conversation, not a row in a table. */
-.session-turn { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-2); border-radius: var(--r-md); min-width: 0; }
-.session-turn[data-state='failed'] { border-color: var(--danger); }
-.session-turn[data-state='running'] { border-color: var(--border-gold); }
-.session-turn__who { display: flex; align-items: baseline; gap: var(--sp-2); }
-.session-turn__role { font-size: 12px; color: var(--accent-text); font-family: var(--font-data); }
-.session-turn__state { font-size: 11px; color: var(--text-3); font-style: italic; }
-.session-turn__state.is-bad { color: var(--danger); }
-.session-turn__body { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.session-turn__brief { font-size: 12px; color: var(--text-3); }
-.session-turn__brief summary { cursor: pointer; }
-.session-turn__brief p { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); border-left: 1px solid var(--border-2); white-space: pre-wrap; }
-.session-turn__said { margin: 0; font-size: 13px; color: var(--text-1); white-space: pre-wrap; }
-
-
 /* ── link tags, and telling the owner a job started ────────────── */
 
 /* The owner's own word, beside the model's one guess. Quieter than a badge:
    there can be several, and several badges reads as an alert. */
 .link-tag { flex: none; font-size: 11px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--r-sm); padding: 1px 7px; }
-.link-tag-edit { flex: none; background: none; border: 0; padding: 0 var(--sp-2); cursor: pointer; color: var(--text-3); font-size: 11px; }
-.link-tag-edit:hover { color: var(--text-1); text-decoration: underline; }
 /* Its own row under the link, so opening it never reflows the list. */
 .link-tag-form { flex-basis: 100%; display: flex; gap: var(--sp-2); align-items: center; padding-top: var(--sp-2); }
 .link-tag-form .clp-input { flex: 1; min-width: 0; max-width: 420px; }
 
 /* A control that starts unattended work has to say that it started it. */
 .jobs-note { margin: 0 0 var(--sp-3); font-size: 13px; color: var(--text-2); }
-
 
 /* ── the engine switch (D-09 as amended) ───────────────────────── */
 
@@ -636,7 +467,23 @@
 .engine-switch__note.is-bad { color: var(--danger); }
 
 .engine-switch__windows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.engine-switch__windows li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); font-size: 11px; color: var(--text-3); }
+/* A row is now a nilometer and a stack of three lines beside it (D-77). The
+   column carries the reading and the words carry the fact; neither is the only
+   copy, because the drawing is aria-hidden and has to be. */
+.engine-switch__windows li { display: flex; align-items: center; gap: var(--sp-3); font-size: 11px; color: var(--text-3); }
+.engine-switch__win { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.engine-switch__read { font-size: 12px; color: var(--text-2); }
+.engine-switch__cubits { color: var(--text-3); }
+.engine-switch__windows li[data-status='allowed_warning'] .engine-switch__read,
+.engine-switch__windows li[data-status='rejected'] .engine-switch__read { color: inherit; }
+.nilometer { flex: none; color: var(--text-3); }
+/* The water is the one lit line on the column. */
+.nilometer__water { stroke: var(--accent-text); }
+.nilometer__body { fill: color-mix(in oklab, var(--accent-text) 28%, transparent); }
+.engine-switch__windows li[data-status='allowed_warning'] .nilometer__body { fill: color-mix(in oklab, var(--warn) 22%, transparent); }
+.engine-switch__windows li[data-status='rejected'] .nilometer__body { fill: color-mix(in oklab, var(--danger) 22%, transparent); }
+.engine-switch__windows li[data-status='allowed_warning'] .nilometer__water { stroke: var(--warn); }
+.engine-switch__windows li[data-status='rejected'] .nilometer__water { stroke: var(--danger); }
 .engine-switch__windows li[data-status='allowed_warning'] { color: var(--warn); }
 .engine-switch__windows li[data-status='rejected'] { color: var(--danger); }
 
@@ -668,6 +515,14 @@
   align-items: center; justify-content: space-between;
 }
 .home__notice .clp-alert__body { flex: 1 1 auto; }
+/* The brief on coming back (D-72). At most five lines, so it is a list rather
+   than a paragraph — each one is a separate thing that happened, and running
+   them together would make the owner parse where one ends. */
+.home__away-lines {
+  margin: var(--sp-2) 0 0; padding-left: var(--sp-4);
+  display: flex; flex-direction: column; gap: 2px;
+  color: var(--text-2); font-size: var(--fs-body);
+}
 .error-actions { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
 .app:has(.home) .app-content { margin-top: calc(var(--topbar-h) * -1); }
 .app:has(.home) .home__stage { padding-top: var(--topbar-h); }
@@ -790,64 +645,6 @@
 }
 @keyframes brain-signal { from { stroke-dashoffset: 220; } to { stroke-dashoffset: 0; } }
 
-/* ── papyrus ───────────────────────────────────────────────────── */
-
-/* Dark works because of glow: light against a void. Light mode cannot have that
-   at all, so copying the dark treatment and dimming it produces a muddy smear —
-   which is what it was.
- *
- * So papyrus is built on the opposite principle: **ink on paper**. Crisp thin
- * strokes, solid dots, no bloom anywhere, and a warm ground it all sits on. The
- * reference is an illuminated diagram rather than a screen — which is also the
- * more Egyptian of the two, and lets the glyphs read as drawn rather than lit. */
-:root[data-theme="light"] .brain[data-state="idle"],
-:root[data-theme="light"] .brain[data-state="awaiting"] { --brain-hue: var(--gold-700); }
-:root[data-theme="light"] .brain[data-state="thinking"] { --brain-hue: var(--gold-600); }
-
-/* No glow anywhere. Every `drop-shadow` on a light ground is a grey halo. */
-:root[data-theme="light"] .brain__node,
-:root[data-theme="light"] .brain__node[data-hub="true"],
-:root[data-theme="light"] .brain__nucleus,
-:root[data-theme="light"] .brain__glyph path,
-:root[data-theme="light"] .brain__edge[data-live="true"] { filter: none; }
-
-/* Solid ink dots. On obsidian a node is a lit object; on papyrus it is a mark,
-   so it gets a fill and no halo. */
-:root[data-theme="light"] .brain__node {
-  fill: var(--gold-700); stroke: none;
-  opacity: .85;
-}
-:root[data-theme="light"] .brain__node[data-hub="true"] { fill: var(--text-1); opacity: 1; }
-
-/* Hairlines. Thicker strokes on paper turn a field of 340 nodes into a mesh. */
-:root[data-theme="light"] .brain__edge { stroke: var(--gold-700); stroke-width: .9; }
-:root[data-theme="light"] .brain__edge[data-live="true"] {
-  stroke: var(--text-1); stroke-width: 1.8;
-}
-
-/* The core, drawn rather than lit: a filled disc, a ring around it, and the
-   turning rings in a lighter ink so the middle still reads as the middle. */
-:root[data-theme="light"] .brain__nucleus { fill: var(--text-1); }
-:root[data-theme="light"] .brain__halo {
-  fill: color-mix(in oklab, var(--gold-400) 26%, transparent);
-  stroke: var(--gold-700); stroke-width: 1.4;
-}
-:root[data-theme="light"] .brain__ring { stroke: var(--gold-600); opacity: .5; }
-:root[data-theme="light"] .brain__ring[data-ring="1"] { opacity: .65; }
-:root[data-theme="light"] .brain__ring[data-ring="3"] { opacity: .7; }
-
-:root[data-theme="light"] .brain__glyph path { stroke: var(--text-1); stroke-width: 1.5; opacity: .9; }
-
-/* A warm ground rather than a bloom — the page tinting under the graph, which is
-   what paper does, instead of the graph emitting light, which paper cannot. */
-:root[data-theme="light"] .brain__wash {
-  background: radial-gradient(62% 80% at 50% 50%,
-    color-mix(in oklab, var(--gold-400) 20%, transparent) 0%,
-    color-mix(in oklab, var(--gold-300) 8%, transparent) 45%,
-    transparent 74%);
-  animation: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .brain__wash, .brain__edge[data-live="true"] { animation: none !important; }
   .brain__edge[data-live="true"] { stroke-dasharray: none; }
@@ -960,13 +757,9 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 
 /* ── setting something to watch (D-49) ─────────────────────────── */
 
-.tracker-add { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; margin-bottom: var(--sp-4); }
 /* `.clp-input` is width:100%, which made the select take a row to itself and
    broke the form into two. */
-.tracker-add select.clp-input { flex: 0 0 auto; width: auto; min-width: 190px; }
 /* The subject takes the room, because it is the part with something to say. */
-.tracker-add input[type='text'] { flex: 1; min-width: 220px; }
-.tracker-add input[type='datetime-local'] { flex: 0 0 auto; width: auto; min-width: 210px; }
 .tracker-add__error { flex-basis: 100%; margin: 0; }
 /* What a watch will and will not tell you, said where it is set up rather than
    discovered when the first one fires. */
@@ -978,10 +771,7 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
    its own line — otherwise it floats to the right margin opposite the title,
    which is where a button belongs and a form does not. */
 .jobs-head { flex-wrap: wrap; }
-.jobs-head > .automation-add { flex-basis: 100%; margin-top: var(--sp-3); }
 
-.automation-add { display: grid; grid-template-columns: minmax(160px, 220px) minmax(200px, 280px); gap: var(--sp-3) var(--sp-4); align-items: start; margin-bottom: var(--sp-4); max-width: 760px; }
-.automation-add__wide { grid-column: 1 / -1; }
 .automation-add__actions { grid-column: 1 / -1; display: flex; gap: var(--sp-3); }
 .automation-add__note { grid-column: 1 / -1; margin: 0; font-size: 11px; color: var(--text-3); max-width: 78ch; }
 @media (max-width: 720px) { .automation-add { grid-template-columns: 1fr; } }
@@ -1008,7 +798,6 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .palette__none { margin: 0; padding: var(--sp-3); font-size: 13px; color: var(--text-3); }
 .palette__error { margin: 0; padding: 0 var(--sp-3) var(--sp-3); }
 
-
 /* ── the greeting, in the topbar (D-49) ────────────────────────── */
 
 /* Home's header row was a heading, a clock and a button — about 90px of the one
@@ -1017,6 +806,16 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .topbar-greeting { display: inline-flex; align-items: baseline; gap: var(--sp-3); margin-left: var(--sp-4); }
 .topbar-greeting__word { font-size: 13px; color: var(--text-2); }
 .topbar-greeting__when { font-size: 12px; color: var(--text-3); }
+/* The same day in the calendar Egypt ran on. Quiet on purpose — it is the
+   third thing in the row and the least load-bearing, and a `title` carries the
+   part worth reading. Set in the data face so it reads as a reading. */
+.civil-day {
+  font-family: var(--font-data); font-size: 11px; letter-spacing: .04em;
+  color: var(--text-3); cursor: help;
+  border-bottom: 1px dotted color-mix(in oklab, var(--text-3) 45%, transparent);
+}
+.civil-day:hover { color: var(--accent-text); }
+@media (max-width: 900px) { .civil-day { display: none; } }
 @media (max-width: 720px) { .topbar-greeting { display: none; } }
 
 /* ── colour: gold, and the three stones (D-45 as amended) ──────── */
@@ -1046,17 +845,6 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .brain__node[data-hub="true"][data-tone="2"] { filter: drop-shadow(0 0 9px color-mix(in oklab, var(--faience-300) 80%, transparent)); }
 .brain__node[data-hub="true"][data-tone="3"] { filter: drop-shadow(0 0 9px color-mix(in oklab, var(--nile-300) 80%, transparent)); }
 .brain__node[data-hub="true"][data-tone="4"] { filter: drop-shadow(0 0 9px color-mix(in oklab, var(--terracotta-300) 80%, transparent)); }
-
-/* Papyrus: the same three stones, from the dark end of each ramp. On paper they
-   are pigments rather than lights. */
-:root[data-theme="light"] .brain__node[data-tone="0"] { fill: var(--gold-700); }
-:root[data-theme="light"] .brain__node[data-tone="1"] { fill: var(--gold-600); }
-:root[data-theme="light"] .brain__node[data-tone="2"] { fill: var(--faience-600); }
-:root[data-theme="light"] .brain__node[data-tone="3"] { fill: var(--nile-600); }
-:root[data-theme="light"] .brain__node[data-tone="4"] { fill: var(--terracotta-600); }
-:root[data-theme="light"] .brain__edge[data-tone="2"] { stroke: var(--faience-500); }
-:root[data-theme="light"] .brain__edge[data-tone="3"] { stroke: var(--nile-500); }
-:root[data-theme="light"] .brain__edge[data-tone="4"] { stroke: var(--terracotta-500); }
 
 /* ── the header, seen through ──────────────────────────────────── */
 
@@ -1116,36 +904,6 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
    and one line saying what the screen is for costs almost nothing and is the
    difference between a screen and a table.                                  */
 
-.view__head {
-  display: flex; align-items: flex-start; gap: var(--sp-4);
-  margin-block-end: var(--sp-2);
-}
-.view__title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 1.35rem;
-  font-weight: 400;
-  color: var(--text-1);
-}
-.view__lede {
-  margin: var(--sp-1) 0 0;
-  color: var(--text-2);
-  font-size: .9rem;
-  max-width: 62ch;
-  line-height: 1.55;
-}
-.view__head > :last-child:not(:first-child) { margin-inline-start: auto; flex: none; }
-
-/* ── Search ─────────────────────────────────────────────────────────────────
-   One box over every drawer (D-49). The filters narrow rather than switch:
-   nothing selected means everything, because someone who has just typed a word
-   should not have to already know which drawer the answer is in.            */
-
-.search { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
-.search__input { font-size: 1.05rem; }
-
-.search__kinds { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
-
 .clp-chip {
   border: 1px solid var(--border-2);
   background: transparent;
@@ -1164,82 +922,8 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 }
 .clp-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
-.search__clear { margin-inline-start: auto; }
-
 /* `.stack` sets spacing, not list styling — a <ul> using it keeps its markers. */
-.search__results,
-.watch-list,
 .digest-list { list-style: none; padding-inline-start: 0; }
-.search__results { gap: var(--sp-2); }
-.search__result { padding: var(--sp-3); }
-.search__result-head {
-  display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap;
-}
-.search__result-title { color: var(--text-1); font-weight: 500; text-decoration: none; }
-.search__result-title:hover { color: var(--accent-text); text-decoration: underline; }
-/* Honest about having nowhere to go: a dead link that looks live is worse. */
-.search__result-title--flat { color: var(--text-2); font-weight: 400; }
-.search__result-when { margin-inline-start: auto; color: var(--text-3); font-size: .8rem; }
-.search__result-snippet {
-  margin: var(--sp-1) 0 0;
-  color: var(--text-2);
-  font-size: .88rem;
-  line-height: 1.5;
-}
-
-/* ── Watches ────────────────────────────────────────────────────────────────
-   The screen exists to separate two silences: a watch that has looked forty
-   times and found nothing, and one that has been failing since Tuesday. Every
-   rule here serves that distinction.                                        */
-
-.watch-list { gap: var(--sp-3); }
-.watch { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
-/* A broken watch is the only thing on this screen that needs doing something
-   about, so it carries an edge the eye finds before it reads anything. */
-.watch--broken { border-inline-start: 3px solid var(--danger); }
-
-.watch__head { display: flex; gap: var(--sp-3); align-items: flex-start; }
-.watch__what { flex: 1; min-width: 0; }
-.watch__url {
-  color: var(--text-1);
-  font-family: var(--font-data);
-  font-size: .9rem;
-  word-break: break-all;
-}
-.watch__for { margin: var(--sp-1) 0 0; color: var(--text-2); font-size: .88rem; }
-
-.watch__facts { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin: 0; }
-.watch__facts div { display: flex; flex-direction: column; gap: 2px; }
-.watch__facts dt {
-  color: var(--text-3); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
-}
-.watch__facts dd { margin: 0; color: var(--text-1); font-size: .9rem; }
-
-.watch__error {
-  display: flex; gap: var(--sp-2); align-items: flex-start;
-  margin: 0; padding: var(--sp-2) var(--sp-3);
-  background: var(--surface-2); border-radius: var(--r-md);
-  color: var(--danger); font-size: .86rem;
-}
-.watch__error-icon { flex: none; display: inline-flex; }
-
-.watch__actions { display: flex; gap: var(--sp-2); }
-
-/* The boring checks are the point — a row of quiet marks is the evidence that
-   silence means "nothing happened" rather than "nothing ran". */
-.watch__history { display: flex; flex-direction: column; gap: var(--sp-3); }
-.watch__ticks { display: flex; gap: 3px; flex-wrap: wrap; }
-.watch__tick { width: 6px; height: 16px; border-radius: 2px; background: var(--surface-3); }
-.watch__tick--fired { background: var(--accent); }
-.watch__tick--failed { background: var(--danger); }
-
-.watch__events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.watch__event { display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap; font-size: .86rem; }
-.watch__event-when { color: var(--text-3); }
-.watch__event-detail { color: var(--text-2); }
-.watch__event--quiet { color: var(--text-3); font-style: italic; }
-.watch__history-empty { margin: 0; color: var(--text-3); font-size: .86rem; }
-
 /* ── The digest archive ─────────────────────────────────────────────────────
    A quiet morning is most mornings, and it is evidence rather than absence —
    so it is drawn as a real row, dimmed, not hidden.                         */
@@ -1383,39 +1067,6 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .onboarding__go:hover { text-decoration: underline; }
 .onboarding__note { margin: 0; color: var(--text-3); font-size: .7rem; line-height: 1.45; }
 
-/* ── The baton ──────────────────────────────────────────────────────────────
-   Who is holding it. The evaluator→planner→coder→tester handoff is the most
-   interesting thing she does and used to render as the word "running".      */
-
-.baton {
-  list-style: none; margin: 0 0 var(--sp-3); padding: 0;
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1);
-}
-.baton__step {
-  display: flex; align-items: center; gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--border-1);
-  border-radius: var(--r-full);
-  font-size: .78rem;
-  color: var(--text-3);
-}
-/* The connector, so it reads as a sequence rather than as a row of tags. */
-.baton__step + .baton__step::before {
-  content: ''; width: var(--sp-3); height: 1px; background: var(--border-2);
-  margin-inline-start: calc(var(--sp-2) * -1 - var(--sp-1));
-  margin-inline-end: var(--sp-1);
-}
-.baton__step[data-state='done'] { color: var(--text-2); border-color: var(--border-2); }
-.baton__step[data-state='done'] .baton__mark { color: var(--ok); }
-.baton__step[data-state='failed'] { color: var(--danger); border-color: var(--danger); }
-.baton__step[data-state='running'] {
-  color: var(--accent-text);
-  border-color: var(--border-gold);
-  background: var(--gold-wash);
-}
-.baton__step[data-state='running'] .baton__mark { animation: clp-shimmer var(--dur-4) infinite; }
-.baton__mark { font-size: .7rem; line-height: 1; }
-
 /* An empty state with something to press. The copy was already an invitation;
    what was missing was the thing that accepts it. */
 .clp-empty__action { margin-block-start: var(--sp-3); }
@@ -1479,26 +1130,34 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
    it to the operating system — a viewer per format would be a lot of code and
    a lot of places for file content to reach a live page.                    */
 
-.artifact-list { gap: var(--sp-2); list-style: none; padding-inline-start: 0; }
+.artifact-list { gap: var(--sp-2); list-style: none; padding-inline-start: 0; margin: 0; }
+/* One row, one border (owner report, round 3): the file opens from the wide
+   part, and its source, pin and remove sit in line at the right. */
 .artifact {
-  display: flex; align-items: flex-start; gap: var(--sp-3);
-  width: 100%; padding: var(--sp-3); text-align: left;
-  border: 1px solid var(--border-1); cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+  display: flex; align-items: center; gap: var(--sp-3); flex: 1 1 auto; min-width: 0;
+  padding: var(--sp-3) var(--sp-2) var(--sp-3) var(--sp-4); text-align: left;
+  background: transparent; border: 0; border-radius: var(--r-lg) 0 0 var(--r-lg); color: inherit; cursor: pointer;
 }
-.artifact:hover:not(:disabled) { border-color: var(--border-gold); background: var(--hover-wash); }
-.artifact:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.artifact:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .artifact:disabled { opacity: .6; cursor: progress; }
 
-.artifact__mark { flex: none; color: var(--accent); font-size: 1.05rem; line-height: 1.35; }
+.artifact__mark { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-md); background: var(--surface-2); color: var(--accent); font-size: 1rem; }
 .artifact__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .artifact__name {
   color: var(--text-1); font-size: .94rem;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .artifact__facts { color: var(--text-3); font-size: .76rem; }
-.artifact__path { color: var(--text-3); font-size: .72rem; opacity: .8; }
-.artifact__source { flex: none; color: var(--text-3); font-size: .64rem; }
+/* No opacity here (ledger #228). `--text-3` was *raised* in both themes
+   precisely so the muted tone clears the 4.5 floor — a path carries
+   information — and multiplying it by .8 put it straight back underneath.
+   An opacity on top of a colour chosen to just pass is a contrast bug with
+   an extra step. */
+.artifact__path { color: var(--text-3); font-size: .72rem; }
+.artifact__source {
+  flex: none; align-self: center; padding: 2px 8px; border-radius: 999px; background: var(--surface-2);
+  color: var(--text-3); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+}
 
 /* ── Per-job control ────────────────────────────────────────────────────────
    Pausing used to be all-or-nothing, and the schedules were constants in the
@@ -1529,38 +1188,6 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 }
 .jobs-row__schedule-edit .clp-input { min-width: 8rem; }
 .clp-input--sm { height: 30px; font-size: .82rem; }
-
-/* ── Activity ───────────────────────────────────────────────────────────────
-   Was "Tasks", which listed the one thing that ever became a task. Now it is
-   the record: what ran, which model, what it cost.                          */
-
-.act-list { gap: var(--sp-2); list-style: none; padding-inline-start: 0; }
-.act { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-1); }
-.act--running { border-inline-start: 2px solid var(--accent); }
-.act--failed { border-inline-start: 2px solid var(--danger); }
-
-.act__head { display: flex; gap: var(--sp-2); align-items: baseline; }
-.act__label { flex: 1; min-width: 0; color: var(--text-1); font-size: .92rem; }
-.act__when { color: var(--text-3); font-size: .76rem; }
-.act__step { margin: 0; color: var(--accent-text); font-size: .82rem; }
-.act__detail { margin: 0; color: var(--text-2); font-size: .82rem; }
-
-.act__receipt {
-  align-self: flex-start; border: 0; background: none; padding: 0; cursor: pointer;
-  color: var(--text-3); font-size: .74rem; text-align: left;
-}
-.act__receipt:hover { color: var(--accent-text); }
-
-.act__why {
-  margin: var(--sp-1) 0 0; padding: var(--sp-2);
-  background: var(--surface-2); border-radius: var(--r-sm);
-  display: flex; flex-direction: column; gap: var(--sp-1);
-}
-.act__why div { display: flex; gap: var(--sp-2); }
-.act__why dt { flex: none; width: 8rem; color: var(--text-3); font-size: .74rem; }
-.act__why dd { margin: 0; color: var(--text-2); font-size: .78rem; }
-
-.act-queue { margin-block-end: var(--sp-4); }
 
 /* ---- Home as mission control (D-53) ---------------------------------------
 
@@ -1624,18 +1251,15 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .home__run-step { font-size: 11px; color: var(--text-3); max-width: 30ch; }
 .home__run-stop { margin-top: 2px; }
 
-/* ---- the journal (D-50) --------------------------------------------------- */
-.journal { margin-top: var(--sp-2); }
-/* Built like `.act__receipt`, the control directly above it — there is no
-   global button reset in this tree, so a control that omits one renders as a
-   default bordered button beside a text one. They sit on the same card. */
+/* ---- what an automation said, run by run (D-64) --------------------------- */
+/* There is no global button reset in this tree, so a control that omits one
+   renders as a default bordered button beside a text one. */
 .journal__toggle {
   align-self: flex-start; border: 0; background: none; padding: 0; cursor: pointer;
   color: var(--text-3); font-size: .74rem; text-align: left;
 }
 .journal__toggle:hover { color: var(--accent-text); }
 .journal__toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.journal__body { margin-top: var(--sp-2); }
 .journal__note { font-size: 12px; color: var(--text-3); }
 /* Scrolls inside itself. A run that reported four hundred steps must not make
    the page it is on four hundred steps long. */
@@ -1672,30 +1296,12 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .settings-row .clp-num { flex: none; color: var(--text-1); }
 .settings-note { font-size: 12px; color: var(--text-3); line-height: 1.5; margin-top: var(--sp-2); }
 
-/* Undo, above the activity list. Present only when something can be undone,
-   so it never occupies the top of a screen with nothing to offer. */
-.act-reversible {
-  display: flex; flex-direction: column; gap: var(--sp-1);
-  padding: var(--sp-3); border-radius: var(--r-md);
-  border: 1px solid var(--border-2); border-left: 2px solid var(--accent);
-  background: var(--surface-1);
-}
-.act-reversible__title { color: var(--text-3); }
-
-/* A note to a running task. Sits under the step line, at caption weight —
-   this is a correction, not the main event. */
-.act-steer { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); flex-wrap: wrap; }
-.act-steer .clp-input { flex: 1 1 220px; min-width: 0; font-size: 12px; }
-.act-steer__sent { font-size: 11px; color: var(--ok); }
-
 /* Endpoints, under the tool list. Same idiom as a tool row without pretending
    to be one — a tool is code she runs, an endpoint is an address she calls. */
 .endpoints { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-5); }
-.endpoints__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-.endpoints__head .clp-caps { color: var(--text-3); }
-.endpoints__form { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
-.endpoints__form .clp-input { flex: 1 1 160px; min-width: 0; }
-.endpoints__none { font-size: 12px; color: var(--text-3); line-height: 1.5; max-width: 62ch; }
+/* Writing a skill (D-72). The body takes the whole row on its own line: a
+   playbook is a document, and a twelve-row textarea sharing a flex line with a
+   name field is a document you cannot read while writing it. */
 
 /* Renaming a conversation in place. Matches the title it replaces so the row
    does not jump when the input appears. */
@@ -1706,12 +1312,17 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 
 /* A Library row is an open button plus a remove button, so the row itself is
    the flex container — the card can no longer be the whole row. */
-.artifact-row { display: flex; align-items: stretch; gap: var(--sp-2); }
-.artifact-row > .artifact { flex: 1 1 auto; min-width: 0; }
-.artifact__remove { flex: none; align-self: center; padding: 0 var(--sp-2); }
+.artifact-row {
+  display: flex; align-items: center; gap: var(--sp-1);
+  background: var(--surface); border: 1px solid var(--border-1); border-radius: var(--r-lg);
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.artifact-row:hover { border-color: var(--border-gold); background: var(--hover-wash); }
+.artifact__acts { flex: none; display: flex; align-items: center; gap: 2px; padding-right: var(--sp-3); }
+.artifact__remove { flex: none; }
 /* Armed: it says "Remove?" and needs the width for the word. Colour is never
    the only channel — the label changes too (D-19 §4). */
-.artifact__remove.is-armed { color: var(--danger); font-size: 12px; }
+.artifact__remove.is-armed { width: auto; padding: 0 var(--sp-2); color: var(--danger); font-size: 12px; }
 /* On a phone the card is narrow, and "WORKSPACE" took a third of it. */
 @media (max-width: 600px) { .artifact__source { display: none; } }
 @media (pointer: coarse) { .artifact__remove { min-width: 32px; min-height: 32px; } }
@@ -1723,4 +1334,783 @@ button.home__now:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   display: block; margin-top: 2px; max-width: 44ch;
   font-size: 11px; color: var(--text-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* A one-off that has happened. No control, because there is nothing left to
+   do to it — and a Resume that silently does nothing was the bug (D-62). */
+
+/* Check one link now. Quiet by default — this is a row-level affordance, not
+   an action the page is about (D-62). */
+/* Never colour alone: the words say it too (D-19 §4). */
+.link-dead { font-size: 11px; color: var(--danger); }
+
+/* Keep a conversation as a document (D-62), and branch off one (D-72). Both
+   are menu items now: `.chat-list__keep` was two glyph buttons — ↓ and ⑂ —
+   whose meaning lived only in a `title` attribute, in a 260px column that also
+   had to hold the conversation's name. */
+
+/* A tracker that is held. The word carries it — colour is never the only
+   channel (D-19 §4, D-64). */
+.tracker-held { font-size: 11px; color: var(--text-3); }
+
+/* Having her write a tool again. Under the field editors, because revising
+   what it says it does comes before replacing what it does (D-68). */
+.tool-rewrite {
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  margin-top: var(--sp-4); padding-top: var(--sp-4);
+  border-top: 1px solid var(--border-2);
+}
+
+/* "Less of this" on a morning item. Quiet, at the end of the line — the item
+   is the subject; this is a correction to it (D-72). */
+.digest__less {
+  border: 0; background: none; padding: 0 var(--sp-2); cursor: pointer;
+  font-size: 11px; color: var(--text-3);
+}
+.digest__less:hover:not(:disabled) { color: var(--accent-text); }
+.digest__less:disabled { color: var(--ok); cursor: default; }
+.digest__less:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* A shortlist she came back with (D-72).
+   Deliberately not a cartouche. A cartouche is a permission gate — one exact
+   payload, Approve and Deny at equal weight (D-11) — and dressing a preference
+   in that frame would teach the owner to read the most important object in the
+   product as a menu. So: a plain card, options in a row, and "none of these"
+   sitting with them rather than styled as a refusal. */
+.shortlist { display: flex; flex-direction: column; gap: var(--sp-3); }
+.shortlist__question { margin: 0; font-size: var(--fs-h4); }
+.shortlist__options {
+  display: grid; gap: var(--sp-3);
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+.shortlist__option {
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  padding: var(--sp-3); border: 1px solid var(--border-1); border-radius: var(--r-lg);
+}
+.shortlist__label { font-weight: var(--fw-semi); }
+/* Facts, not sentences. Name left, value right, so three options can be read
+   down the columns rather than across the prose. */
+.shortlist__facts { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.shortlist__fact { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.shortlist__fact dt { color: var(--text-3); font-size: var(--fs-caption); }
+.shortlist__fact dd { margin: 0; }
+.shortlist__link { color: var(--text-3); font-size: var(--fs-caption); word-break: break-all; }
+
+/* The owner's own list (ledger #132), on the shared `.row` layout.
+   Deliberately plain: one row per thing, the ordering already decided so
+   nothing has to be dragged. A personal list that needs arranging is a list
+   that gets arranged instead of done.
+   The add form that used to live above it — three full-width inputs and a
+   button, occupying more height than the tasks — is the creation manager now. */
+.clp-input--sm { flex: 0 0 auto; }
+
+.todo-row[data-status='done'] .row__title,
+.todo-row[data-status='dropped'] .row__title { text-decoration: line-through; color: var(--text-3); }
+
+/* The priority is carried by a rail rather than a badge: it has to be readable
+   down the left edge at a glance, and colour is never the only channel — the
+   word sits on the row as a chip as well (D-19 §4). */
+.todo-row { border-left: 2px solid transparent; padding-left: var(--sp-3); }
+.todo-row[data-priority='must']   { border-left-color: var(--accent); }
+.todo-row[data-priority='should'] { border-left-color: var(--border-1); }
+.todo-row[data-priority='could']  { border-left-color: transparent; }
+
+.todo__check {
+  flex: none; width: 20px; height: 20px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-1); background: transparent; cursor: pointer;
+  color: var(--accent); font-size: 12px; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+}
+.todo__check:hover { border-color: var(--accent); }
+
+/* Passages coming back (ledger #117). Set as quotations rather than rows: the
+   point is to re-read the words, so they get the width and the weight, and the
+   controls sit under them at caption size. */
+.resurfaced { display: flex; flex-direction: column; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+.resurfaced__item {
+  margin: 0; padding: var(--sp-3) var(--sp-4);
+  border-left: 2px solid var(--accent); background: var(--surface);
+  display: flex; flex-direction: column; gap: var(--sp-2);
+}
+.resurfaced__text { margin: 0; color: var(--text-1); }
+.resurfaced__note { margin: 0; font-size: 13px; color: var(--text-2); }
+.resurfaced__actions { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+.resurfaced__from { flex: 1 1 auto; font-size: 11px; color: var(--text-3); }
+
+/* A question a run stopped to ask (ledger #128). The plainest thing on the
+   approvals screen on purpose: an approval is a cartouche because it is
+   permission, a shortlist is a card because it is a choice, and this is
+   neither. Dressing all three alike would make them read alike. */
+/* .clp-card carries no padding of its own; the label sat on the border (owner report, round 3). */
+.question { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5) var(--sp-6); }
+.question__text { margin: 0; font-size: var(--fs-body-lg); color: var(--text-1); }
+.question__suggestions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.question__form { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+.question__form .clp-input { flex: 1 1 16rem; min-width: 0; }
+
+/* How today went (ledger #147). Five numbers and nothing else: a check-in that
+   takes thirty seconds is one you skip on the days worth recording. */
+.home__today-streak { margin: var(--sp-2) 0 0; font-size: 13px; color: var(--text-3); }
+.home__today-scale { display: flex; gap: var(--sp-2); }
+.home__today-n {
+  width: 34px; height: 34px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-1); background: transparent;
+  color: var(--text-2); cursor: pointer; font-family: var(--font-data);
+}
+.home__today-n:hover { border-color: var(--accent); color: var(--text-1); }
+
+/* Tables in chat (ledger #127). The wrapper scrolls, never the page: a wide
+   comparison must not make the whole conversation slide sideways. */
+.md__table-wrap { overflow-x: auto; margin: var(--sp-3) 0; }
+.md__table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.md__table th, .md__table td {
+  border: 1px solid var(--border-2); padding: 5px 9px; text-align: left; vertical-align: top;
+}
+.md__table th { background: var(--surface-2); font-weight: var(--fw-semi); color: var(--text-1); }
+.md__table td { color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* A plan, before the time is spent (ledger #123). The steps are inputs rather
+   than text because editing is the whole difference between this and a
+   confirmation dialog. */
+.plan { display: flex; flex-direction: column; gap: var(--sp-3); }
+.plan__goal { margin: 0; font-size: var(--fs-body-lg); color: var(--text-1); }
+.plan__steps { margin: 0; padding-left: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
+.plan__step { display: flex; gap: var(--sp-2); align-items: center; }
+.plan__step .clp-input { flex: 1 1 auto; min-width: 0; }
+.plan__actions { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+.plan__warn { font-size: 12px; color: var(--danger); }
+
+/* ══ the row vocabulary ═══════════════════════════════════════════════════
+ *
+ * One layout for every list in the product, because there were seven and no
+ * two agreed. A row is: an optional lead control, a body that shrinks, some
+ * chips that drop away when there is no room, and the actions.
+ *
+ * `min-width: 0` on the body is the load-bearing line. A flex child's default
+ * minimum is its content, so without it the title refuses to shrink, pushes the
+ * actions off the end, and `text-overflow: ellipsis` never fires — which is why
+ * "truncation is broken" is nearly always this one property.
+ */
+
+.rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rows > * + * { border-top: 1px solid var(--border-1); }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-2);
+  min-height: 48px;
+  transition: background var(--dur-1) var(--ease-out);
+}
+.row:hover { background: var(--hover-wash); }
+.row__lead { flex: none; display: inline-flex; align-items: center; }
+.row__main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row__title { font-size: 14px; color: var(--text-1); font-weight: var(--fw-med); }
+.row__sub { font-size: 12px; color: var(--text-3); }
+.row__meta { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
+.row__acts { flex: none; display: flex; align-items: center; gap: 2px; }
+
+/* A row whose body is the way in. Looks like text, behaves like a link. */
+.row__open {
+  background: none; border: 0; padding: 0; margin: 0; text-align: left;
+  cursor: pointer; color: inherit; font: inherit; min-width: 0; width: 100%;
+}
+.row__open:hover .row__title { color: var(--accent-text); }
+
+/* Truncation, everywhere. */
+.clip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ── chips ────────────────────────────────────────────────────────────── */
+
+.row-meta {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px var(--sp-2); border-radius: var(--r-full);
+  background: var(--field-bg); border: 1px solid var(--border-1);
+  font-size: 11px; line-height: 1.5; color: var(--text-2); white-space: nowrap;
+}
+.row-meta--quiet { background: none; border-color: transparent; color: var(--text-3); padding-inline: 0; }
+.row-meta--ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.row-meta--warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.row-meta--danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+
+/* ── icon actions ─────────────────────────────────────────────────────── */
+
+/* Always visible, never dimmed. An action that appears on hover is an action
+   nobody finds and nobody on a touch screen can reach at all; the quiet stroke
+   is what keeps it from competing, and it is a tone that meets contrast. */
+.row-act { color: var(--text-3); }
+.row-act:hover:not(:disabled) { color: var(--text-1); background: var(--hover-wash); }
+.row-act.is-on { color: var(--accent-text); }
+.row-act.is-danger:hover:not(:disabled) { color: var(--danger); }
+
+.row-menu { flex: none; }
+/* Opens upward when the row is near the foot of the window. */
+.clp-menu__panel.is-up { top: auto; bottom: calc(100% + 6px); }
+.clp-menu__item.is-active { background: var(--hover-wash); }
+.clp-menu__item:disabled { opacity: .45; pointer-events: none; }
+.clp-menu__item span { white-space: nowrap; }
+
+/* ── tooltips that hold a sentence ────────────────────────────────────── */
+
+/* The system's bubble is `white-space: nowrap`, which is right for a verb and
+   useless for the paragraphs being moved off these screens. */
+.clp-tip--wide .clp-tip__bubble {
+  white-space: normal;
+  width: max-content;
+  max-width: 34ch;
+  text-align: left;
+  font-weight: var(--fw-reg);
+  line-height: 1.5;
+}
+.info-tip { vertical-align: middle; }
+.info-tip__btn { color: var(--text-3); }
+.info-tip__btn:hover, .info-tip.is-open .info-tip__btn { color: var(--accent-text); }
+/* Click-to-pin, so it works where there is no hover at all. */
+.info-tip.is-open .clp-tip__bubble { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+
+/* ── the page header ──────────────────────────────────────────────────── */
+
+/* Title, the explanation behind an ⓘ, and the one thing this page creates.
+   It replaces the two-paragraph preamble every screen used to open with. */
+.page-head {
+  display: flex; align-items: center; gap: var(--sp-3);
+  margin-bottom: var(--sp-4); min-height: 32px;
+}
+.page-head__title { font-size: 17px; font-weight: var(--fw-semi); color: var(--text-1); }
+.page-head__spacer { flex: 1 1 auto; }
+.page-head__tools { display: flex; align-items: center; gap: var(--sp-2); }
+
+/* Filters sit under the header, never above it. */
+.page-filters { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
+
+@media (max-width: 760px) {
+  /* Chips are the first thing to go: the title and the actions are the row. */
+  .row__meta { display: none; }
+}
+
+/* ══ the creation manager ═════════════════════════════════════════════════
+ *
+ * One modal for making anything, so no page has to reserve a third of its
+ * height for a form used once a day. Rail on the left answers "what can I
+ * make?"; one form at a time on the right.
+ *
+ * Sized in `min()` against the viewport rather than fixed, because the rail is
+ * a list that grows and a 652px-tall dialog on a 768px panel leaves no room for
+ * the scrim to read as a scrim.
+ */
+
+.cm {
+  display: flex;
+  width: min(880px, calc(100vw - var(--sp-6)));
+  height: min(680px, calc(100vh - var(--sp-7)));
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: clp-rise var(--dur-3) var(--ease-out);
+}
+
+.cm-rail {
+  width: 196px; flex: none;
+  background: var(--bg-sunken);
+  border-right: 1px solid var(--border-1);
+  padding: var(--sp-3) var(--sp-2);
+  overflow-y: auto; scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.cm-rail__head { padding: var(--sp-1) var(--sp-3) var(--sp-2); color: var(--text-3); font-size: 11px; }
+.cm-rail__group { padding: var(--sp-3) var(--sp-3) var(--sp-1); color: var(--text-2); font-size: 11px; }
+.cm-rail__item {
+  display: flex; align-items: center; gap: var(--sp-2);
+  width: 100%; height: 32px; padding: 0 var(--sp-3);
+  border: 0; border-radius: var(--r-sm); background: none; cursor: pointer;
+  color: var(--text-2); font: var(--fw-med) 13px var(--font-ui); text-align: left;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.cm-rail__item svg { color: var(--text-3); flex: none; }
+.cm-rail__item:hover { background: var(--hover-wash); color: var(--text-1); }
+.cm-rail__item.is-on { background: var(--gold-wash); color: var(--text-1); }
+.cm-rail__item.is-on svg { color: var(--accent-text); }
+
+.cm-pane { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.cm-head {
+  display: flex; align-items: flex-start; gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-5) var(--sp-3);
+  border-bottom: 1px solid var(--border-1);
+}
+.cm-head__what { flex: 1 1 auto; min-width: 0; }
+.cm-head__title { display: block; font-size: 16px; font-weight: var(--fw-semi); color: var(--text-1); }
+.cm-head__hint { display: block; margin-top: 2px; font-size: 12px; color: var(--text-3); }
+
+.cm-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: var(--sp-5); }
+
+/* Two columns, so a priority and a date are one line rather than two. */
+.cm-fields { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.cm-field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 100%; min-width: 0; }
+.cm-field--half { flex: 1 1 calc(50% - var(--sp-4)); }
+.cm-field .clp-input { width: 100%; }
+.cm-field textarea.clp-input { resize: vertical; }
+
+.cm-foot {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5);
+  border-top: 1px solid var(--border-1); background: var(--bg-sunken);
+}
+.cm-foot__spacer { flex: 1 1 auto; }
+.cm-foot__again { font-size: 13px; color: var(--text-2); }
+.cm-made { margin-bottom: var(--sp-4); }
+
+/* ── the free-text tab ────────────────────────────────────────────────── */
+
+.cm-prompt { display: flex; flex-direction: column; gap: var(--sp-4); align-items: flex-start; }
+.cm-prompt > .clp-field { width: 100%; }
+.cm-prompt__head { color: var(--text-3); font-size: 11px; }
+.cm-prop { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: var(--sp-2); }
+.cm-prop__row {
+  display: flex; align-items: flex-start; gap: var(--sp-2);
+  padding: var(--sp-2); border: 1px solid var(--border-1); border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.cm-prop__row.is-blocked { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.cm-prop__kind { flex: none; width: 108px; }
+.cm-prop__body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cm-prop__body .clp-input { width: 100%; }
+.cm-prop__why { font-size: 11px; color: var(--text-3); line-height: 1.45; }
+.cm-prop__warn { color: var(--warn); }
+
+/* The prompt tab has no fixed footer of its own — its actions live at the end
+   of a list that scrolls — so they stick to the bottom of the scroll area
+   instead. Without this, "Make 5 things" sat below the fold on the one screen
+   whose entire job is to end in that button. */
+.cm-prompt .cm-foot {
+  position: sticky; bottom: calc(var(--sp-5) * -1);
+  width: 100%; justify-content: flex-end;
+  margin: 0 calc(var(--sp-5) * -1) calc(var(--sp-5) * -1);
+  padding: var(--sp-3) var(--sp-5);
+  width: calc(100% + var(--sp-5) * 2);
+  background: color-mix(in srgb, var(--bg-sunken) 94%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+@media (max-width: 760px) {
+  /* The rail is the first thing to go: on a phone you arrive knowing what you
+     came to make, and the header still says which form you are on. */
+  .cm-rail { display: none; }
+  .cm { height: min(640px, calc(100vh - var(--sp-6))); }
+  .cm-field--half { flex: 1 1 100%; }
+}
+.seg-count { color: var(--text-3); font-size: 11px; }
+.clp-tab.is-active .seg-count { color: var(--accent-text); }
+
+/* ══ tools, skills, endpoints ═════════════════════════════════════════════
+ *
+ * Three sections answering one question — what have I taught Cleo to reach?
+ * They each used to carry an inline form that expanded in place and pushed the
+ * list it belonged to off the screen.
+ */
+
+.tool-sec { margin-top: var(--sp-6); }
+.tool-sec__head {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding-bottom: var(--sp-2); margin-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--border-1);
+}
+.tool-sec__title { font-size: 15px; font-weight: var(--fw-semi); color: var(--text-1); margin: 0; }
+.tool-sec__spacer { flex: 1 1 auto; }
+.tool-sec__none { font-size: 13px; color: var(--text-3); margin: 0; padding: var(--sp-3) var(--sp-2); }
+
+.skill-edit {
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  padding: var(--sp-4); margin-bottom: var(--sp-3);
+  border: 1px solid var(--border-2); border-radius: var(--r-md); background: var(--surface-2);
+}
+.skill-edit .clp-field { display: flex; flex-direction: column; gap: 6px; }
+.skill-edit .clp-input { width: 100%; }
+.skill-edit__foot { display: flex; align-items: center; gap: var(--sp-2); }
+.skill-edit__spacer { flex: 1 1 auto; }
+
+/* Try it before committing to it (D-62, D-68). Sits under the fields, quiet,
+   and says what it saw in a sentence rather than a status code. */
+.cm-probe {
+  display: flex; align-items: baseline; gap: var(--sp-3);
+  margin-top: var(--sp-4); padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-1); flex-wrap: wrap;
+}
+.cm-probe__said { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; flex: 1 1 20ch; }
+
+/* Restored after the dead-CSS cull took it with its neighbours: it is still
+   on the page. */
+.skill-edit__body { font-family: var(--font-data); font-size: 12.5px; line-height: 1.6; resize: vertical; }
+
+/* A tooltip on a control at the right-hand end of a row is centred on a button
+   that is itself against the edge, so half the bubble lands off-screen. The
+   ones in a row's action strip anchor to their right edge instead. */
+.row__acts .clp-tip__bubble,
+.row-menu .clp-tip__bubble,
+.page-head__tools .clp-tip__bubble,
+.tool-sec__head .clp-tip__bubble,
+.jobs-head .clp-tip__bubble,
+.clp-topbar .clp-tip__bubble {
+  left: auto; right: 0; transform: translate(0, 4px);
+}
+.row__acts .clp-tip:hover .clp-tip__bubble,
+.row__acts .clp-tip:focus-within .clp-tip__bubble,
+.row-menu .clp-tip:hover .clp-tip__bubble,
+.row-menu .clp-tip:focus-within .clp-tip__bubble,
+.page-head__tools .clp-tip:hover .clp-tip__bubble,
+.page-head__tools .clp-tip:focus-within .clp-tip__bubble,
+.tool-sec__head .clp-tip:hover .clp-tip__bubble,
+.tool-sec__head .clp-tip:focus-within .clp-tip__bubble,
+.jobs-head .clp-tip:hover .clp-tip__bubble,
+.jobs-head .clp-tip:focus-within .clp-tip__bubble,
+.clp-topbar .clp-tip:hover .clp-tip__bubble,
+.clp-topbar .clp-tip:focus-within .clp-tip__bubble { transform: translate(0, 0); }
+
+/* A pinned conversation, marked on the row rather than by a control.
+   The gold edge says the same thing a "Pinned" button said, in none of the
+   width — which is what let the pin move into `⋯` on a 260px column. */
+.chat-list__item { border-left: 2px solid transparent; }
+.chat-list__item.is-pinned { border-left-color: var(--accent); }
+
+/* The `⋯` fades in on the row you are pointing at, and is always there for a
+   keyboard or a touch screen.
+   `visibility` rather than `display`: the button keeps its box, so a row does
+   not reflow under the cursor as you move down the list. And it stays visible
+   whenever it has focus or its menu is open — a control that vanished the
+   moment you tabbed to it would be unreachable by keyboard. */
+.chat-list__item .row-menu .row-act {
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.chat-list__item:hover .row-menu .row-act,
+.chat-list__item:focus-within .row-menu .row-act,
+.chat-list__item .row-menu .row-act[aria-expanded='true'] { opacity: 1; }
+/* Touch has no hover at all, so there it is simply always on. */
+@media (hover: none) {
+  .chat-list__item .row-menu .row-act { opacity: 1; }
+}
+
+/* One lane under an answer: the receipt on the left, the actions on the right.
+   It was two rows — a meta line, then a full-width text button for read-aloud,
+   which is used occasionally and was the loudest thing under every reply. */
+.chat-foot {
+  display: flex; align-items: center; gap: var(--sp-2);
+  margin-top: var(--sp-2); min-height: 28px;
+}
+.chat-foot__spacer { flex: 1 1 auto; }
+.chat-foot .chat-meta { margin: 0; }
+
+/* ══ the tag picker ═══════════════════════════════════════════════════════
+ *
+ * Tags used to be a comma-separated string in a text box. You could not see
+ * what you had, could not remove one without editing a sentence, and could not
+ * see which tags already existed — so the same idea got filed under three
+ * spellings and the filter that was the point stopped working.
+ */
+
+.tagpick { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.tagpick__box {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  min-height: 38px; padding: 6px 8px;
+  background: var(--field-bg); border: 1px solid var(--border-2); border-radius: var(--r-sm);
+  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.tagpick__box:focus-within { border-color: var(--border-gold); box-shadow: var(--glow-gold); }
+.tagpick__chip { display: inline-flex; align-items: center; gap: 4px; }
+.tagpick__chip .clp-tag__x {
+  display: inline-flex; align-items: center; border: 0; background: none;
+  padding: 0; cursor: pointer; color: inherit; opacity: .65;
+}
+.tagpick__chip .clp-tag__x:hover { opacity: 1; }
+.tagpick__input {
+  flex: 1 1 8ch; min-width: 8ch;
+  border: 0; background: none; outline: none;
+  color: var(--text-1); font: var(--fw-reg) 13px var(--font-ui);
+}
+
+.tagpick__list {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 60;
+  list-style: none; margin: 0; padding: 4px;
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  border-radius: var(--r-md); box-shadow: var(--shadow-lg);
+  max-height: 12rem; overflow-y: auto; scrollbar-width: thin;
+}
+.tagpick__opt {
+  display: block; width: 100%; text-align: left;
+  padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: none;
+  color: var(--text-2); font-size: 13px; cursor: pointer;
+}
+.tagpick__opt:hover, .tagpick__opt.is-active { background: var(--hover-wash); color: var(--text-1); }
+.link-tag-form { display: flex; flex-direction: column; gap: var(--sp-2); width: 100%; padding: var(--sp-2) 0; }
+.link-tag-form__acts { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+
+/* ══ settings: the rail, and the local service ════════════════════════════ */
+
+/* Two columns of destinations rather than one long list: twenty checkboxes in a
+   single column is a scroll for a decision that should be a glance. */
+.rail-prefs {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-3);
+}
+.rail-prefs__row { font-size: 13px; }
+.rail-prefs__icon { display: inline-flex; color: var(--text-3); }
+.clp-check input:disabled + .clp-check__box { opacity: .45; }
+
+/* A service, as a state you can act on rather than a status word. */
+.svc { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
+.svc__dot {
+  flex: none; width: 9px; height: 9px; border-radius: var(--r-full);
+  background: var(--text-3); box-shadow: none;
+  transition: background var(--dur-2) var(--ease-out);
+}
+.svc__dot.is-up { background: var(--ok); }
+.svc__body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.svc__what { font-size: 14px; color: var(--text-1); }
+.svc__where { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── D-77: the marks the app wears ─────────────────────────────────────────
+   Ornament only. Nothing here is a control, nothing here carries information
+   that is not also in text beside it, and every colour is a token. */
+
+/* Her name on the gate, and the transliteration under it. */
+.her-name { color: var(--accent-text); display: block; }
+.gate__read {
+  font-size: 11px; letter-spacing: .16em; color: var(--text-3);
+  cursor: help; text-transform: none;
+}
+.gate__read:hover { color: var(--text-2); }
+
+/* One of the twelve signs, standing over an empty screen. Inherits the tone of
+   `.clp-empty__icon`, so it is gold there and neutral wherever else it lands. */
+.glyph-mark { display: block; cursor: help; }
+
+/* The khekher frieze: the row of bound reeds a decorated wall ends with. */
+.frieze { display: block; width: 100%; height: 26px; color: var(--accent-text); opacity: .5; }
+
+/* Numerals: an ornament on a number, never instead of one. */
+.numerals { display: inline-block; vertical-align: -.15em; color: var(--text-3); }
+
+/* The signs — the folded panel at the foot of Settings that explains the rest. */
+.signs__open { cursor: pointer; font-size: 13px; font-weight: var(--fw-semi); color: var(--text-1); }
+.signs[open] .signs__open { margin-bottom: var(--sp-4); }
+.signs__name { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); text-align: center; margin: var(--sp-5) 0; }
+.signs__name .settings-block__note { max-width: 60ch; }
+.signs__read { font-size: 12px; letter-spacing: .18em; color: var(--text-3); margin: 0; }
+.signs__today { margin-bottom: var(--sp-5); }
+.signs__today h4 { color: var(--text-3); margin: 0 0 var(--sp-2); }
+.signs__aside { color: var(--text-3); font-size: 12px; }
+
+/* One card per sign, at whatever width there is. */
+.signs__grid {
+  display: grid; gap: var(--sp-4);
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  margin-bottom: var(--sp-4);
+}
+.signs__one { display: flex; gap: var(--sp-3); align-items: flex-start; }
+.signs__mark { color: var(--accent-text); flex: none; margin-top: 2px; }
+.signs__title { display: block; font-size: 13px; color: var(--text-1); }
+.signs__means { font-size: 12px; color: var(--text-2); line-height: 1.5; margin: 2px 0 0; }
+/* What it is doing in *this* product — the rule, made visible. */
+.signs__here { font-size: 12px; color: var(--text-3); line-height: 1.5; margin: 4px 0 0; font-style: italic; }
+.signs__numerals { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-3); }
+.signs__numerals .numerals { color: var(--accent-text); }
+.signs__numerals span { font-size: 12px; color: var(--text-3); }
+
+/* ── D-80: ready-made automations ──────────────────────────────────────── */
+.tpl { margin-bottom: var(--sp-4); }
+.tpl__toggle {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  font-size: 13px; color: var(--accent-text); font-family: var(--font-ui);
+}
+.tpl__toggle:hover { text-decoration: underline; }
+.tpl__list { margin-top: var(--sp-3); }
+/* The prompt in full, before it is installed — nothing about a template is
+   hidden, because a one-click agent you cannot read is the thing the approval
+   model exists to refuse. */
+.tpl__prompt { margin-top: var(--sp-2); }
+.tpl__prompt summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
+.tpl__prompt p { font-size: 12px; color: var(--text-2); line-height: 1.55; margin: var(--sp-2) 0 0; max-width: 76ch; }
+
+/* How the notes connect (D-97). A neighbourhood, not a hairball: what points
+   here on the left, the note in the middle, what it points at on the right —
+   so the eye reads the direction of the arrow without one being drawn. It
+   stacks on a narrow screen, where three columns would be three words wide. */
+/* `.clp-card` carries no padding of its own — it is a shell, and the body
+   class supplies it. A bare `details` inside one sits flush against all four
+   edges, which the spacing suite catches. */
+.note-web { margin-bottom: var(--sp-5); padding: var(--sp-5); }
+.note-web__open { cursor: pointer; font-size: 13px; font-weight: var(--fw-semi); color: var(--text-1); }
+.note-web details[open] .note-web__open { margin-bottom: var(--sp-4); }
+.note-web__count { font-size: 11px; color: var(--text-3); margin: 0 0 var(--sp-3); }
+.note-web__none { margin: 0; font-size: 13px; color: var(--text-2); max-width: 62ch; }
+.note-web__here {
+  display: grid; grid-template-columns: 1fr auto 1fr;
+  gap: var(--sp-4); align-items: center; margin-bottom: var(--sp-4);
+}
+.note-web__side { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; }
+.note-web__here > .note-web__side:last-child { align-items: flex-end; }
+.note-web__centre {
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4); border: 1px solid var(--accent);
+  background: var(--surface); border-radius: var(--r-md); text-align: center;
+}
+.note-web__name { color: var(--text-1); font-weight: var(--fw-semi); }
+.note-web__unwritten { font-size: 11px; color: var(--text-3); }
+.note-web__empty { font-size: 12px; color: var(--text-3); }
+/* The dangling marker is a second channel beside the chip's own styling, never
+   the only one — the label already says it (D-19 §4). */
+.note-web__ghost { color: var(--text-3); }
+.note-web__row { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-4); }
+.note-web__chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.note-web__broken { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.note-web__broken li { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: baseline; }
+.note-web__broken-name { color: var(--text-1); }
+.note-web__broken-from { font-size: 11px; color: var(--text-3); }
+
+@media (max-width: 720px) {
+  .note-web__here { grid-template-columns: 1fr; }
+  .note-web__here > .note-web__side:last-child { align-items: flex-start; }
+}
+
+/* The morning as something to listen to (D-101). A file, not a player: it lands
+   in the Library and opens in whatever the owner already uses. */
+.listen { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+.listen__row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
+.listen__note { font-size: 13px; color: var(--text-3); }
+.listen__made { font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
+
+/* Where anything urgent would land (D-102). Above the capability rows, and set
+   apart by a rule rather than by tone — the word in it carries the state. */
+.reach-line { border-bottom: 1px solid var(--border-1); padding-bottom: var(--sp-3); }
+.reach-line strong { color: var(--warn); font-weight: var(--fw-semi); }
+
+/* A kept copy of a page (D-109). Set as a quotation with the date it was taken,
+   so it can never be mistaken for the live page or for something Cleo said. */
+.kept-copy { padding: var(--sp-5); margin-bottom: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+.kept-copy__head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-4); }
+.kept-copy__warn { margin: 0; font-size: 12px; color: var(--text-3); }
+.kept-copy__text {
+  margin: 0; padding: var(--sp-4); background: var(--surface);
+  border-left: 2px solid var(--border-2); color: var(--text-2);
+  white-space: pre-wrap; max-height: 30rem; overflow-y: auto; line-height: 1.6;
+}
+/* On a dead link the copy is the only useful thing on the row. */
+.link-copy--saves { color: var(--accent); }
+
+/* Things kept twice (D-114). Proposals only — the armed delete on the row above
+   stays the one way anything goes. */
+.tidy__start { align-self: flex-start; }
+.tidy { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5); margin-bottom: var(--sp-4); }
+.tidy__head { display: flex; justify-content: space-between; align-items: center; }
+.tidy__none { margin: 0; font-size: 13px; color: var(--text-3); max-width: 62ch; }
+.tidy__group { display: flex; flex-direction: column; gap: var(--sp-1); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--border-1); }
+.tidy__sure { align-self: flex-start; }
+/* The word carries the certainty; tone is a second channel (D-19 §4). */
+.tidy__sure--certain { color: var(--warn); }
+.tidy__why { font-size: 12px; color: var(--text-2); }
+.tidy__paths { list-style: none; margin: 0; padding: 0; }
+.tidy__paths li { font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
+
+/* The end of the day (D-121). It reports and does not grade: no score, no
+   percentage, and "still open" rather than "not done". */
+.evening { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5); margin-bottom: var(--sp-4); }
+.evening__said { margin: 0; color: var(--text-1); font-weight: var(--fw-semi); }
+.evening__group { display: flex; flex-direction: column; gap: var(--sp-2); }
+.evening__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.evening__list li { font-size: 13px; color: var(--text-2); }
+.evening__estimates { margin: 0; font-size: 13px; color: var(--text-2); }
+.evening__week { display: flex; gap: var(--sp-2); align-items: flex-end; height: 5rem; }
+.evening__day { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; height: 100%; }
+.evening__dayname { font-size: 10px; color: var(--text-3); order: 3; }
+/* The count is written as well as drawn — height alone is not a channel. */
+.evening__count { font-size: 11px; color: var(--text-2); order: 1; }
+.evening__bar { width: 100%; min-height: 2px; background: var(--accent); opacity: .55; order: 2; }
+
+/* How firmly a morning line is known (D-128). The word carries it. */
+.digest__guess { margin-left: var(--sp-2); font-size: 11px; color: var(--text-3); font-style: italic; }
+
+/* Raised and left, and the longer look back (D-127, D-129). */
+.ignored { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5); margin-bottom: var(--sp-4); }
+.digest__looked { margin: 0 0 var(--sp-4); font-size: 13px; color: var(--text-3); }
+
+/* ---------------------------------------------------------------------------
+   On paper (D-147).
+
+   There was not one `@media print` rule in the stylesheet. The week on the
+   fridge, the packing list in a pocket, the emergency page (D-111) in a drawer
+   — the moments a household actually needs this information are the moments
+   there is no screen.
+
+   The page is the content. Everything that only exists to be clicked goes,
+   because a printed button is a smudge, and everything that only exists to be
+   navigated goes, because paper has no navigation.
+   --------------------------------------------------------------------------- */
+@media print {
+  /* The chrome. A rail printed down the left of every page wastes a third of
+     the sheet on links nobody can follow. */
+  .clp-sidenav,
+  .app__rail,
+  .clp-topbar,
+  .app__top,
+  .create-bar,
+  .listen,
+  .tidy,
+  .note-web,
+  .clp-btn,
+  .clp-chip,
+  .digest__less,
+  button {
+    display: none !important;
+  }
+
+  /* Paper is white whatever the screen was. Printing a dark theme costs a
+     cartridge and is unreadable at the edges. */
+  :root,
+  body,
+  .app,
+  .clp-card,
+  .settings-sheet,
+  .kept-copy__text {
+    background: var(--paper) !important;
+    color: var(--ink) !important;
+    box-shadow: none !important;
+  }
+
+  .app,
+  .app__main,
+  .stack {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* Nothing scrolls on paper: a panel with its own scrollbar prints the first
+     inch and silently loses the rest, which is the worst possible failure for
+     a document somebody is about to file. */
+  .settings-sheet,
+  .kept-copy__text,
+  .rec-import__preview,
+  .evening__list {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .clp-card {
+    border: 1px solid var(--ink-rule) !important;
+    /* Never split a card across a page break — half a record on each side of a
+       fold is a record nobody can read. */
+    break-inside: avoid;
+  }
+
+  a[href]::after {
+    /* The address, since the link cannot be followed. */
+    content: " (" attr(href) ")";
+    font-size: 10px;
+    color: var(--ink-soft);
+  }
 }

@@ -75,7 +75,7 @@ export function Onboarding({ caps, counts }: OnboardingProps): ReactElement | nu
     {
       id: 'reach',
       what: 'Connect a channel',
-      why: 'So she can reach you when you are not looking at this page.',
+      why: 'So Cleo can reach you when you are not looking at this page.',
       done: usable(caps, 'channel.telegram') || usable(caps, 'channel.discord'),
       action: { label: 'Settings', onSelect: () => go('settings') },
     },
@@ -84,7 +84,7 @@ export function Onboarding({ caps, counts }: OnboardingProps): ReactElement | nu
       what: 'Watch something',
       why: 'A price, a phrase, a feed. Silence until it happens.',
       done: counts.watches > 0,
-      action: { label: 'Add a watch', onSelect: () => go('watches') },
+      action: { label: 'Add a watch', onSelect: () => go('jobs') },
     },
     {
       id: 'automate',

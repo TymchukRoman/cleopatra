@@ -1,6 +1,5 @@
 /* Cleopatra component classes (clp-*). Consumed by the React primitives in components/. */
 :root{--field-bg:rgba(6,5,4,.32)}
-[data-theme="light"]{--field-bg:#FDFAF2}
 /* Buttons */
 .clp-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid transparent;border-radius:var(--r-sm);font:var(--fw-med) 14px/1 var(--font-ui);letter-spacing:var(--ls-btn);cursor:pointer;white-space:nowrap;user-select:none;text-decoration:none;transition:background var(--dur-1) var(--ease-out),border-color var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out),box-shadow var(--dur-1) var(--ease-out),transform var(--dur-1) var(--ease-out)}
 .clp-btn:active{transform:translateY(1px)}

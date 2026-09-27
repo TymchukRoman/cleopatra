@@ -22,6 +22,16 @@ export interface CalendarEvent {
   title: string;
   startsAt: string;
   endsAt: string;
+  /**
+   * Where it is, when the invite says (D-83).
+   *
+   * Bounded and sanitised exactly like the title, and for exactly the same
+   * reason: it is written by whoever sent the invite. Nothing reads it as
+   * *text* — the planner only asks whether it is non-empty, because "there is
+   * somewhere to be" is the whole signal and the address itself is only ever
+   * shown back to the owner.
+   */
+  location?: string;
 }
 
 export interface CreateEventInput {
@@ -37,14 +47,23 @@ export interface CalendarBackend {
 }
 
 const MAX_TITLE = 300;
+/** Shorter than a title: an address is an address, not a paragraph. */
+const MAX_LOCATION = 200;
 
 /** Applied to anything arriving from the calendar API, before it reaches a prompt. */
-export function sanitiseEvent(raw: { id: string; title: string; startsAt: string; endsAt: string }): CalendarEvent {
+export function sanitiseEvent(raw: {
+  id: string; title: string; startsAt: string; endsAt: string; location?: string;
+}): CalendarEvent {
+  const where = raw.location?.trim().slice(0, MAX_LOCATION) ?? '';
   return {
     id: raw.id.slice(0, 200),
     title: raw.title.slice(0, MAX_TITLE),
     startsAt: raw.startsAt.slice(0, 40),
     endsAt: raw.endsAt.slice(0, 40),
+    // Dropped rather than kept empty: an absent location and a blank one mean
+    // the same thing, and one of them is a field every consumer has to test
+    // twice.
+    ...(where ? { location: where } : {}),
   };
 }
 

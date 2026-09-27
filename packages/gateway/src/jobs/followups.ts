@@ -1,6 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import type { Store, TrackerRow } from '../store/store.js';
-import { parseWatchSpec, DEFAULT_SPEC, type WatchSpec } from './watch-spec.js';
+import { parseWatchSpec, DEFAULT_SPEC, WatchSteps, type WatchSpec } from './watch-spec.js';
+
+/**
+ * A stored steps column back into steps (ledger #144).
+ *
+ * Unreadable degrades to none, for the reason `parseWatchSpec` gives: a watch
+ * that stops working because its config will not parse is a watch that goes
+ * silent, and silence is indistinguishable from "nothing happened".
+ */
+function parseSteps(raw: string | null): { click?: string; waitMs?: number }[] {
+  if (!raw) return [];
+  try {
+    const parsed = WatchSteps.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Follow-ups, reminders and the watch-list (Blueprint §3, D-47, D-49).
@@ -45,6 +62,18 @@ export interface Tracker {
   dueAt: Date | null;
   /** For follow-ups: satisfied means it never fires. */
   satisfied: boolean;
+  /** Held without being deleted — drops out of `open()` and comes back (D-60). */
+  paused: boolean;
+  /** When it was satisfied or cancelled. Null while it is still live (D-65). */
+  settledAt: Date | null;
+  /**
+   * How it ended: `satisfied` (the thing happened), `cancelled` (never mind),
+   * or null while it is still live.
+   *
+   * Both stop it firing; only this tells them apart, and telling them apart is
+   * the entire reason a follow-up is not a reminder.
+   */
+  outcome: string | null;
   /** For watches: the last observed value. */
   lastValue: string | null;
   createdAt: Date;
@@ -58,6 +87,15 @@ export interface Tracker {
    * silent, and silence is indistinguishable from "nothing happened".
    */
   spec: WatchSpec;
+  /**
+   * Steps to take before this watch reads (ledger #144).
+   *
+   * Empty for every watch, which is the ordinary case — a page behind a cookie
+   * banner or a collapsed section is the exception this exists for. Only click
+   * and wait: nothing here types, because typing is how a login starts and the
+   * browser is never authenticated (D-24).
+   */
+  steps: { click?: string; waitMs?: number }[];
   /** When it was last polled at all, successfully or not. */
   lastCheckedAt: Date | null;
   /**
@@ -79,6 +117,11 @@ export interface DueItem {
 const KINDS: TrackerKind[] = ['reminder', 'follow-up', 'watch'];
 
 /** A stored row back into a tracker. An unknown kind degrades to a reminder. */
+/** When a tracker finished, however it finished (D-65). */
+export function endedAt(t: Tracker): Date {
+  return t.settledAt ?? t.firedAt ?? t.createdAt;
+}
+
 function fromRow(r: TrackerRow): Tracker {
   return {
     id: r.id,
@@ -86,10 +129,16 @@ function fromRow(r: TrackerRow): Tracker {
     what: r.what,
     dueAt: r.dueAt ? new Date(r.dueAt) : null,
     satisfied: r.satisfied,
+    paused: r.paused,
+    outcome: r.outcome,
+    settledAt: r.settledAt ? new Date(r.settledAt) : null,
     lastValue: r.lastValue,
     createdAt: new Date(r.createdAt),
     firedAt: r.firedAt ? new Date(r.firedAt) : null,
     spec: parseWatchSpec(r.spec),
+    // Absent for every watch written before steps existed, which is all of
+    // them — an empty list is the old behaviour rather than a break.
+    steps: parseSteps(r.steps ?? null),
     lastCheckedAt: r.lastCheckedAt ? new Date(r.lastCheckedAt) : null,
     consecutiveFailures: r.consecutiveFailures,
     lastError: r.lastError,
@@ -109,10 +158,18 @@ export class TrackerBook {
       what: tracker.what,
       dueAt: tracker.dueAt?.toISOString() ?? null,
       satisfied: tracker.satisfied,
+      // Enumerated like every other column: this mapper is explicit, so a
+      // field added to `Tracker` and not to here is silently never stored.
+      paused: tracker.paused,
+      outcome: tracker.outcome,
+      settledAt: tracker.settledAt?.toISOString() ?? null,
       lastValue: tracker.lastValue,
       createdAt: tracker.createdAt.toISOString(),
       firedAt: tracker.firedAt?.toISOString() ?? null,
       spec: JSON.stringify(tracker.spec),
+      // Stored as well as read (ledger #144). The comment above is about
+      // exactly this: a field on `Tracker` that is not here is never written.
+      steps: tracker.steps.length > 0 ? JSON.stringify(tracker.steps) : null,
       lastCheckedAt: tracker.lastCheckedAt?.toISOString() ?? null,
       consecutiveFailures: tracker.consecutiveFailures,
       lastError: tracker.lastError,
@@ -123,17 +180,24 @@ export class TrackerBook {
     return this.all().find((t) => t.id === id) ?? null;
   }
 
-  add(input: { kind: TrackerKind; what: string; dueAt?: Date; spec?: WatchSpec }): Tracker {
+  add(input: {
+    kind: TrackerKind; what: string; dueAt?: Date; spec?: WatchSpec;
+    steps?: { click?: string; waitMs?: number }[];
+  }): Tracker {
     const tracker: Tracker = {
       id: randomUUID(),
       kind: input.kind,
       what: input.what,
       dueAt: input.dueAt ?? null,
       satisfied: false,
+      paused: false,
+      outcome: null,
+      settledAt: null,
       lastValue: null,
       createdAt: new Date(this.now()),
       firedAt: null,
       spec: input.spec ?? DEFAULT_SPEC,
+      steps: input.steps ?? [],
       lastCheckedAt: null,
       consecutiveFailures: 0,
       lastError: null,
@@ -148,10 +212,72 @@ export class TrackerBook {
    * The nudge is cancelled silently — no "good news, you don't need reminding".
    * That message is itself the noise the follow-up existed to avoid.
    */
+  /**
+   * The thing happened, so the nudge is not needed (D-60).
+   *
+   * Recorded as `satisfied` rather than merely stopped, because that is the one
+   * distinction a follow-up exists to make and the row's single × used to
+   * record it whichever the owner meant.
+   */
   satisfy(id: string): void {
+    this.settle(id, 'satisfied');
+  }
+
+  /** The owner changed their mind. It stops firing, and says why. */
+  cancel(id: string): void {
+    this.settle(id, 'cancelled');
+  }
+
+  private settle(id: string, outcome: 'satisfied' | 'cancelled'): void {
     const tracker = this.get(id);
     if (!tracker) return;
     tracker.satisfied = true;
+    tracker.outcome = outcome;
+    /**
+     * And *when* (D-65).
+     *
+     * D-64 recorded which way it ended and not the moment, so the Settled list
+     * fell back to the creation date and showed it as when the thing finished.
+     */
+    tracker.settledAt = new Date(this.now());
+    this.save(tracker);
+  }
+
+  /**
+   * Held, not deleted (D-60).
+   *
+   * A watch on a site that is down for a week could only be removed, so the
+   * repair was "delete it and remember to make it again" — which is how a
+   * monitor stops monitoring without anyone deciding that it should.
+   *
+   * Refuses to un-hold something that has already finished: resuming a
+   * satisfied follow-up would start nudging about a thing that happened.
+   */
+  /**
+   * Push a reminder out to a new time (D-62).
+   *
+   * A due reminder could fire or be dropped, and nothing in between — so "not
+   * now, tell me after lunch" meant dropping it and writing a new one, which
+   * is how a reminder system stops being trusted with anything.
+   *
+   * Clears `firedAt`, because a snoozed reminder has *not* happened yet: the
+   * heartbeat raises anything due and unfired, and leaving the stamp on would
+   * make the new time a date that passes in silence.
+   */
+  snooze(id: string, until: Date): boolean {
+    const tracker = this.get(id);
+    if (!tracker || tracker.satisfied) return false;
+
+    tracker.dueAt = until;
+    tracker.firedAt = null;
+    this.save(tracker);
+    return true;
+  }
+
+  pause(id: string, paused: boolean): void {
+    const tracker = this.get(id);
+    if (!tracker) return;
+    tracker.paused = paused;
     this.save(tracker);
   }
 
@@ -204,6 +330,10 @@ export class TrackerBook {
       trackerId: id,
       outcome: result.outcome,
       detail: result.detail ?? null,
+      // Kept per check as well as on the tracker (D-80). The tracker's slot
+      // answers "what is it now"; the column answers "what has it been", and
+      // one of those is a price history.
+      state: result.state ?? null,
     });
   }
 
@@ -216,14 +346,18 @@ export class TrackerBook {
    * screen listing `all()` went on showing it. A control that appears to do
    * nothing is worse than one that is not there.
    */
+  /**
+   * Every watch the owner still has, **including the paused ones** (D-60).
+   *
+   * Deliberately not built on `open()`, which now excludes paused trackers so
+   * the sweep skips them. The screen has the opposite need: a paused watch that
+   * vanished from the list would be one nobody could ever resume.
+   */
   watches(): (Tracker & { checks: number; fired: number; failed: number })[] {
-    return this.open()
+    return this.all()
+      .filter((t) => !t.firedAt && !t.satisfied)
       .filter((t) => t.kind === 'watch')
       .map((t) => ({ ...t, ...this.store.watchCheckSummary(t.id) }));
-  }
-
-  history(id: string, limit = 50): { at: string; outcome: string; detail: string | null }[] {
-    return this.store.listWatchChecks(id, limit);
   }
 
   /** What the heartbeat should raise right now. */
@@ -234,6 +368,15 @@ export class TrackerBook {
     for (const tracker of this.all()) {
       if (tracker.firedAt) continue;
       if (tracker.satisfied) continue;         // condition met — stay silent
+      /**
+       * Held means held, here too (D-64).
+       *
+       * This read `all()` and never looked at `paused`, so a paused reminder
+       * went on firing from a row that had disappeared off the screen — worse
+       * than either half alone. The same mistake was caught for `watches()`
+       * when `paused` was added and its neighbour was not checked.
+       */
+      if (tracker.paused) continue;
       if (tracker.kind === 'watch') continue;  // watches fire from observe(), not time
       if (!tracker.dueAt) continue;
       if (at < tracker.dueAt.getTime()) continue;
@@ -268,6 +411,39 @@ export class TrackerBook {
   }
 
   open(): Tracker[] {
+    return this.all().filter((t) => !t.firedAt && !t.satisfied && !t.paused);
+  }
+
+  /**
+   * Everything still live, **including what is held** (D-64).
+   *
+   * `open()` is "what should fire"; this is "what the owner still has". A
+   * screen built on `open()` loses a paused tracker entirely — along with the
+   * only control that could bring it back, which is the bug `watches()` was
+   * already written around.
+   */
+  outstanding(): Tracker[] {
     return this.all().filter((t) => !t.firedAt && !t.satisfied);
+  }
+
+  /**
+   * What was decided, newest first (D-64).
+   *
+   * D-60 split `satisfied` from `cancelled` because telling them apart is the
+   * whole reason a follow-up is not a reminder — then stored the answer where
+   * nothing could read it. Bounded: a recent record, not an archive.
+   */
+  settled(limit = 25): Tracker[] {
+    return this.all()
+      .filter((t) => t.satisfied || t.firedAt)
+      /**
+       * By when it *ended*, which is what the row shows (D-65).
+       *
+       * This sorted on `createdAt` while the payload displayed `firedAt`, so a
+       * reminder made three weeks ago and fired this morning sank to the
+       * bottom of a list headed "newest first" showing today's date.
+       */
+      .sort((a, b) => endedAt(b).getTime() - endedAt(a).getTime())
+      .slice(0, limit);
   }
 }

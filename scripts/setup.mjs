@@ -90,6 +90,34 @@ try {
   bad('Build failed.', String(err.stdout ?? err.message).slice(0, 400));
 }
 
+/**
+ * The sandbox: two networks and two images (D-70).
+ *
+ * `scripts/build-images.mjs` was written to fix exactly this — its own comment
+ * says a fresh clone "reached a working UI with every sandboxed capability
+ * quietly broken" — and then nothing ever ran it. The networks were worse: they
+ * were declared in `sandbox/compose.yml`, called "the security model" in its
+ * header, and created by nothing at all.
+ *
+ * A warning rather than a failure when Docker is down, for the same reason the
+ * check above is: the sandbox tier is not needed to reach a working UI, and
+ * D-36 says a fresh clone must get there with nothing configured.
+ */
+if (dockerVersion) {
+  try {
+    console.log('  preparing the sandbox…');
+    execSync('node scripts/build-images.mjs', { stdio: 'pipe' });
+    ok('sandbox networks and images ready');
+  } catch (err) {
+    warn('The sandbox did not finish preparing. Fetching, watching and browsing '
+      + 'will not work until `node scripts/build-images.mjs` succeeds. '
+      + String(err.stdout ?? err.message).slice(0, 300));
+  }
+} else {
+  warn('Skipping the sandbox — Docker is not reachable. Run '
+    + '`node scripts/build-images.mjs` once it is.');
+}
+
 // ---- 4. state directory ---------------------------------------------------
 try {
   mkdirSync(STATE_DIR, { recursive: true });

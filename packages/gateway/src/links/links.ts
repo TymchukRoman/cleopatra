@@ -35,8 +35,6 @@ export interface LinkRecord {
   icon: string;
   /** False when it was filed without a model ever seeing it. */
   classified: boolean;
-  /** Null for the general link book; set when the link belongs to a project. */
-  projectId: string | null;
   /**
    * The owner's own words (issue 4).
    *
@@ -66,7 +64,7 @@ const SYSTEM = [
 ].join('\n');
 
 /** A sensible record when nothing could be learned about the link. */
-function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'addedAt' | 'projectId' | 'tags'> {
+function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'addedAt' | 'tags'> {
   let host = url;
   try { host = new URL(url).host.replace(/^www\./, ''); } catch { /* keep the raw string */ }
 
@@ -84,12 +82,112 @@ function fallback(url: string, label: string | null): Omit<LinkRecord, 'id' | 'a
 export class LinkBook {
   constructor(private readonly deps: LinkBookDeps) {}
 
-  list(filter: { projectId?: string | null } = {}): LinkRecord[] {
-    return this.deps.store.listLinks(filter) as LinkRecord[];
+  list(): LinkRecord[] {
+    return this.deps.store.listLinks() as LinkRecord[];
+  }
+
+  /**
+   * Correct a link's address (D-65).
+   *
+   * D-60 made a dead link *visible* and left it uncorrectable: the only repair
+   * for "it moved" was delete and re-add, which loses the tags, the label and
+   * the date it was kept. Seeing a problem and being unable to fix it is worse
+   * than not seeing it, because now you know.
+   *
+   * The verdict is cleared rather than re-tested. A new address has not been
+   * checked, and carrying the old answer forward would mark a working link
+   * dead until the weekly sweep disagreed.
+   */
+  retarget(id: string, url: string): boolean {
+    const link = this.list().find((l) => l.id === id);
+    if (!link) return false;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(url.trim());
+    } catch {
+      throw new Error(`"${url}" is not an address I can keep.`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('A kept link is http or https.');
+    }
+
+    this.deps.store.retargetLink(id, parsed.toString());
+    return true;
   }
 
   remove(id: string): boolean {
     return this.deps.store.deleteLink(id);
+  }
+
+  /**
+   * Looks at every kept link and records whether it still goes anywhere (D-60).
+   *
+   * The place the owner keeps addresses only ever grew, and nothing ever went
+   * back — so it filled quietly with links that 404. "Reach" is one of the
+   * three nouns, and an address that no longer resolves is the opposite of it.
+   *
+   * **Only a boolean survives the sandbox.** The fetch runs in `cleo-fetch`
+   * like every other read of the open web (D-24), and its content is discarded
+   * here rather than summarised — a verdict is the narrowest typed extract
+   * there is, so this cannot become a channel for a page's text to reach the
+   * host (Concerns §2).
+   *
+   * Sequential, like the watch sweep: each fetch starts a container, and a
+   * hundred links at once is a hundred containers on the owner's desktop.
+   */
+  async checkAll(report: (text: string) => void = () => {}): Promise<{
+    checked: number; unreachable: number;
+  }> {
+    const links = this.list();
+    let unreachable = 0;
+
+    for (const [i, link] of links.entries()) {
+      report(`Checking ${i + 1} of ${links.length}`);
+      const ok = await this.reachable(link.url, link.id);
+      if (!ok) unreachable += 1;
+      this.deps.store.recordLinkCheck(link.id, ok);
+    }
+    return { checked: links.length, unreachable };
+  }
+
+  /** One link, checked now. */
+  async check(id: string): Promise<boolean | null> {
+    const link = this.list().find((l) => l.id === id);
+    if (!link) return null;
+
+    const ok = await this.reachable(link.url, link.id);
+    this.deps.store.recordLinkCheck(link.id, ok);
+    return ok;
+  }
+
+  /**
+   * Reachable, and a copy of it kept while we are here (D-109).
+   *
+   * **Amends the note above.** That said only a boolean survives the sandbox,
+   * and the reasoning was that a verdict is the narrowest extract there is. It
+   * was right about what may reach a *run* and wrong about what is worth
+   * keeping for the owner: the fetch already happened, the text is already in
+   * this process, and throwing it away means the one moment an archive would
+   * pay for itself — the page is gone — is the moment there is nothing.
+   *
+   * The rule that replaces it is stricter about where the text may go than
+   * about whether it exists: the snapshot is display-only. No MCP tool reads
+   * it, it is absent from search, and nothing composes it into a prompt, so
+   * there is no path from a run to it at all (Concerns §2, D-02).
+   */
+  private async reachable(url: string, linkId?: string): Promise<boolean> {
+    try {
+      const page = await this.deps.web.page(url, 'link-check');
+      if (linkId && page.untrustedText.trim()) {
+        this.deps.store.keepSnapshot(linkId, page.extract.title, page.untrustedText);
+      }
+      return true;
+    } catch {
+      // A fetch that fails is the answer, not an error to propagate: one dead
+      // link must not stop the sweep reaching the rest.
+      return false;
+    }
   }
 
   /**
@@ -115,7 +213,6 @@ export class LinkBook {
     /** Owner-authored, comma-separated or already a list. */
     tags?: string | string[] | undefined;
     taskId?: string;
-    projectId?: string | null;
     /** Narration for the activity card. Filing a link has four visible stages. */
     onStep?: (text: string) => void;
   }): Promise<LinkRecord> {
@@ -135,7 +232,6 @@ export class LinkBook {
     const record: LinkRecord = {
       ...base,
       id: randomUUID(),
-      projectId: input.projectId ?? null,
       tags: normaliseTags(input.tags),
       addedAt: new Date().toISOString(),
     };
@@ -150,6 +246,7 @@ export class LinkBook {
 
     report(classified ? `Filed under ${finished.category}` : 'Could not read it — filing it anyway');
     this.deps.store.upsertLink(finished);
+
     return finished;
   }
 

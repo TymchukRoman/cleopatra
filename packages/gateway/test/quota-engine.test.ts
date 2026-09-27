@@ -8,8 +8,7 @@ import { ToolRegistry } from '../src/mcp/tools.js';
 import { RunGrants } from '../src/mcp/bridge.js';
 import { Store } from '../src/store/store.js';
 import { EventBus } from '../src/bus/bus.js';
-import { SessionModel } from '../src/memory/sessions.js';
-import { MemoryStore } from '../src/memory/memory-store.js';
+import { SessionModel } from '../src/agent/sessions.js';
 import { SkillLibrary } from '../src/quality/skills.js';
 import { ApprovalBook } from '../src/tiers/approvals.js';
 import { LocalModel } from '../src/engines/local.js';
@@ -59,7 +58,6 @@ beforeEach(() => {
     tools: new ToolRegistry(),
     governor,
     sessions: new SessionModel(store, { idleExpiryMs: 60_000 }),
-    memory: new MemoryStore('/does/not/exist'),
     skills: new SkillLibrary('/does/not/exist'),
     approvals: new ApprovalBook(store, {
       ttlWakingMs: 60_000,
@@ -71,9 +69,7 @@ beforeEach(() => {
     mcpEntrypoint: 'noop',
     runnerSettings: 'noop',
     // ollama configured, so `local` reports ready and is actually selectable.
-    engines: new EngineRegistry({
-      omnirouteUrl: null, omnirouteToken: null, ollamaUrl: 'http://127.0.0.1:11434',
-    }),
+    engines: new EngineRegistry({ ollamaUrl: 'http://127.0.0.1:11434' }),
     localModel: new LocalModel({ baseUrl: null }),
   });
 });
@@ -82,7 +78,6 @@ describe('which engines the governor speaks for', () => {
   it('knows the local one spends nothing', () => {
     expect(spendsClaudeQuota('local')).toBe(false);
     expect(spendsClaudeQuota('claude-subscription')).toBe(true);
-    expect(spendsClaudeQuota('omniroute')).toBe(true);
   });
 });
 
@@ -117,7 +112,7 @@ describe('admit(), which the channel pipeline calls before it routes', () => {
     // the quota answer has to follow the engine that will actually run.
     const noOllama = new Agent({
       ...(agent as unknown as { deps: ConstructorParameters<typeof Agent>[0] }).deps,
-      engines: new EngineRegistry({ omnirouteUrl: null, omnirouteToken: null, ollamaUrl: null }),
+      engines: new EngineRegistry({ ollamaUrl: null }),
     });
     exhaust();
     noOllama['deps'].store.setSetting('engine.mode', 'local');

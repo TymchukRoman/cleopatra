@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProfileName } from '../mcp/tools.js';
 
@@ -126,4 +126,71 @@ export class SkillLibrary {
   all(): Skill[] {
     return [...this.skills];
   }
+
+  /**
+   * Writing one from the dashboard (D-72).
+   *
+   * The library was read-only: teaching her anything meant finding the state
+   * directory, making a `.md` file with the right frontmatter, and restarting
+   * — and the header above calls skills "the highest-leverage customisation
+   * surface there is". The highest-leverage surface had no surface.
+   *
+   * ## What this is *not*
+   *
+   * Nothing above changes. There is still no install command, no registry and
+   * no auto-update — the poisoned-marketplace threat (Concerns §8) is about
+   * skills arriving from *elsewhere*, and this is the owner writing their own
+   * in their own dashboard, where they can see every word of it.
+   *
+   * The rule that keeps it that way: **the write path is a session route and
+   * must never be reachable by a run.** A skill is instructions, so a run that
+   * could write one could rewrite the instructions of every run after it —
+   * which is how a single poisoned page becomes permanent. That is why there
+   * is no MCP tool here and why `/api/skills` must stay out of the run-token
+   * set (D-01, D-02).
+   */
+  write(name: string, raw: string): Skill {
+    const safe = safeName(name);
+    mkdirSync(this.dir, { recursive: true });
+    writeFileSync(join(this.dir, `${safe}.md`), raw, 'utf8');
+    this.load();
+    // From the library, so what comes back is what the loader made of it —
+    // frontmatter included. Returning the input would let the caller show a
+    // skill that parses differently from the one that will actually be used.
+    return this.all().find((s) => s.name === safe)!;
+  }
+
+  remove(name: string): boolean {
+    const path = join(this.dir, `${safeName(name)}.md`);
+    if (!existsSync(path)) return false;
+    rmSync(path);
+    this.load();
+    return true;
+  }
+
+  /** The raw file, frontmatter and all — what an editor has to show. */
+  raw(name: string): string | null {
+    const path = join(this.dir, `${safeName(name)}.md`);
+    return existsSync(path) ? readFileSync(path, 'utf8') : null;
+  }
+}
+
+export class BadSkillName extends Error {}
+
+/**
+ * A filename, and nothing else.
+ *
+ * The name reaches this from a URL, so `..` and separators are the obvious
+ * hazard — a skill called `../../runner-settings` would be a write outside the
+ * library. Rejected rather than sanitised: silently renaming what the owner
+ * typed produces a skill they cannot find again.
+ */
+function safeName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 60 || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]*$/.test(trimmed)) {
+    throw new BadSkillName(
+      'A skill name is letters, numbers, spaces, dashes and underscores — up to 60 of them.',
+    );
+  }
+  return trimmed;
 }

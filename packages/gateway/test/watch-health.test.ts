@@ -59,17 +59,15 @@ describe('every poll is written down', () => {
     const t = addWatch();
     await watcher(['hello']).sweep();
 
-    const history = trackers.history(t.id);
-    expect(history).toHaveLength(1);
-    expect(history[0]?.outcome).toBe('unchanged');
+    expect(store.watchCheckSummary(t.id)).toEqual({ checks: 1, fired: 0, failed: 0 });
   });
 
   it('records when it fired, and what it said', async () => {
     const t = addWatch({ mode: 'phrase', op: 'appears', phrase: 'In Stock' });
     await watcher(['Status: In Stock']).sweep();
 
-    const [latest] = trackers.history(t.id);
-    expect(latest?.outcome).toBe('fired');
+    expect(store.watchCheckSummary(t.id).fired).toBe(1);
+    const [latest] = store.watchChangesSince('1970-01-01');
     expect(latest?.detail).toContain('In Stock');
   });
 
@@ -112,7 +110,7 @@ describe('stopping one', () => {
     const t = addWatch();
     trackers.satisfy(t.id);
     await watcher(['anything']).sweep();
-    expect(trackers.history(t.id)).toHaveLength(0);
+    expect(store.watchCheckSummary(t.id).checks).toBe(0);
   });
 });
 
@@ -217,6 +215,6 @@ describe('keeping the history from growing forever', () => {
     for (let i = 0; i < 12; i += 1) store.recordWatchCheck({ trackerId: t.id, outcome: 'unchanged' });
 
     expect(store.pruneWatchChecks(5)).toBe(7);
-    expect(trackers.history(t.id)).toHaveLength(5);
+    expect(store.watchCheckSummary(t.id).checks).toBe(5);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { api, agenda, links, tools, repos, projects, conversations, activities } from '../src/api.js';
+import { api, agenda, links, tools, conversations, activities } from '../src/api.js';
 
 /**
  * How the dashboard forms a request (reported: delete buttons do nothing).
@@ -58,10 +58,6 @@ const NO_BODY: [string, () => Promise<unknown>][] = [
   ['drop a tracker', () => agenda.dropTracker('t1')],
   ['remove a link', () => links.remove('l1')],
   ['remove a tool', () => tools.remove('csv_strip_empty')],
-  ['remove a repo', () => repos.remove('r1')],
-  ['remove a project', () => projects.remove('p1')],
-  ['unlink a repo from a project', () => projects.detachRepo('p1', 'r1')],
-  ['forget a fact', () => projects.forget('p1', 'f1')],
   ['delete a conversation', () => conversations.remove('c1')],
   ['back up now', () => activities.backupNow()],
 ];

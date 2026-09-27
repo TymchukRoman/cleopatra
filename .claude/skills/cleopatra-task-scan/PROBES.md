@@ -15,6 +15,10 @@ something has come back.
 ## 0. Orientation
 
 ```bash
+# The ledger, first. Open rows are already filed; cancelled and rejected rows
+# carry the reason. Re-proposing either wastes a round.
+cat docs/tasks.md
+
 # The rejected list, and the reason for each.
 sed -n '/deliberately \*not\* built/,/^---$/p' docs/cleopatra-decisions.md
 
@@ -65,9 +69,8 @@ for r in $routes; do
   [ "$(grep -c "$base" packages/ui/src/api.ts)" -eq 0 ] && echo "NO UI CALLER: $r"
 done
 ```
-**Returns three, all expected:** `/api/mcp/tools` and `/api/mcp/invoke` are the
-runner's bridge, and `/api/capture` is for an external share sheet — its own
-comment says so. A *fourth* hit is the interesting case. Read the route's
+**Returns two, both expected:** `/api/mcp/tools` and `/api/mcp/invoke` are the
+runner's bridge. A *third* hit is the interesting case. Read the route's
 comment before calling anything orphaned.
 
 ```bash
@@ -116,10 +119,13 @@ for f in $fields; do
     && echo "NOT DRAWN: $f"
 done
 ```
-**Returns five.** Three (`hasPassword`, `tailscaleEnabled`, `tailscaleRefused`)
-are inputs to the plan rather than things to render. Two are worth a question:
-`addresses` and `tailscaleIp` — the owner cannot see what she is bound to, or
-the address that would reach her from a phone, which is the "reach" noun.
+**Returns four.** Three (`hasPassword`, `tailscaleEnabled`, `tailscaleRefused`)
+are inputs to the plan rather than things to render, and `tailscaleIp` is
+reachable through `addresses`, which the Service block now draws (D-57). It
+returned *five* until that shipped — the fifth was `addresses` itself, and the
+owner could not see what she was bound to or the address that reaches her from
+a phone. Recorded because it is the shape, not a one-off: this probe found the
+same thing three times (`restartPending`, `setupHref`, `checkedAt`).
 
 Widen the file list to any type that crosses the wire. A field typed,
 transported, and drawn nowhere is the `restartPending` shape, and that one shipped
@@ -173,10 +179,11 @@ grep -rn "spawn(\|execFile(\|execFileSync(" packages/gateway/src --include=*.ts 
       && echo "OK   $f:$l" || echo "MISS $f:$l"
   done
 ```
-**Returns three misses, all benign now.** Two are `open` / `xdg-open` in
+**Returns three misses, all benign.** Two are `open` / `xdg-open` in
 `gateway.ts` — macOS and Linux branches, where the flag means nothing. The third
 is `run.ts`'s call site, whose `windowsHide` lives inside `buildSpawnOptions`
-more than twelve lines away, so the window this probe reads cannot see it.
+more than twelve lines away, so the window this probe reads cannot see it. The
+line numbers move; the shape does not.
 
 Widening the pattern to a bare `exec(` also matches `.exec()` on regexes and on
 SQLite, which is why it is not used. Open each miss before believing it — the
@@ -200,6 +207,60 @@ grep -rn "consecutiveFailures\|lastError\|overdue\|health" \
 ```
 For each signal, ask where it surfaces. One that reaches only the morning digest
 is one the owner sees once and cannot act on later.
+
+---
+
+## 7. The new-work engine — what should exist and does not
+
+Run these every time, and hardest when the defect probes above came back clean.
+They produce *candidates*, never findings: each one is a name to go and check.
+
+```bash
+# The blueprint's own survey of what other products do well. Seven lessons,
+# each an idea this product wrote down for itself.
+grep -n '\*\*Lesson:\*\*' docs/cleopatra-feature-blueprint.md
+```
+
+```bash
+# What a specified section names, as a checklist. §3 Proactivity, §5
+# Capabilities and §8 Operations are the richest for daily work.
+sed -n '109,150p' docs/cleopatra-feature-blueprint.md | grep -oE '^- \*\*[^*]+\*\*'
+```
+**§3 currently names ten.** Verified on this tree: *feedback-curated briefings*
+and *location/context triggers* have no implementation; *auto-pause ignored
+automations*, *follow-up tracking*, *monitoring tasks* and *external triggers*
+are built.
+
+```bash
+# For each candidate, where it would live and what is there now.
+ls packages/gateway/src/jobs/ packages/gateway/src/mcp/
+grep -rni '<noun>' docs/            # then the gate: settled? rejected? an anti-feature?
+```
+
+### Three worked examples, because the gate matters more here than anywhere
+
+**A cap on automations** looks obviously missing and **is built** — ten, at
+`jobs/job-book.ts:36`, with a comment explaining why it cannot be raised
+quietly. Proposing it would have been the embarrassing kind of entry.
+
+**Natural-language scheduling** returns nothing for `parseSchedule|fromWords`
+and **is built anyway**: `create_automation` takes a cron field the *model*
+fills in from ordinary words (`jobs/automation-tools.ts:85`). What is actually
+missing is narrower — the dashboard form still demands an expression. The
+grep would have produced a wrong task; reading the tool produced a right one.
+
+**Per-watch time windows** are genuinely absent. `jobs/watch-spec.ts` has four
+modes and no schedule, so every watch polls every fifteen minutes forever, while
+blueprint §10 names "monitoring jobs with time windows" as a lesson worth
+taking. This is the shape a good new-work entry has: a feature with one
+dimension that wants a second.
+
+### The trap this engine walks into
+
+Step 5's third failure mode — **zero results read as a missing feature** — is
+rare in the defect engine and constant here. A grep for a function name you
+invented proves nothing. The rule: name the file you read, not the pattern that
+missed.
 
 ---
 

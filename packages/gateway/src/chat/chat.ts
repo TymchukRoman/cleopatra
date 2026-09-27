@@ -45,13 +45,12 @@ export function titleFrom(text: string): string {
 export class ChatBook {
   constructor(private readonly store: Store) {}
 
-  open(input: { surface: string; projectId?: string | null; title?: string }): ConversationRow {
+  open(input: { surface: string; title?: string }): ConversationRow {
     const id = randomUUID();
     return this.store.createConversation({
       id,
       title: input.title?.trim() || UNTITLED,
       surface: input.surface,
-      projectId: input.projectId ?? null,
       // Per conversation, so resuming continues *this* one (see the header).
       sessionKey: `chat:${input.surface}:${id}`,
     });
@@ -61,7 +60,7 @@ export class ChatBook {
     return this.store.getConversation(id);
   }
 
-  list(filter: { projectId?: string | null; limit?: number } = {}): ConversationRow[] {
+  list(filter: { limit?: number } = {}): ConversationRow[] {
     return this.store.listConversations(filter);
   }
 
@@ -81,6 +80,67 @@ export class ChatBook {
       this.store.renameConversation(conversationId, titleFrom(message.text));
     }
     return row;
+  }
+
+  /**
+   * Splits a conversation so a different direction can be tried (D-72).
+   *
+   * Chat was one line with no branches: a conversation that had gone somewhere
+   * useful and then somewhere wrong could be continued or deleted, and there
+   * was no way to go back to the good part and take it elsewhere. Starting
+   * over meant retyping the half that worked.
+   *
+   * The fork gets **its own session key**, and that is the important part. The
+   * captured fixtures settle what `--resume` does: `long-stream` and the
+   * `resume` capture taken from it report the *same* `session_id`, so resuming
+   * continues one session rather than branching it. Two conversations sharing
+   * a key would therefore interleave into a single upstream thread and the
+   * fork would corrupt the thing it was forked from.
+   *
+   * So the model is caught up the only way that keeps them separate: the
+   * carried transcript is handed to it once, on the fork's first turn. That is
+   * what `forkedFrom` records, and why it is cleared afterwards.
+   */
+  fork(id: string, through?: string | null): ConversationRow | null {
+    const source = this.get(id);
+    if (!source) return null;
+
+    const newId = randomUUID();
+    return this.store.forkConversation({
+      id: newId,
+      sourceId: id,
+      title: `${source.title} (fork)`.slice(0, 120),
+      sessionKey: `chat:${source.surface}:${newId}`,
+      through: through ?? null,
+    });
+  }
+
+  /**
+   * What to tell a fork's model before its first turn.
+   *
+   * Empty for everything else, which is the common case — this is on the hot
+   * path of every message sent.
+   */
+  seedFor(conversation: ConversationRow): string {
+    if (!conversation.forkedFrom) return '';
+
+    const carried = this.messages(conversation.id);
+    if (carried.length === 0) return '';
+
+    return [
+      'This conversation continues from an earlier one. Here is what was said,',
+      'for context. Do not respond to it — answer the message that follows.',
+      '',
+      ...carried.map((m) => `${m.role === 'owner' ? 'Owner' : 'You'}: ${m.text}`),
+      '',
+      '--- the earlier conversation ends here ---',
+      '',
+    ].join('\n');
+  }
+
+  /** Called once the seed has been sent, so it is never sent twice. */
+  seeded(id: string): void {
+    this.store.clearFork(id);
   }
 
   rename(id: string, title: string): boolean {

@@ -6,6 +6,7 @@ import { createNdjsonSplitter } from './ndjson.js';
 import { findUnexpectedTools } from './toolset.js';
 import { classifyLine, type RateLimitInfo, type RunUsage } from './events.js';
 import { scrubTranscript, type TranscriptEvent } from './transcript.js';
+import { HIDDEN } from '../util/hidden.js';
 
 /**
  * Ceilings on an unattended run.
@@ -374,6 +375,7 @@ export function buildSpawnOptions(opts: RunOptions): {
   cwd: string; shell: false; windowsHide: true; env?: NodeJS.ProcessEnv;
 } {
   return {
+    ...HIDDEN,
     cwd: opts.cwd ?? WORKSPACE_DIR,
     // shell:false deliberately. `claude` is a native executable, and spawning
     // through cmd.exe mangles any argument containing spaces or quotes — which
@@ -389,11 +391,12 @@ export function buildSpawnOptions(opts: RunOptions): {
      * Windows allocate a *new* console for the child — so every chat put a cmd
      * window on the owner's desktop and left it there for the length of the run.
      *
-     * This was invisible while she was only ever started from a terminal, whose
+     * This was invisible while Cleo was only ever started from a terminal, whose
      * console the child inherited silently. Start-at-logon is what exposed it,
-     * and it is the one spawn site in this tree that had been missed.
+     * and it was the one spawn site in this tree that had been missed. It is
+     * `HIDDEN` above now, so a fourth instance of this bug has to get past a
+     * test rather than past a reviewer.
      */
-    windowsHide: true,
     ...(opts.env && Object.keys(opts.env).length > 0
       // Inherited then overlaid. Replacing outright loses PATH, and the child
       // cannot find its own binary.
@@ -416,7 +419,9 @@ export function runClaude(opts: RunOptions): Promise<RunResult> {
     // shell:false deliberately. `claude` is a native executable, and spawning
     // through cmd.exe mangles any argument containing spaces or quotes — which
     // silently corrupted the first round of Phase S fixtures.
-    const child = spawn(opts.binary ?? 'claude', buildArgs(opts), buildSpawnOptions(opts));
+    const child = spawn(opts.binary ?? 'claude', buildArgs(opts), {
+      ...buildSpawnOptions(opts), ...HIDDEN,
+    });
 
     let settled = false;
     let stderr = '';

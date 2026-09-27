@@ -21,15 +21,9 @@ const SAID: Record<string, string> = {
   workspace_write: 'Writing a file',
   workspace_list: 'Looking through files',
   notify_owner: 'Sending you a message',
-  remember: 'Writing something down',
   recall: 'Checking what she remembers',
   calendar_read: 'Checking the calendar',
   calendar_write: 'Putting it in the calendar',
-  repo_read: 'Reading a repository file',
-  repo_list: 'Looking through the repository',
-  repo_search: 'Searching the repository',
-  repo_write: 'Editing a repository file',
-  repo_exec: 'Running a command in the repository',
 };
 
 /** Strips the MCP qualification: `mcp__cleo__fetch_page` → `fetch_page`. */

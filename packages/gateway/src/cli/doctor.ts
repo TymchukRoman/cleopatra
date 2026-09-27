@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../store/store.js';
 import { SecretStore } from '../secrets/secret-store.js';
+import { verifySnapshot } from '../sync/restore.js';
 import { defaultProtector } from '../secrets/protector.js';
 
 /**
@@ -33,6 +34,9 @@ export interface Check {
   detail: string;
 }
 
+/** Splits command output into lines, on either line ending. */
+const LINE_BREAK = new RegExp(String.fromCharCode(92) + 'r?' + String.fromCharCode(92) + 'n');
+
 export interface RawFacts {
   nodeMajor: number;
   claudeVersion: string | null;
@@ -40,9 +44,27 @@ export interface RawFacts {
   hasPassword: boolean;
   envFilesFound: string[];
   dockerAvailable: boolean;
+  /**
+   * What the sandbox actually needs, beyond a running daemon (D-70).
+   *
+   * `dockerAvailable` was the whole check, so a fresh clone read "Docker ✓
+   * reachable" while every container failed to start: the images were built by
+   * a script nothing ran, and the networks were declared in a compose file
+   * nothing ran either. Green over a sandbox that could not start anything is
+   * the failure `cleo-browser` already taught once.
+   */
+  sandboxMissing: string[];
   sleepDisabled: boolean;
   storageConfigured: boolean;
   backupKeyPresent: boolean;
+  /**
+   * Whether the backup could actually be read back (D-68).
+   *
+   * D-06 said this was a `cleo doctor` check and it never was — the decision
+   * named a mechanism that had not been built. A backup nobody has proved they
+   * can restore is a hope, and the day you find out is the day you need it.
+   */
+  restoreCheck: { ok: boolean; detail: string } | null;
   /**
    * Tools the CLI reports as available under our own deny list.
    *
@@ -117,6 +139,26 @@ export function evaluateChecks(f: RawFacts): Check[] {
         },
   );
 
+  /**
+   * The sandbox tier, end to end (D-70).
+   *
+   * Only asked when the daemon answers — "Docker is down" is one problem to
+   * report, not four.
+   */
+  if (f.dockerAvailable) {
+    checks.push(
+      f.sandboxMissing.length === 0
+        ? { id: 'sandbox-ready', label: 'Sandbox', level: 'green', detail: 'networks and images ready' }
+        : {
+            id: 'sandbox-ready',
+            label: 'Sandbox',
+            level: 'red',
+            detail: `Missing ${f.sandboxMissing.join(', ')}. Nothing can fetch, watch or browse `
+              + 'until `node scripts/build-images.mjs` has run.',
+          },
+    );
+  }
+
   checks.push(
     f.dockerAvailable
       ? { id: 'docker', label: 'Docker', level: 'green', detail: 'reachable' }
@@ -141,6 +183,27 @@ export function evaluateChecks(f: RawFacts): Check[] {
             detail: 'Backups are configured but no encryption key is set. Transcripts would be pushed in the clear.',
           },
   );
+
+  /**
+   * Can the backup actually be read back? (D-68)
+   *
+   * D-06 named this as a doctor check and it did not exist, so "an untested
+   * restore is not a backup" was written down and never enforced. Amber rather
+   * than red when there is no snapshot yet: a configured remote that has not
+   * pushed once is a new install, not a fault.
+   */
+  if (f.restoreCheck) {
+    checks.push(
+      f.restoreCheck.ok
+        ? { id: 'backup-restore', label: 'Backup can be restored', level: 'green', detail: f.restoreCheck.detail }
+        : {
+            id: 'backup-restore',
+            label: 'Backup can be restored',
+            level: f.restoreCheck.detail.startsWith('No snapshot') ? 'amber' : 'red',
+            detail: f.restoreCheck.detail,
+          },
+    );
+  }
 
   /**
    * Did the lock engage? (D-31)
@@ -194,6 +257,7 @@ function gather(stateDir: string): RawFacts {
   let hasPassword = false;
   let storageConfigured = false;
   let backupKeyPresent = false;
+  let restoreCheck: { ok: boolean; detail: string } | null = null;
   const dbPath = join(stateDir, 'cleopatra.sqlite');
   if (existsSync(dbPath)) {
     const store = Store.open(dbPath);
@@ -201,6 +265,17 @@ function gather(stateDir: string): RawFacts {
     hasPassword = secrets.has('ui.password');
     storageConfigured = secrets.has('storage.gitRemote');
     backupKeyPresent = secrets.has('storage.backupKey');
+    /**
+     * Proved, not assumed (D-68).
+     *
+     * Reads and decrypts in memory; writes nothing. Skipped entirely when
+     * backups are off, because local-only is a supported mode (D-40) and there
+     * is nothing to prove.
+     */
+    const passphrase = secrets.get('storage.backupKey');
+    if (storageConfigured && passphrase) {
+      restoreCheck = verifySnapshot(join(stateDir, 'backup'), passphrase);
+    }
     store.close();
   }
 
@@ -277,9 +352,31 @@ function gather(stateDir: string): RawFacts {
     hasPassword,
     envFilesFound,
     dockerAvailable: tryExec('docker', ['version', '--format', '{{.Server.Version}}']) !== null,
+    /**
+     * The two networks and the two images the sandbox cannot start without.
+     *
+     * `cleo-browser` is left out: it is opt-in and large, and reporting it red
+     * would make an ordinary install look broken (D-70).
+     */
+    sandboxMissing: (() => {
+      const listed = (kind: 'network' | 'images'): Set<string> => new Set(
+        (tryExec('docker', kind === 'network'
+          ? ['network', 'ls', '--format', '{{.Name}}']
+          : ['images', '--format', '{{.Repository}}']) ?? '')
+          .split(LINE_BREAK).map((l) => l.trim()).filter(Boolean),
+      );
+
+      const networks = listed('network');
+      const images = listed('images');
+      return [
+        ...['cleo-broad', 'cleo-allowlist'].filter((n) => !networks.has(n)),
+        ...['cleo-fetch', 'cleo-exec'].filter((i) => !images.has(i)),
+      ];
+    })(),
     sleepDisabled,
     storageConfigured,
     backupKeyPresent,
+    restoreCheck,
     leakedTools,
   };
 }

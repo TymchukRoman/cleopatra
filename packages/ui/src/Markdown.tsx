@@ -88,7 +88,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
 }
 
 interface Block {
-  kind: 'p' | 'h' | 'ul' | 'ol' | 'code' | 'quote';
+  kind: 'p' | 'h' | 'ul' | 'ol' | 'code' | 'quote' | 'table';
   level?: number;
   lang?: string;
   lines: string[];
@@ -137,6 +137,27 @@ function blocks(source: string): Block[] {
         i += 1;
       }
       out.push({ kind: 'quote', lines: body });
+      continue;
+    }
+
+    /**
+     * A table (ledger #127).
+     *
+     * Before lists, because a separator row (`|---|---|`) begins with a
+     * character the unordered-list rule would otherwise claim.
+     *
+     * Recognised only with its separator underneath, which is what tells a
+     * real table from a line that happens to contain pipes — a code path, a
+     * shell pipeline, or prose with a vertical bar in it.
+     */
+    if (line.includes('|') && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1] ?? '')) {
+      const rows: string[] = [line];
+      i += 2;   // past the header and its separator
+      while (i < lines.length && (lines[i] ?? '').includes('|') && (lines[i] ?? '').trim()) {
+        rows.push(lines[i] ?? '');
+        i += 1;
+      }
+      out.push({ kind: 'table', lines: rows });
       continue;
     }
 
@@ -210,6 +231,54 @@ export function Markdown({ text }: { text: string }): ReactElement {
                 {inline(block.lines.join(' '), key)}
               </blockquote>
             );
+          case 'table': {
+            /**
+             * A comparison rendered as one (ledger #127).
+             *
+             * Chat rendered markdown without tables, so the commonest shape an
+             * answer takes — several things with the same fields — arrived as a
+             * row of pipes and had to become a file to be readable.
+             *
+             * Ragged rows are padded to the header rather than left short: a
+             * missing cell that shifts every column after it turns a price into
+             * a date, and nothing about the rendering would say so.
+             */
+            const cells = (row: string): string[] =>
+              row.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+
+            const [head, ...body] = block.lines;
+            const headers = cells(head ?? '');
+
+            return (
+              // Its own scroller: a wide table must never make the page scroll
+              // sideways.
+              <div className="md__table-wrap" key={key}>
+                <table className="md__table">
+                  <thead>
+                    <tr>
+                      {headers.map((h, c) => (
+                        <th key={`${key}-h${c}`}>{inline(h, `${key}-h${c}`)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {body.map((row, r) => {
+                      const got = cells(row);
+                      return (
+                        <tr key={`${key}-r${r}`}>
+                          {headers.map((_, c) => (
+                            <td key={`${key}-r${r}c${c}`}>
+                              {inline(got[c] ?? '', `${key}-r${r}c${c}`)}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
+          }
           default:
             return <p className="md__p" key={key}>{inline(block.lines.join('\n'), key)}</p>;
         }

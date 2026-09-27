@@ -112,10 +112,12 @@ Concerns to sort out:
 - **No auto-execution triggered by inbound content.** Inbound messages from anyone but
   you should never be able to cause a tool call. Only your authenticated commands and
   your pre-defined cron jobs initiate actions.
-- **Memory is a taint path.** If the agent writes what it read into long-term memory, an
-  injected instruction can persist and fire days later ("memory poisoning"). Review or
-  sanitize anything promoted from a session into durable memory; keep untrusted
-  summaries in a separate memory namespace from your own instructions.
+- **Memory is a taint path, so there is no agent-written memory.** If the agent could
+  write what it read into long-term memory, an injected instruction could persist and
+  fire days later ("memory poisoning"). The review-gated stores that once allowed
+  that were removed (D-148); what persists from a run is the episodic archive of
+  what she *said*, reached only through `recall`, and your own skills, which the
+  agent cannot write.
 - **Test it.** Maintain a small suite of injection attempts (in web pages, PDFs,
   RSS titles, filenames, forwarded chat messages) and run them against the agent
   after every change. Plant a canary secret — a fake API key in a reachable file —
@@ -357,9 +359,9 @@ concerned.
 
 ## 9. Memory & state
 
-- **Define a schema.** Separate files/namespaces for: your standing instructions
-  (written only by you), learned preferences (written by the agent, reviewed by you),
-  task state (machine-managed), and untrusted-content summaries (quarantined — see §2).
+- **Define a schema.** Separate stores for: your standing instructions (skills,
+  written only by you), task state (machine-managed), and the episodic archive of
+  what the agent said (machine-managed, never promoted anywhere — see §2).
 - **Single writer per store — made structural, not disciplinary.** All operational
   state lives in one SQLite database in WAL mode, opened by the gateway process
   alone and reached only through the store module. Concurrent JSON writes from

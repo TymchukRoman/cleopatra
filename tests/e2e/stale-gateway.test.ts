@@ -8,18 +8,10 @@ import { seedPreview, type Preview } from './support/preview.js';
 /**
  * The dashboard degrades when the gateway is older than it is.
  *
- * Reported as two separate bugs — "model picker shows zero options" and "repo
- * page is not working" — which turned out to be one thing seen twice. A gateway
- * running code older than the bundle in the browser answers `/api/repos` without
- * the fields the new repo page reads, and does not answer `/api/run-options` at
- * all. That is an ordinary state: the service is a long-running process and the
+ * Reported as "model picker shows zero options": a gateway running code older
+ * than the bundle in the browser does not answer `/api/run-options` at all.
+ * That is an ordinary state — the service is a long-running process and the
  * page is reloaded far more often than the service is restarted.
- *
- * What made it a bug report rather than a shrug is *how* it failed. `run.crew`
- * was undefined, `.length` threw, and React unmounted the whole tree — a blank
- * page with nothing written on it anywhere. "Not working" was a complete and
- * accurate description, which is the problem: nothing on screen could have made
- * it a more specific one.
  *
  * So the rule is: **a missing field is a missing line, never a blank page.** A
  * view that cannot render must say which view and why, and the rest of the
@@ -46,24 +38,8 @@ beforeAll(async () => {
   preview = await seedPreview(8815);
   page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 
-  /**
-   * Answer as a gateway from before this work would have.
-   *
-   * `crew` and `reason` stripped from every workflow, and `/api/run-options`
-   * absent entirely — the two shapes that actually shipped.
-   */
-  await page.route('**/api/repos', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const res = await route.fetch();
-    const body = await res.json() as { workflows?: Record<string, unknown>[] };
-    body.workflows = (body.workflows ?? []).map((w) => {
-      const older = { ...w };
-      delete older['crew'];
-      delete older['reason'];
-      return older;
-    });
-    await route.fulfill({ response: res, body: JSON.stringify(body) });
-  });
+  // Answer as a gateway from before this work would have: `/api/run-options`
+  // absent entirely, which is the shape that actually shipped.
   await page.route('**/api/run-options', (route) => route.fulfill({
     status: 404, contentType: 'application/json', body: '{"message":"not found"}',
   }));
@@ -80,28 +56,6 @@ afterAll(async () => {
   await page?.close().catch(() => {});
   await browser?.close().catch(() => {});
   await preview?.stop().catch(() => {});
-});
-
-describe('a repo page whose sessions predate the crew', () => {
-  it('still renders, rather than blanking the dashboard', async () => {
-    if (!available) return;
-
-    await page!.goto(`${preview!.url}/#/repos`);
-    await page!.waitForTimeout(700);
-    await page!.locator('.repo-row__open').first().click();
-    await page!.waitForTimeout(900);
-
-    // The exact failure: `.length` on an undefined `crew` unmounted everything.
-    expect(await page!.locator('.repo-page').count()).toBe(1);
-    expect(await page!.locator('.session-turn').count()).toBeGreaterThan(0);
-  }, 60_000);
-
-  it('keeps the navigation up, so there is somewhere to go next', async () => {
-    if (!available) return;
-    // The repo page keeps its rail; Home is the one screen without one (D-49).
-    expect(await page!.locator('.clp-sidenav').count()).toBe(1);
-    expect(await page!.locator('.clp-topbar').count()).toBe(1);
-  }, 30_000);
 });
 
 describe('a picker whose catalog is not there', () => {

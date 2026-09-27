@@ -69,9 +69,30 @@ describe('SkillLibrary', () => {
      * disk*: they take names, return a subset, and have no path that reaches the
      * filesystem or the network. Choosing which of your own playbooks to apply
      * is not installation.
+     *
+     * `write`, `remove` and `raw` were added in D-72, and this guard did its
+     * job: it stopped, and the answer had to be written down here.
+     *
+     * The threat §8 names is a playbook arriving from **somewhere else** — a
+     * marketplace, an install command, an auto-update — because instructions
+     * are executable as far as a model is concerned. None of the three reaches
+     * the network or takes content from anywhere but the caller, and the caller
+     * is the owner typing into their own dashboard, reading every word. Before
+     * this the same act required a text editor and a restart; the trust did not
+     * change, only the number of steps.
+     *
+     * What holds the line is not in this file: `/api/skills` is a session
+     * route and is **not** in `RUN_TOKEN_ROUTES`, so a run cannot reach it. A
+     * run that could write a skill could rewrite the instructions of every run
+     * after it, which is how one poisoned page becomes permanent. That property
+     * is asserted in `service-routes.test.ts` beside the restart route, which
+     * is the other thing with that shape.
      */
     expect(Object.getOwnPropertyNames(SkillLibrary.prototype).sort())
-      .toEqual(['all', 'assemble', 'assembleNamed', 'byNames', 'constructor', 'for', 'load']);
+      .toEqual([
+        'all', 'assemble', 'assembleNamed', 'byNames', 'constructor', 'for', 'load',
+        'raw', 'remove', 'write',
+      ]);
   });
 
   it('cannot be made to load a skill that is not on disk', () => {

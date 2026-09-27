@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactElement } from 'react';
 
 import type { OrbState } from './Orb.js';
 import { GLYPHS } from './glyphs.js';
+import { gloss } from '../ui/egypt.js';
 
 /**
  * The brain — the whole of Home (D-45 as amended, D-49).
@@ -93,7 +94,7 @@ const FOCAL = 900;
 const CURSOR_REACH = 190;
 
 const NODE_COUNT = 360;
-const GLYPH_COUNT = 11;
+const GLYPH_COUNT = 12;
 export const EDGE_POOL = 760;
 const SPOKES = 44;
 /** Gold, then the three stones. Mostly gold — the others are accents. */
@@ -544,12 +545,36 @@ export function Brain({ state, running = 0 }: BrainProps): ReactElement {
           )))}
         </g>
 
+        {/* Eleven of the marks in the graph are signs rather than dots, and
+            every one of them now says what it is (D-77).
+
+            They have been decorative since D-45 — an ankh and a wedjat in the
+            constellation is what makes this hero unmistakably *this* product's
+            rather than any AI dashboard's — but a decoration nobody can name is
+            a decoration, and a decoration you can hover is an easter egg. The
+            gloss is the sign's meaning *and* what it has to do with the app.
+
+            `<title>` rather than a tooltip component: the brain is one canvas of
+            360 animated marks, and eleven React popovers tracking transforms
+            that are written imperatively every frame would be eleven bugs. The
+            browser's own tooltip follows the element for free.
+
+            The whole brain is `aria-hidden`, so this adds nothing to the
+            accessibility tree — which is right. It is an ornament, and it says
+            nothing a screen reader user is missing. */}
         <g className="brain__glyphs">
-          {GLYPHS.slice(0, GLYPH_COUNT).map((glyph, i) => (
-            <g key={glyph.name} ref={(el) => { glyphRefs.current[i] = el; }} className="brain__glyph">
-              <path d={glyph.d} />
-            </g>
-          ))}
+          {GLYPHS.slice(0, GLYPH_COUNT).map((glyph, i) => {
+            const said = gloss(glyph.name);
+            return (
+              <g key={glyph.name} ref={(el) => { glyphRefs.current[i] = el; }} className="brain__glyph">
+                {said && <title>{`${said.name} — ${said.means}. Here: ${said.here}.`}</title>}
+                {/* A stroked mark is almost impossible to hover. This is the
+                    target; it is never drawn. */}
+                <circle cx="12" cy="12" r="13" fill="transparent" stroke="none" />
+                <path d={glyph.d} />
+              </g>
+            );
+          })}
         </g>
       </svg>
     </div>

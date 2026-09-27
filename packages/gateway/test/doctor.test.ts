@@ -8,9 +8,12 @@ const facts = (over: Partial<RawFacts> = {}): RawFacts => ({
   hasPassword: true,
   envFilesFound: [],
   dockerAvailable: true,
+  // The sandbox tier the daemon alone does not prove (D-70).
+  sandboxMissing: [],
   sleepDisabled: true,
   storageConfigured: false,
   backupKeyPresent: false,
+  restoreCheck: null,
   leakedTools: [],
   ...over,
 });

@@ -50,9 +50,39 @@ export class NotReversible extends Error {
 }
 
 export class RevertBook {
+  /**
+   * In memory, and it cannot be otherwise (D-71).
+   *
+   * A handle holds the *inverse* as a closure — the function that puts the
+   * thing back. A closure cannot be written to SQLite, so unlike `ApprovalBook`
+   * (which restores from disk because a pending approval is data) an undo
+   * cannot survive the process that recorded it.
+   *
+   * That is a real limit and the danger is silence: an empty Undo list reads
+   * exactly like "nothing to undo" when it means "the thing you could have
+   * undone died with the restart". The screen says which, which is the whole of
+   * the fix that is available without changing what a tier-2 registration is.
+   */
   private readonly handles = new Map<string, { handle: RevertHandle; action: ReversibleAction<unknown> }>();
 
+  /** When this book was created — i.e. when the current process started. */
+  private readonly since = new Date(this.nowOrDefault());
+
   constructor(private readonly now: () => number = Date.now) {}
+
+  private nowOrDefault(): number {
+    return (this.now ?? Date.now)();
+  }
+
+  /**
+   * Since when this book can undo anything (D-71).
+   *
+   * Sent with the list so a screen can say "since she started" rather than
+   * leaving an empty list to be read as "nothing happened".
+   */
+  recordingSince(): Date {
+    return this.since;
+  }
 
   /** Called after a tier-2 action succeeds. */
   record<T>(action: ReversibleAction<T>): RevertHandle {

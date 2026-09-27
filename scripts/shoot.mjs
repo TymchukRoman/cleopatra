@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Screenshots every view, in both themes, at the target size.
+ * Screenshots every view at the target size.
  *
  * The visual pass keeps finding bugs no test does — misaligned stat cards, a
  * badge with no chip, a sparkline that read as a divider — and doing it by hand
@@ -24,8 +24,8 @@ const widthArg = process.argv.find((a) => a.startsWith('--width='));
 const width = widthArg ? Number(widthArg.split('=')[1]) : 1920;
 
 const VIEWS = only.length > 0 ? only : [
-  'home', 'chat', 'approvals', 'projects', 'repos', 'tools',
-  'tasks', 'jobs', 'memory', 'links', 'logs', 'settings',
+  'home', 'chat', 'todos', 'approvals', 'tools',
+  'jobs', 'digest', 'library', 'links', 'logs', 'settings',
 ];
 
 /**
@@ -35,9 +35,7 @@ const VIEWS = only.length > 0 ? only : [
  * and calls it the component.
  */
 const INTERACTIONS = {
-  'repos-open': { view: 'repos', click: '.tool-name' },
   'tools-open': { view: 'tools', click: '.tool-name' },
-  'project-page': { view: 'projects', click: '.project-card' },
   palette: { view: 'home', key: 'Control+k' },
 };
 
@@ -51,12 +49,7 @@ await page.locator('input[type="password"]').fill('preview-password');
 await page.locator('input[type="password"]').press('Enter');
 await page.waitForSelector('.clp-sidenav', { timeout: 15_000 });
 
-for (const theme of ['light', 'dark']) {
-  await page.evaluate((t) => {
-    localStorage.setItem('cleo.theme', t);
-    document.documentElement.setAttribute('data-theme', t);
-  }, theme);
-
+{
   for (const view of VIEWS) {
     const step = INTERACTIONS[view];
     await page.goto(`http://127.0.0.1:${port}/#/${step ? step.view : view}`);
@@ -70,7 +63,7 @@ for (const theme of ['light', 'dark']) {
     if (step?.key) await page.keyboard.press(step.key);
     if (step) await page.waitForTimeout(500);
 
-    const path = join(outDir, `${view}-${theme}${width === 1920 ? '' : `-${width}`}.png`);
+    const path = join(outDir, `${view}${width === 1920 ? '' : `-${width}`}.png`);
     await page.screenshot({ path, scale: 'css' });
     console.log(path);
 

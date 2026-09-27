@@ -9,15 +9,11 @@ import type { CapabilityState } from '@cleo/shared';
  * subscription quota would be absurd: how complex is this message, what kind of
  * link is this, which category does that belong in.
  *
- * It is the dependable non-Claude path. ollama is running on this machine with
- * `qwen3:14b` (tools, thinking, 40k context) and answers reliably, where OmniRoute
- * currently reaches no provider at all. So the classifier and link classification
- * are built on this, not on the router.
- *
- * ollama speaks OpenAI rather than Anthropic, which is why `claude` cannot simply
- * be pointed at it the way it can at OmniRoute. Reaching it *with* tools is a
- * matter of registering it as an OmniRoute provider node — a configuration
- * question, not a code one.
+ * It is the dependable non-Claude path: ollama is running on this machine with
+ * `qwen3:14b` (tools, thinking, 40k context) and answers reliably, so the
+ * classifier and link classification are built on it. Reaching it *with* tools
+ * is the local engine in `engine.ts`, which points `claude` at ollama's
+ * Anthropic-compatible endpoint.
  */
 
 export interface LocalModelOptions {

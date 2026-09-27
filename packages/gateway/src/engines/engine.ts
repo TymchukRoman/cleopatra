@@ -8,12 +8,12 @@ import type { CapabilityState } from '@cleo/shared';
  * A run that should use a model other than Claude is **the same `claude` child
  * process with different environment**, not a second runtime.
  *
- * This is possible because OmniRoute serves an Anthropic-compatible endpoint —
- * its own `launch` and `setup-claude` commands exist to point Claude Code at it.
- * Taking that route keeps the agent loop, the MCP transport, streaming, the
- * turn/token/wall-clock ceilings and the fail-closed toolset assertion working
- * unchanged. The alternative was writing our own tool-calling loop, which buys
- * nothing except a second thing to keep correct.
+ * This is possible because ollama serves an Anthropic-compatible endpoint, so
+ * `claude` can simply be pointed at it. Taking that route keeps the agent loop,
+ * the MCP transport, streaming, the turn/token/wall-clock ceilings and the
+ * fail-closed toolset assertion working unchanged. The alternative was writing
+ * our own tool-calling loop, which buys nothing except a second thing to keep
+ * correct.
  *
  * The rule that makes it safe: **the subscription engine sets no environment at
  * all.** Exporting `ANTHROPIC_*` on that path is precisely the `--bare` failure
@@ -22,7 +22,7 @@ import type { CapabilityState } from '@cleo/shared';
  * spawn, for the runs that asked for them, and never process-wide.
  */
 
-export type EngineName = 'claude-subscription' | 'omniroute' | 'local';
+export type EngineName = 'claude-subscription' | 'local';
 
 export interface Engine {
   readonly name: EngineName;
@@ -33,8 +33,6 @@ export interface Engine {
 }
 
 export interface EngineConfig {
-  omnirouteUrl: string | null;
-  omnirouteToken: string | null;
   ollamaUrl: string | null;
   /**
    * The no-think shim, when one is listening (issue 4).
@@ -75,17 +73,11 @@ export class UnknownEngine extends Error {
 }
 
 /**
- * Where Claude Code keeps the profile for a non-subscription engine.
+ * Where Claude Code keeps the profile for the local engine.
  *
- * Separate from `~/.claude` on purpose. `setup-claude` writes profiles under
- * `~/.claude/profiles/<name>`, and pointing a run at one means the subscription
- * profile is never opened, let alone written to.
+ * Separate from `~/.claude` on purpose: pointing a run at its own profile means
+ * the subscription profile is never opened, let alone written to.
  */
-export function omnirouteConfigDir(): string {
-  return join(homedir(), '.claude', 'profiles', 'omniroute');
-}
-
-/** The same separation for the local engine, for the same reason. */
 export function localConfigDir(): string {
   return join(homedir(), '.claude', 'profiles', 'local');
 }
@@ -145,8 +137,8 @@ export const DEFAULT_LOCAL_SHIM_URL = 'http://127.0.0.1:11435';
  *
  * Probed rather than assumed, and the answer written back into the config the
  * registry already holds — `env()` is synchronous and called per spawn, so it
- * cannot wait on the network. Same pattern as OmniRoute's cached capability:
- * stale for a few seconds, never absent, and never a reason to fail a run.
+ * cannot wait on the network. Stale for a few seconds, never absent, and never
+ * a reason to fail a run.
  *
  * A shim that is not there is not an error. It costs speed, not correctness.
  */
@@ -189,34 +181,6 @@ class SubscriptionEngine implements Engine {
     // The machine's own claude login. There is nothing to configure here, and
     // reporting otherwise would put a permanent red mark on a working install —
     // `engine.claude` already reports the login itself.
-    return { status: 'ready' };
-  }
-}
-
-class OmniRouteEngine implements Engine {
-  readonly name = 'omniroute' as const;
-  readonly label = 'OmniRoute';
-
-  constructor(private readonly config: EngineConfig) {}
-
-  env(): Record<string, string> {
-    if (!this.config.omnirouteUrl) return {};
-    return {
-      ANTHROPIC_BASE_URL: this.config.omnirouteUrl,
-      // Claude Code expects a token even when the router does not check one; the
-      // default OmniRoute context has no auth at all. A placeholder keeps the
-      // client happy without pretending a credential exists.
-      ANTHROPIC_AUTH_TOKEN: this.config.omnirouteToken ?? 'omniroute-local',
-      CLAUDE_CONFIG_DIR: omnirouteConfigDir(),
-    };
-  }
-
-  capability(): CapabilityState {
-    if (!this.config.omnirouteUrl) {
-      return { status: 'unconfigured', needs: ['omniroute.baseUrl'] };
-    }
-    // Liveness and whether any provider actually answers is `engines/omniroute.ts`'s
-    // job — it needs the network, and this has to stay synchronous.
     return { status: 'ready' };
   }
 }
@@ -318,7 +282,6 @@ export class EngineRegistry {
   constructor(config: EngineConfig) {
     this.engines = {
       'claude-subscription': new SubscriptionEngine(),
-      omniroute: new OmniRouteEngine(config),
       local: new LocalEngine(config),
     };
   }

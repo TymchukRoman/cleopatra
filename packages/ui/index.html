@@ -6,20 +6,26 @@
     <title>Cleopatra</title>
     <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
     <!--
-      Theme before first paint. Doing this in React costs one frame of the wrong
-      theme on every load, which on an obsidian-first app is a white flash in a
-      dark room. Inline and tiny on purpose; the module in src/theme.ts owns
-      everything else.
+      Installable, so she has a home-screen icon (ledger #155).
+
+      No service worker. An offline cache of a dashboard whose entire content is
+      live state would show yesterday's answers with no way to tell — and the
+      manifest alone is what installability and the share target need.
+    -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#11100D" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Cleopatra" />
+    <!--
+      Motion preference before first paint, so a reduced-motion choice never
+      costs one frame of the wrong thing. Inline and tiny on purpose; the
+      module in src/motion.ts owns everything else.
     -->
     <script>
       try {
-        var c = localStorage.getItem('cleo.theme');
-        var light = c === 'light'
-          || (c !== 'dark' && window.matchMedia('(prefers-color-scheme: light)').matches);
-        if (light) document.documentElement.setAttribute('data-theme', 'light');
         var m = localStorage.getItem('cleo-motion');
         if (m === 'full' || m === 'reduced') document.documentElement.setAttribute('data-motion', m);
-      } catch (e) { /* obsidian is the default; a blocked localStorage is not an error */ }
+      } catch (e) { /* following the system is the default; a blocked localStorage is not an error */ }
     </script>
   </head>
   <body>

@@ -1,10 +1,15 @@
-import type { ReactElement } from 'react';
+import { useState, type ReactElement, useEffect } from 'react';
 import { go } from './nav.js';
+import { homeLayout } from './api.js';
+import { EMPTY_LAYOUT, arrange, shows, type HomeLayout } from './home/panels.js';
 import { ORB_WORDS, orbState } from './design/Orb.js';
 import { Brain } from './design/Brain.js';
 import { useActivities } from './activity.js';
 import { useResource } from './views/shared.js';
-import { agenda, pins as pinsApi, watches as watchesApi, links as linksApi } from './api.js';
+import {
+  agenda, pins as pinsApi, watches as watchesApi, links as linksApi, away as awayApi,
+  checkins as checkinsApi,
+} from './api.js';
 import { Onboarding } from './Onboarding.js';
 import { Attention } from './home/Attention.js';
 import { Running } from './home/Running.js';
@@ -56,7 +61,7 @@ function Lately({ activities }: { activities: Activity[] }): ReactElement | null
       {recent.map((activity) => (
         <button
           type="button" className="home__lately-row" key={activity.id}
-          onClick={() => go(activity.kind === 'chat' ? 'chat' : 'tasks')}
+          onClick={() => go(activity.kind === 'chat' ? 'chat' : 'jobs')}
         >
           <span className="home__lately-dot" data-state={activity.state} aria-hidden="true" />
           <span className="home__lately-what">{activity.label}</span>
@@ -112,7 +117,7 @@ function Working({ running }: { running: Activity[] }): ReactElement | null {
  * no longer has one.
  */
 const DO_ACTIONS: { label: string; hint: string; onSelect: () => void }[] = [
-  { label: 'Ask her something', hint: 'chat, with tools', onSelect: () => go('chat') },
+  { label: 'Ask Cleo something', hint: 'chat, with tools', onSelect: () => go('chat') },
   { label: 'Automate something', hint: 'runs on a schedule', onSelect: () => go('jobs') },
   { label: 'Watch something', hint: 'tell me when it changes', onSelect: () => go('jobs') },
   { label: 'Keep a link', hint: 'filed for you', onSelect: () => go('links') },
@@ -161,6 +166,94 @@ function Pinned(): ReactElement | null {
 }
 
 /**
+ * How today went (ledger #147, #148, #150).
+ *
+ * On Home in the evening, and absent the rest of the time — a permanent mood
+ * widget is furniture, and one that appears when it is worth answering is a
+ * prompt. Five numbers and nothing else: the point is that it takes two
+ * seconds, because a check-in that takes thirty is one you skip on the days
+ * worth recording.
+ */
+function Today(): ReactElement | null {
+  const { data, reload } = useResource(() => checkinsApi.get());
+  const [busy, setBusy] = useState(false);
+
+  // Only in the evening, and only if it has not been answered. Both halves
+  // matter: asking at ten in the morning is asking about nothing.
+  const evening = new Date().getHours() >= 17;
+  if (!data || data.answeredToday || !evening) return null;
+
+  async function say(mood: number): Promise<void> {
+    setBusy(true);
+    try {
+      await checkinsApi.record({ mood });
+      reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="clp-alert home__notice home__today" role="status">
+      <div className="clp-alert__body">
+        <div className="clp-alert__title">How did today go?</div>
+        {data.streak >= 2 && (
+          <p className="home__today-streak">
+            {data.streak} days running — this would make {data.streak + 1}.
+          </p>
+        )}
+      </div>
+      <div className="home__today-scale">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n} type="button" className="home__today-n"
+            disabled={busy} aria-label={`${n} out of five`}
+            onClick={() => void say(n)}
+          >
+            {n}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What happened while the owner was away (D-72).
+ *
+ * Dismissed by reading it — the button posts the moment back, which is also
+ * what any other action would have done. Without that, someone who comes back
+ * and only reads keeps a five-hour-old banner for the rest of the session.
+ *
+ * `hidden` is local rather than a refetch: the panel should go the instant it
+ * is pressed, and the server has already been told.
+ */
+function Away(): ReactElement | null {
+  const { data } = useResource(() => awayApi.get());
+  const [hidden, setHidden] = useState(false);
+  const brief = data?.brief;
+
+  if (!brief?.show || hidden) return null;
+
+  return (
+    <div className="clp-alert home__notice home__away" role="status">
+      <div className="clp-alert__body">
+        <div className="clp-alert__title">{brief.headline}</div>
+        <ul className="home__away-lines">
+          {brief.lines.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      </div>
+      <button
+        type="button" className="clp-btn clp-btn--ghost"
+        onClick={() => { setHidden(true); void awayApi.seen(); }}
+      >
+        Got it
+      </button>
+    </div>
+  );
+}
+
+/**
  * The right rail: what is happening and what is next.
  *
  * Deliberately not stat tiles. Those counted things — "5 capabilities ready"
@@ -196,7 +289,7 @@ function Now({ running, pendingApprovals }: {
       {running.length === 0 && (
         <div className="home__now home__now--quiet">
           <span className="home__now-what">Nothing running</span>
-          <span className="home__now-detail">she is watching</span>
+          <span className="home__now-detail">watching</span>
         </div>
       )}
 
@@ -250,13 +343,28 @@ export interface HomeProps {
   health: Health | null;
   summary: Summary | null;
   caps: CapabilityReport[];
-  taskCount: number;
   pendingApprovals: number;
-  history: { day: string; count: number }[];
   onChanged: () => void;
 }
 
+/**
+ * The owner's arrangement, read once (D-91).
+ *
+ * Defaults to everything shown, so a failed request or a fresh install draws
+ * the Home that existed before this was a setting — the same rule the rail's
+ * preference follows. A dashboard that renders nothing because a preference
+ * endpoint hiccuped is a worse outcome than one that ignores a preference.
+ */
+function useHomeLayout(): HomeLayout {
+  const [layout, setLayout] = useState<HomeLayout>(EMPTY_LAYOUT);
+  useEffect(() => {
+    void homeLayout.get().then(setLayout).catch(() => setLayout(EMPTY_LAYOUT));
+  }, []);
+  return layout;
+}
+
 export function Home(props: HomeProps): ReactElement {
+  const layout = useHomeLayout();
   const { health, summary, pendingApprovals } = props;
   const { all, running } = useActivities();
 
@@ -298,6 +406,20 @@ export function Home(props: HomeProps): ReactElement {
         */}
       <Attention caps={props.caps} onChanged={props.onChanged} />
 
+      {/*
+        * What happened while they were away (D-72).
+        *
+        * Below the failures and above everything else. It is the answer to the
+        * question someone actually arrives with after a day off, and it renders
+        * nothing the rest of the time — a short gap is not being away, and
+        * nothing happening is not worth a panel.
+        */}
+      {/* Each panel asks whether the owner kept it. `now` and `firstSteps`
+          do not ask — a dashboard that can be made to look calm during an
+          incident is the one state it must never reach (D-91). */}
+      {shows(layout, 'away') && <Away />}
+      {shows(layout, 'today') && <Today />}
+
       <section className="home__stage">
         <Brain state={state} running={running.length} />
 
@@ -313,7 +435,7 @@ export function Home(props: HomeProps): ReactElement {
           ))}
         </nav>
 
-        <Working running={running} />
+        {shows(layout, 'working') && <Working running={running} />}
 
         <aside className="home__side home__side--now" aria-label="What is happening">
           {/* The state, in words. It was a card under the brain; the rail already
@@ -327,9 +449,13 @@ export function Home(props: HomeProps): ReactElement {
               this rail is nearly empty, so it costs nothing; by the time there
               is real content here it has gone (D-36, D-49). */}
           <FirstSteps caps={props.caps} />
-          {/* Above Lately: what the owner chose outranks what merely happened. */}
-          <Pinned />
-          <Lately activities={all} />
+          {/* In the owner's order, and only what they kept. Above Lately by
+              default, because what they chose outranks what merely happened. */}
+          {arrange(layout)
+            .filter((panel) => panel.id === 'pinned' || panel.id === 'lately')
+            .map((panel) => (panel.id === 'pinned'
+              ? <Pinned key="pinned" />
+              : <Lately key="lately" activities={all} />))}
         </aside>
 
       </section>

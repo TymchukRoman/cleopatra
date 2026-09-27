@@ -22,7 +22,7 @@
  * click slower, and never wrong.
  */
 
-export type PaletteActionKind = 'link' | 'watch' | 'ask' | 'remind' | 'search';
+export type PaletteActionKind = 'link' | 'watch' | 'ask' | 'remind';
 
 export interface PaletteAction {
   kind: PaletteActionKind;
@@ -94,24 +94,7 @@ export function paletteActions(query: string): PaletteAction[] {
     out.push({ kind: 'remind', label: `Remind me: ${short(asReminder)}`, payload: asReminder });
   }
 
-  out.push({ kind: 'ask', label: `Ask her: ${short(text)}`, payload: text });
-
-  /**
-   * Finding beats asking, for a short phrase (D-49).
-   *
-   * A few words is overwhelmingly a thing you are trying to *find* rather than a
-   * question you are trying to ask — "vercel billing", "the boiler man", a tool
-   * name half-remembered. It sits directly under "ask her" rather than above it,
-   * because asking is what the box has always done and moving that would be a
-   * change of meaning rather than an addition.
-   *
-   * Only for short queries: nobody searches their own workspace with a sentence,
-   * and offering it under one would put a wrong-looking option under every
-   * question typed.
-   */
-  if (text.length <= 40) {
-    out.push({ kind: 'search', label: `Search everything for “${short(text)}”`, payload: text });
-  }
+  out.push({ kind: 'ask', label: `Ask Cleo: ${short(text)}`, payload: text });
 
   if (asReminder === text) {
     out.push({ kind: 'remind', label: `Remind me about this`, payload: text });
@@ -129,7 +112,15 @@ export function paletteActions(query: string): PaletteAction[] {
 const HANDOFF = 'cleo.handoff';
 
 export interface Handoff {
-  to: 'chat' | 'remind' | 'watch';
+  /**
+   * Only chat, now.
+   *
+   * `watch` and `remind` used to travel this way to a form on the Jobs page.
+   * Those forms live in the creation manager, which the palette can open
+   * directly — so the storage round trip went with them. Chat keeps it because
+   * it really is going to another screen, one that owns a socket.
+   */
+  to: 'chat';
   text: string;
 }
 

@@ -8,21 +8,14 @@ import type { ReactElement } from 'react';
  * rebuilt in the design system's own language rather than restored as it was.
  *
  * The old orb was a glowing lapis sphere: luminosity carrying meaning against a
- * near-black void. That does not survive the new palette or the papyrus theme,
- * where a bloom tuned for a dark ground reads as a smudge. So the object is not
- * a sphere any more — it is **a sun disc**, which is the vocabulary the system
- * already uses in its empty states, and which is Egyptian structurally rather
- * than decoratively: a ring, a disc, and a wash behind them.
+ * near-black void. That does not survive the new palette, where a bloom tuned
+ * for the old void reads as a smudge. So the object is not a sphere any more —
+ * it is **a sun disc**, which is the vocabulary the system already uses in its
+ * empty states, and which is Egyptian structurally rather than decoratively: a
+ * ring, a disc, and a wash behind them.
  *
- * How the two themes differ is the whole of D-45:
- *
- *   **Obsidian** — the wash is emissive. Light against dark is the only thing
- *   that carries emphasis on a dark ground, so the disc glows outward.
- *
- *   **Papyrus** — the wash tightens into a shadow and the ring carries the
- *   weight instead. Luminosity cannot signal on a bright ground; contrast and
- *   line weight can. A glow re-tuned rather than re-used is the difference
- *   between a light mode and an inverted dark one.
+ * On obsidian the wash is emissive: light against dark is the only thing that
+ * carries emphasis on a dark ground, so the disc glows outward (D-45).
  *
  * Five states, and every one of them is also written in words beside the orb
  * (D-19 §4): colour and motion are never the only channel. Under
@@ -36,7 +29,7 @@ export type OrbState = 'idle' | 'thinking' | 'awaiting' | 'failed' | 'offline';
 export const ORB_WORDS: Record<OrbState, { label: string; detail: string }> = {
   idle: {
     label: 'At rest',
-    detail: 'Nothing running. She is watching and will speak when there is something worth saying.',
+    detail: 'Nothing running. Watching, and will speak when there is something worth saying.',
   },
   thinking: {
     label: 'Working',

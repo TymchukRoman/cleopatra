@@ -27,6 +27,57 @@
    window's worth of nothing to its left. */
 .app-measure:has(> .chat-layout) { max-width: none; height: 100%; }
 
+/* ── the rail ─────────────────────────────────────────── */
+
+/* The rail gives way in the middle, and only in the middle (ledger #160).
+ *
+ * Twenty destinations, three group labels and the brand came to 960px. A 1440×900
+ * laptop has 900 and a 1366×768 one has 768, and the system's `.clp-sidenav` sets
+ * no overflow — so inside `.app { overflow: hidden }` the tail was not scrolled,
+ * it was cut off. Worse, `.clp-sidenav__foot { margin-top: auto }` collapses to
+ * zero the moment the free space runs out, so Sign out went first: on an ordinary
+ * laptop there was no way to reach Settings or sign out with a mouse.
+ *
+ * Overrides rather than edits to `design/components.css`, which is vendored and
+ * whose README says so — re-vendoring has to stay a readable diff.
+ */
+.clp-sidenav { overflow: hidden; padding-block: var(--sp-3); }
+
+/* `min-height: 0` is the whole trick. A flex child's default floor is its
+   content, so without this the list refuses to be shorter than its twenty rows
+   and pushes the foot out of the box instead of scrolling. */
+.clp-sidenav__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* The rail is not a scroll surface anyone means to use — a flick that reaches
+     its end must not then start scrolling the screen behind it. */
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* No colour here on purpose: `color-scheme` is set in the tokens, so the
+     browser draws this correctly without a literal. */
+  scrollbar-width: thin;
+}
+
+.clp-sidenav__foot { flex: none; }
+
+/* Density, so the scroll region is a fallback rather than the normal state.
+   36 → 32 and tighter group labels take the rail from 960px to 844px: it fits
+   whole on a 1440×900 laptop and on a 1920 panel at the 125% scaling Windows
+   sets by default, which is the 864px case. 768 still scrolls, and now scrolls
+   properly. 32/8/4 are on the 8px scale the design requirements ask for — 36
+   never was; the 10px inset is the system's own and is left alone. */
+.clp-sidenav__item { height: 30px; }
+/* The group labels give up four pixels each rather than the rows giving up
+   more (D-78). Twenty-one destinations stopped fitting a 1536×864 panel the
+   moment Things was added, and the guard caught it — the choice is where to
+   find the space, and a label is furniture while a row is a target. Three
+   labels at 4px is most of a row back. */
+.clp-sidenav__label { padding: 6px 10px 2px; }
+.clp-sidenav__brand { padding-bottom: 14px; }
+
 .brand-word { font-size: 13px; color: var(--text-1); }
 
 /* ── home ──────────────────────────────────────────────────────── */

@@ -112,16 +112,116 @@ export class WebFetch {
    * browser is never authenticated, and that is a property of what is passed in
    * rather than a promise made about what the agent does with it.
    */
-  async browse(url: string, taskId: string): Promise<FetchedPage> {
+  async browse(
+    url: string,
+    taskId: string,
+    /**
+     * Steps before reading, and never a login (ledger #144).
+     *
+     * A page behind a cookie banner could not be watched at all. Two verbs
+     * only — click, wait — and deliberately no way to type into a field,
+     * because that is the shape a password takes (D-24).
+     */
+    steps?: { click?: string; waitMs?: number }[],
+  ): Promise<FetchedPage> {
     const result = await this.runtime.run({
       image: 'cleo-browser',
       taskId,
-      env: { CLEO_FETCH_URL: WebFetch.openable(url).toString() },
+      env: {
+        CLEO_FETCH_URL: WebFetch.openable(url).toString(),
+        ...(steps && steps.length > 0
+          ? { CLEO_BROWSER_STEPS: JSON.stringify(steps.slice(0, 5)) } : {}),
+      },
       // A browser start plus a render is slower than an HTTP GET by enough that
       // the fetch timeout would cut off pages that were about to succeed.
       timeoutMs: 90_000,
     });
     return parseFetchOutput(result.stdout);
+  }
+
+  /**
+   * What the page looks like, as a number (ledger #140).
+   *
+   * Watches hash text, so a layout break, a changed image or a banner
+   * appearing is invisible. The container returns a **digest and the size,
+   * never the image** — a screenshot is attacker-composed pixels, and storing
+   * one would put it in the owner's dashboard and in the backup for no gain
+   * a change detector can use.
+   */
+  async shot(
+    url: string,
+    taskId: string,
+    steps?: { click?: string; waitMs?: number }[],
+  ): Promise<{ hash: string; width: number; height: number } | null> {
+    const result = await this.runtime.run({
+      image: 'cleo-browser',
+      taskId,
+      env: {
+        CLEO_FETCH_URL: WebFetch.openable(url).toString(),
+        CLEO_BROWSER_MODE: 'shot',
+        ...(steps && steps.length > 0
+          ? { CLEO_BROWSER_STEPS: JSON.stringify(steps.slice(0, 5)) } : {}),
+      },
+      timeoutMs: 90_000,
+    });
+
+    try {
+      const body = JSON.parse(result.stdout) as Record<string, unknown>;
+      const hash = body['shotHash'];
+      // Validated, not trusted: the container is contained, and a digest is
+      // 64 hex characters or it is not a digest.
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return null;
+      return {
+        hash,
+        width: Number(body['width']) || 0,
+        height: Number(body['height']) || 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * What on the page could be watched (ledger #139).
+   *
+   * A watch spec was typed, so making one meant opening dev tools and writing
+   * a CSS selector — the difference between a watch anyone can make and one
+   * only its author can.
+   *
+   * Every field is bounded on the way out. The selector is built by the agent
+   * from *structure*, never from page-authored text, so nothing the page wrote
+   * becomes a selector that is later run.
+   */
+  async candidates(
+    url: string,
+    taskId: string,
+  ): Promise<{ selector: string; text: string; tag: string }[]> {
+    const result = await this.runtime.run({
+      image: 'cleo-browser',
+      taskId,
+      env: {
+        CLEO_FETCH_URL: WebFetch.openable(url).toString(),
+        CLEO_BROWSER_MODE: 'pick',
+      },
+      timeoutMs: 90_000,
+    });
+
+    try {
+      const body = JSON.parse(result.stdout) as { candidates?: unknown };
+      if (!Array.isArray(body.candidates)) return [];
+
+      return body.candidates
+        .filter((c): c is Record<string, unknown> => typeof c === 'object' && c !== null)
+        .map((c) => ({
+          selector: String(c['selector'] ?? '').slice(0, 300),
+          text: String(c['text'] ?? '').slice(0, 120),
+          tag: String(c['tag'] ?? '').slice(0, 20),
+        }))
+        .filter((c) => c.selector && c.text)
+        .slice(0, 40);
+    } catch {
+      return [];
+    }
   }
 
   async search(query: string, taskId: string): Promise<SearchExtractShape> {

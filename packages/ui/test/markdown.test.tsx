@@ -120,3 +120,54 @@ describe('inline', () => {
     expect(html('2 * 3 * 4 = 24')).toContain('24');
   });
 });
+
+/**
+ * Tables (ledger #127).
+ *
+ * Chat rendered markdown without them, so the commonest shape an answer takes
+ * — several things with the same fields — arrived as a row of pipes and had to
+ * become a file before it could be read.
+ */
+describe('tables', () => {
+  const TABLE = [
+    '| Flight | Price |',
+    '|---|---|',
+    '| FR1234 | £184 |',
+    '| BA0871 | £212 |',
+  ].join('\n');
+
+  const html = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
+
+  it('renders a table with its header', () => {
+    const out = html(TABLE);
+    expect((out.match(/<th>/g) ?? [])).toHaveLength(2);
+    expect((out.match(/<tr>/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(out).toContain('FR1234');
+  });
+
+  it('needs the separator row, so a shell pipeline is not a table', () => {
+    /**
+     * The false positive that matters. `cat x | grep y` is a line with pipes
+     * in it and nothing else, and rendering it as a one-cell table would be
+     * worse than leaving it alone.
+     */
+    expect(html('run `cat x | grep y` first')).not.toContain('<table');
+  });
+
+  it('pads a short row rather than shifting every column after it', () => {
+    const ragged = ['| A | B | C |', '|---|---|---|', '| 1 |'].join('\n');
+    expect((html(ragged).match(/<td>/g) ?? [])).toHaveLength(3);
+  });
+
+  it('still renders inline formatting inside a cell', () => {
+    const withCode = ['| Name | What |', '|---|---|', '| `x` | **bold** |'].join('\n');
+    const out = html(withCode);
+    expect(out).toContain('<code');
+    expect(out).toContain('<strong');
+  });
+
+  it('leaves a table inside a code fence alone', () => {
+    const fenced = ['```', '| A |', '|---|', '```'].join('\n');
+    expect(html(fenced)).not.toContain('<table');
+  });
+});

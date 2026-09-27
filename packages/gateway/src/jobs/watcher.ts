@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+
+import { confineToRoot } from '../fs/confine.js';
 
 import type { TrackerBook, Tracker } from './followups.js';
-import { evaluateWatch, describeWatch } from './watch-spec.js';
+import {
+  evaluateWatch, describeWatch, appearanceVerdict, type WatchSpec,
+} from './watch-spec.js';
+import { folderVerdict } from './watch-folder.js';
 import type { WebFetch } from '../mcp/fetch-tool.js';
 import type { OwnerNotifier } from '../channels/notifier.js';
 
@@ -45,6 +51,10 @@ export interface WatcherDeps {
   trackers: TrackerBook;
   web: WebFetch;
   notifier: OwnerNotifier;
+  /** Endpoints the owner registered, so a watch can follow one by name (D-70). */
+  endpoints?: { get: (name: string) => { url: string } | null };
+  /** Where a `workspace:` watch may read, and no further (D-70). */
+  workspace?: string;
 }
 
 /**
@@ -56,13 +66,30 @@ export interface WatcherDeps {
  * rule.
  */
 export function isWatchable(what: string): boolean {
+  const target = what.trim();
+  // Two more things that can be polled (D-70): an endpoint the owner
+  // registered, by name; and a file in her own workspace.
+  if (target.startsWith(ENDPOINT_PREFIX)) return target.length > ENDPOINT_PREFIX.length;
+  if (target.startsWith(FILE_PREFIX)) return target.length > FILE_PREFIX.length;
+
   try {
-    const url = new URL(what.trim());
+    const url = new URL(target);
     return url.protocol === 'http:' || url.protocol === 'https:';
   } catch {
     return false;
   }
 }
+
+/**
+ * The two non-URL things a watch may follow (D-70).
+ *
+ * Prefixes rather than a separate column: `what` is what the owner typed and
+ * the whole tracker table is built around it, and a second field would have to
+ * be threaded through every reader — which is the mistake D-64 was written
+ * about. A prefix is unambiguous because neither is a valid URL scheme here.
+ */
+export const ENDPOINT_PREFIX = 'endpoint:';
+export const FILE_PREFIX = 'workspace:';
 
 /** What a page looked like, in 32 characters. */
 function fingerprint(text: string): string {
@@ -114,30 +141,170 @@ export class Watcher {
   }
 
   /**
-   * One watch, checked now, on the owner's say-so (D-55).
+   * Try a spec against a page without creating a watch (D-62).
    *
-   * A broken watch could only be deleted from the dashboard, which is the wrong
-   * repair for the commonest cause — a site that was down for an hour. The
-   * sweep would have got to it within fifteen minutes anyway; what this buys is
-   * knowing *whether it is fixed* without waiting to find out.
+   * You could set up a phrase watch and find out fifteen minutes later that
+   * the phrase was never on the page. This answers first — the same shape as
+   * the digest preview: see it before you agree to it.
    *
-   * Returns false when there is nothing checkable under that id, so the route
-   * can answer 404 rather than reporting success for a watch that is not there.
+   * Creates nothing and records nothing. The fetch goes through the sandbox
+   * like every other read of the open web (D-24), and only typed fields come
+   * back — `evaluateWatch` is string handling and arithmetic with no model in
+   * it, which is what keeps `untrustedText` from reaching the owner.
    */
-  async checkNow(id: string): Promise<boolean> {
-    const tracker = this.deps.trackers
-      .open()
-      .find((t) => t.id === id && t.kind === 'watch' && isWatchable(t.what));
-    if (!tracker) return false;
+  async tryWatch(url: string, spec: WatchSpec): Promise<{
+    reachable: boolean; found: boolean; says: string | null; reason?: string;
+  }> {
+    try {
+      const page = await this.deps.web.page(url, 'watch-try');
+      /**
+       * Evaluated with no previous value, which is exactly the question.
+       *
+       * `fired` against a null previous means "this is what the page says
+       * right now" — for a phrase, whether it is there at all; for a number,
+       * whether one could be found. That is what the owner is asking before
+       * they commit to a watch.
+       */
+      const verdict = evaluateWatch(spec, page.untrustedText, null, fingerprint, url);
+      return {
+        reachable: true,
+        found: verdict.message !== null || spec.mode === 'page',
+        // Built from typed fields only — never a slice of the page.
+        says: verdict.message,
+      };
+    } catch (err) {
+      return {
+        reachable: false, found: false, says: null,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
 
-    await this.check(tracker);
-    return true;
+  /**
+   * Reads whatever this watch follows (D-70).
+   *
+   * Three sources, one shape: text out, and `evaluateWatch` — string handling
+   * and arithmetic, no model — turns it into typed fields. Nothing derived from
+   * any of them reaches the owner except through those fields.
+   *
+   * A **page** goes through the sandbox like every other read of the open web
+   * (D-24). An **endpoint** is fetched by name from the host, exactly as
+   * `http_request` does, redirects refused (D-49, D-69) — the owner registered
+   * the address and a watch must not be a way to reach a different one. A
+   * **file** is read from her own workspace and is not untrusted content in the
+   * first place.
+   */
+  private async read(tracker: Tracker): Promise<{ untrustedText: string }> {
+    const target = tracker.what.trim();
+
+    if (target.startsWith(ENDPOINT_PREFIX)) {
+      const name = target.slice(ENDPOINT_PREFIX.length);
+      const endpoint = this.deps.endpoints?.get(name);
+      if (!endpoint) throw new Error(`No endpoint called "${name}" is registered.`);
+
+      const res = await fetch(endpoint.url, {
+        method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(20_000),
+      });
+      return { untrustedText: (await res.text()).slice(0, 200_000) };
+    }
+
+    if (target.startsWith(FILE_PREFIX)) {
+      const path = target.slice(FILE_PREFIX.length);
+      if (!this.deps.workspace) throw new Error('No workspace is configured to watch files in.');
+      // Confined, and validated rather than clamped — the same rule every other
+      // workspace path in this tree follows.
+      const full = confineToRoot(this.deps.workspace, path, 'the workspace');
+      if (!existsSync(full)) throw new Error(`${path} is not there.`);
+      return { untrustedText: readFileSync(full, 'utf8').slice(0, 200_000) };
+    }
+
+    /**
+     * A search, rather than an address (D-82).
+     *
+     * The tracker's `what` is the query. The hits come back through the same
+     * sandboxed container `web_search` uses and are flattened to one address
+     * per line before they reach `evaluateWatch` — which has no I/O and never
+     * learns that this one was a search rather than a page.
+     *
+     * **Only the addresses cross.** Titles are dropped here rather than in the
+     * spec: a search result title is attacker-chosen prose in a field whose
+     * whole purpose is to be read, and this watch's alert is a thing the owner
+     * reads at breakfast.
+     */
+    if (tracker.spec.mode === 'search') {
+      const found = await this.deps.web.search(target, `watch-${tracker.id}`);
+      // `String.fromCharCode(10)` rather than an escape, for exactly the
+      // reason `watch-spec.ts` names its own NEWLINE constant: an escaped
+      // newline in this tree has been turned into a real one by a shell
+      // round-trip more than once. It happened again writing this line.
+      return { untrustedText: found.hits.map((hit) => hit.url).join(String.fromCharCode(10)) };
+    }
+
+    return this.deps.web.page(target, `watch-${tracker.id}`);
+  }
+
+  /**
+   * One folder, listed (D-130).
+   *
+   * Resolved against the workspace, so a watch cannot be pointed at the rest of
+   * the disk — the same containment `workspace_read` already has, and for the
+   * same reason.
+   */
+  private async checkFolder(
+    tracker: Tracker,
+    spec: { mode: 'folder'; folder: string; ending?: string | undefined },
+  ): Promise<void> {
+    let names: string[];
+    try {
+      if (!this.deps.workspace) throw new Error('No workspace to watch a folder in.');
+      const full = confineToRoot(this.deps.workspace, spec.folder, 'the workspace');
+      names = readdirSync(full, { withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name)
+        .filter((name) => !spec.ending
+          || name.toLowerCase().endsWith(spec.ending.toLowerCase()));
+    } catch (err) {
+      // A folder that is not there is a failure like any other: reported, and
+      // not silently treated as an empty folder, which would fire on every
+      // file the moment it came back.
+      await this.recordFailure(tracker, err);
+      return;
+    }
+
+    const verdict = folderVerdict(names, tracker.lastValue);
+    this.deps.trackers.recordCheck(tracker.id, {
+      outcome: verdict.fired ? 'fired' : 'unchanged',
+      state: verdict.state,
+      // Names the owner's own filesystem produced, and a count. Safe to keep.
+      detail: verdict.fired ? verdict.message : null,
+    });
+
+    if (!verdict.fired) return;
+    await this.deps.notifier.notify({
+      text: `👁 ${tracker.what}${String.fromCharCode(10)}${verdict.message}`,
+    }, 'watch');
   }
 
   private async check(tracker: Tracker): Promise<void> {
+    /**
+     * A folder is read on the host and never fetched (D-130).
+     *
+     * Taken before anything else, for the same reason `appearance` is taken
+     * before `evaluateWatch`: there is no page here at all, and routing it down
+     * the fetch path would try to open a relative path as a URL.
+     *
+     * **Names and counts only.** A file dropped in by anything other than the
+     * owner is untrusted, and a watch that read one would be a channel past
+     * D-02 that fires on a schedule with no prompt for anybody to inspect.
+     */
+    if (tracker.spec.mode === 'folder') {
+      await this.checkFolder(tracker, tracker.spec);
+      return;
+    }
+
     let text: string;
     try {
-      const page = await this.deps.web.page(tracker.what, `watch-${tracker.id}`);
+      const page = await this.read(tracker);
       /**
        * `untrustedText` — the field name is the whole warning.
        *
@@ -151,12 +318,27 @@ export class Watcher {
       return;
     }
 
-    const verdict = evaluateWatch(
-      tracker.spec,
-      text,
-      tracker.lastValue,
-      fingerprint,
-    );
+    /**
+     * An appearance watch is decided from pixels, not text (ledger #140).
+     *
+     * Taken here rather than inside `evaluateWatch`, which has no browser and
+     * deliberately no I/O — everything in that file is string handling, which
+     * is what makes its boundary guarantees checkable.
+     */
+    const verdict = tracker.spec.mode === 'appearance'
+      ? appearanceVerdict(
+        await this.deps.web.shot(tracker.what, `watch:${tracker.id}`, tracker.steps)
+          .catch(() => null),
+        tracker.lastValue,
+      )
+      : evaluateWatch(
+        tracker.spec,
+        text,
+        tracker.lastValue,
+        fingerprint,
+        // The address it came from, so `pages` can resolve a relative link.
+        tracker.what,
+      );
 
     this.deps.trackers.recordCheck(tracker.id, {
       outcome: verdict.fired ? 'fired' : 'unchanged',

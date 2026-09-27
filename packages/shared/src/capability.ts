@@ -11,8 +11,7 @@
 
 export type CapabilityId =
   | 'engine.claude'
-  // Optional model engines (D-42). Absent is the normal state.
-  | 'engine.omniroute'
+  // The optional local engine (D-42). Absent is the normal state.
   | 'engine.local'
   | 'channel.telegram'
   | 'channel.discord'
@@ -21,6 +20,22 @@ export type CapabilityId =
   | 'remote.tailscale'
   | 'calendar'
   | 'sandbox.docker'
+  /**
+   * The optional vision model (ledger #119).
+   *
+   * It comes from ollama and degrades to nothing rather than failing — an
+   * image stays listed and openable, just unread. It is invisible without a
+   * row, and "why can she not read my screenshot" has no other answer.
+   */
+  | 'vision'
+  /**
+   * Places a message can go that are not conversations (ledger #156, #159).
+   *
+   * Output only, both of them — see `channels/sinks.ts` for why neither is a
+   * `ChannelAdapter`.
+   */
+  | 'sink.desktop'
+  | 'sink.slack'
   /** Her voice — Windows SAPI, so it is present or it is not (D-23). */
   | 'voice.out'
   // Hearing a voice note, which D-35 permits and D-23 does not forbid: no
@@ -61,15 +76,15 @@ export interface CapabilityReport {
    *
    * It was `Date.now()` at serialisation — the time the report was *asked for*,
    * presented as the time the capability was *checked*. For most probes those
-   * are the same instant, but `sandbox.docker` and `engine.omniroute` answer
-   * from `lastKnown()`, which returns a cached verdict and refreshes in the
-   * background: their state can be minutes old while the timestamp says now.
+   * are the same instant, but `sandbox.docker` answers from `lastKnown()`,
+   * which returns a cached verdict and refreshes in the background: its state
+   * can be minutes old while the timestamp says now.
    *
    * Drawn nowhere, so nobody was misled — which is exactly what was true of
    * `setupHref` until it was removed for the same reason (D-55). A field that
    * would lie the moment someone rendered it is worse than an absent one, and
-   * making it truthful means threading a real probe time out of two cached
-   * engines for a line no screen has asked for.
+   * making it truthful means threading a real probe time out of a cached
+   * probe for a line no screen has asked for.
    */
 }
 

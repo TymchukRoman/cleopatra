@@ -110,7 +110,15 @@ describe('Gateway boot with zero credentials (D-36 — the Phase 0 gate)', () =>
     const cookie = good.headers.getSetCookie()[0]?.split(';')[0] ?? '';
     const authed = await fetch(`${gateway.baseUrl()}/api/capabilities`, { headers: { cookie } });
     expect(authed.status).toBe(200);
-  });
+    /**
+     * Longer than the 5s default, on purpose.
+     *
+     * This hashes a password twice with argon2id, which is *meant* to be
+     * expensive (D-34) — so the default budget is the wrong one for it. It sat
+     * just inside 5s until enough other suites ran alongside it, and then
+     * failed as a timeout that read like a broken sign-in.
+     */
+  }, 30_000);
 
   it('refuses a state-changing request with no Origin header at all', async () => {
     // The hole a security review caught: an absent Origin used to skip the check

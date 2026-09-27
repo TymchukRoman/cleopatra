@@ -1,6 +1,7 @@
+import { decide, fragility } from '@cleo/shared';
 import { z } from 'zod';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { confineToRoot } from '../fs/confine.js';
 import { readDocument } from './documents.js';
 import { ToolRegistry, PROFILES, type ProfileName } from './tools.js';
@@ -10,11 +11,15 @@ import { SandboxExec } from './sandbox-exec.js';
 import { SandboxUnavailable, type SandboxRuntime } from '../sandbox/runtime.js';
 import type { ApprovalBook } from '../tiers/approvals.js';
 import type { RevertBook } from '../tiers/revert.js';
-import type { MemoryStore } from '../memory/memory-store.js';
-import type { ProposalBook } from '../memory/proposals.js';
 import type { TrackerBook } from '../jobs/followups.js';
 import { isWatchable } from '../jobs/watcher.js';
 import { describeWatch, type WatchSpec } from '../jobs/watch-spec.js';
+import { OptionBook, NotAShortlist, MIN_OPTIONS, MAX_OPTIONS } from '../tiers/options.js';
+import { TodoBook, EmptyTodo, PRIORITIES } from '../jobs/todo.js';
+import { QuestionBook, NotAQuestion } from '../tiers/questions.js';
+import { toCsv, toTableHtml, toDeck, toChart } from '../library/deliverables.js';
+import { CheckinBook, BadCheckin } from '../jobs/checkin.js';
+import { PlanBook, NotAPlan, MIN_STEPS, MAX_STEPS } from '../tiers/plans.js';
 import type { Store } from '../store/store.js';
 
 /**
@@ -31,9 +36,24 @@ export interface RegisterOptions {
   workspace: string;
   approvals: ApprovalBook;
   reverts: RevertBook;
-  memory: MemoryStore;
-  proposals: ProposalBook;
   trackers: TrackerBook;
+  /** The owner's own list of open work (ledger #132). */
+  todos: TodoBook;
+  /** Shortlists a run can come back with instead of a decision (D-72). */
+  options: OptionBook;
+  /** One fact a run needs before it can carry on (ledger #128). */
+  questions: QuestionBook;
+  /** How the owner is doing, day by day (ledger #147-150). */
+  checkins: CheckinBook;
+  /** Plans shown before a long run spends the time (ledger #123). */
+  plans: PlanBook;
+  /**
+   * Turns text into another language (ledger #131).
+   *
+   * Injected rather than reached for, so the registry does not need to know
+   * which engine is answering — and returns null when none can.
+   */
+  translateText: (input: { text: string; to: string; from?: string }) => Promise<string | null>;
   sandbox: SandboxRuntime;
   /** Delivers a message to the owner. The one external channel a run may use. */
   notifyOwner: (text: string) => Promise<void>;
@@ -75,9 +95,36 @@ function insideWorkspace(workspace: string, path: string): string {
   }
 }
 
+/**
+ * Puts a produced file in the Library and returns its workspace-relative path.
+ *
+ * `deliverables/` rather than the workspace root, so what she *made* is
+ * distinguishable from what she was given. Never overwrites, for the reason
+ * D-64 gives: replacing something the owner asked for is the one thing a
+ * Library must not do.
+ */
+function writeDeliverable(
+  workspace: string, name: string, extension: string, body: string,
+): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
+    || 'deliverable';
+  const dir = join(workspace, 'deliverables');
+  mkdirSync(dir, { recursive: true });
+
+  let path = join(dir, `${slug}.${extension}`);
+  for (let n = 2; existsSync(path) && n < 100; n += 1) {
+    path = join(dir, `${slug}-${n}.${extension}`);
+  }
+  writeFileSync(path, body, 'utf8');
+  // Forward slashes on the wire whichever platform wrote it, so a path the
+  // Library shows matches one a tool result quoted.
+  return relative(workspace, path).split(sep).join('/');
+}
+
 export function registerTools(registry: ToolRegistry, options: RegisterOptions): void {
   const {
-    store, workspace, approvals, reverts, memory, proposals, trackers, sandbox,
+    store, workspace, approvals, reverts, trackers, sandbox,
+    options: shortlists, todos, questions, checkins, plans, translateText,
     notifyOwner, onApprovalRaised,
   } = options;
   const hostExec = new HostExec(store);
@@ -313,7 +360,11 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
    * this is exactly how one of them would end up handing article text to a
    * profile that can act on it.
    */
-  const deliverPage = (page: FetchedPage, profile: ProfileName): Record<string, unknown> => {
+  const deliverPage = (
+    page: FetchedPage,
+    profile: ProfileName,
+    taskId: string,
+  ): Record<string, unknown> => {
     /**
      * The trust line, enforced at the point of delivery.
      *
@@ -337,6 +388,16 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
      * Truncation is stated rather than silent, so an answer can say what it did
      * not see instead of quietly answering from memory.
      */
+    /**
+     * Written down where the page's own text cannot reach (D-100).
+     *
+     * The URL and the title are already typed extract fields, so nothing new
+     * crosses the boundary — this only *records* what crossed. It is what makes
+     * a report's bibliography checkable later: a citation to a page absent from
+     * this list is a page the run never opened.
+     */
+    store.recordPageRead(taskId, page.extract.url, page.extract.title);
+
     const full = page.untrustedText;
     const clipped = full.length > PAGE_TEXT_LIMIT;
 
@@ -371,7 +432,7 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
     input: z.object({ url: z.string().min(1).max(2048) }),
     run: async ({ url }, ctx) => {
       try {
-        return deliverPage(await web.page(url, ctx.taskId), ctx.profile);
+        return deliverPage(await web.page(url, ctx.taskId), ctx.profile, ctx.taskId);
       } catch (err) {
         const refusal = pageFailure(err, 'read pages');
         if (refusal) return refusal;
@@ -392,7 +453,7 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
     input: z.object({ url: z.string().min(1).max(2048) }),
     run: async ({ url }, ctx) => {
       try {
-        return deliverPage(await web.browse(url, ctx.taskId), ctx.profile);
+        return deliverPage(await web.browse(url, ctx.taskId), ctx.profile, ctx.taskId);
       } catch (err) {
         const refusal = pageFailure(err, 'open pages in a browser');
         if (refusal) return refusal;
@@ -443,29 +504,7 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
     },
   });
 
-  // ---- memory and time ------------------------------------------------------
-
-  registry.define({
-    name: 'remember',
-    description:
-      'Propose something worth remembering about the owner long-term. It is not ' +
-      'saved until they approve the diff — so propose meaning, not transcript.',
-    tier: 2,
-    input: z.object({
-      statement: z.string().min(1).max(600),
-      why: z.string().max(400),
-    }),
-    run: async ({ statement, why }) => {
-      const existing = memory.read('preferences', 'learned') ?? '# Learned\n';
-      const proposal = proposals.propose({
-        namespace: 'preferences',
-        name: 'learned',
-        content: `${existing.trimEnd()}\n- ${statement}\n`,
-        rationale: why,
-      });
-      return { proposed: true, id: proposal.id, note: 'Waiting for the owner to approve the diff.' };
-    },
-  });
+  // ---- what happened before, and what the owner keeps ------------------------
 
   registry.define({
     name: 'recall',
@@ -473,6 +512,446 @@ export function registerTools(registry: ToolRegistry, options: RegisterOptions):
     tier: 1,
     input: z.object({ query: z.string().min(1).max(300), limit: z.number().int().min(1).max(20).optional() }),
     run: async ({ query, limit }) => ({ episodes: store.searchEpisodes(query, limit ?? 8) }),
+  });
+
+  /**
+   * Come back with a shortlist instead of a decision (D-72, Blueprint §10).
+   *
+   * Every unattended shape here ended in an action or an answer. §10 names the
+   * one that was missing and calls it worth stealing verbatim: go and do the
+   * legwork, then come back with two to five things and let the owner pick.
+   *
+   * Tier 1 because it commits to nothing. It is the opposite of committing —
+   * offering one is how a run *stops* short of acting.
+   *
+   * Every field is validated through `OptionsExtract`, which is what makes this
+   * safe to offer to the profile that reads the open web: there is no prose
+   * field anywhere in it, so a hostile page cannot use a shortlist to address
+   * the owner directly (Concerns §2).
+   */
+  registry.define({
+    name: 'offer_options',
+    description:
+      `Come back to the owner with ${MIN_OPTIONS}-${MAX_OPTIONS} options to choose ` +
+      'between, instead of deciding yourself. Use this whenever the work was to ' +
+      'find candidates — flights, parts, dates, approaches — and picking is the ' +
+      "owner's call. Each option is a short label and up to six name/value facts " +
+      '(price, time, distance). There is no field for recommending one: give them ' +
+      'the facts to compare. Offering a shortlist ends your turn.',
+    tier: 1,
+    input: z.object({
+      question: z.string().min(1).max(300),
+      options: z.array(z.object({
+        label: z.string().min(1).max(120),
+        url: z.string().max(300).nullable().optional(),
+        facts: z.array(z.object({
+          name: z.string().min(1).max(40),
+          value: z.string().min(1).max(60),
+        })).max(6).optional(),
+      })).min(MIN_OPTIONS).max(MAX_OPTIONS),
+    }),
+    run: async ({ question, options: offered }, ctx) => {
+      try {
+        const set = shortlists.offer({
+          question,
+          options: offered.map((o) => ({
+            label: o.label, url: o.url ?? null, facts: o.facts ?? [],
+          })),
+          taskId: ctx.taskId,
+        });
+        store.appendAudit({
+          taskId: ctx.taskId,
+          action: 'options.offered',
+          detail: { id: set.id, count: set.options.length },
+        });
+        return {
+          offered: true, id: set.id,
+          note: 'The owner has the shortlist. Stop here — they will say which one.',
+        };
+      } catch (err) {
+        if (err instanceof NotAShortlist) return { offered: false, reason: err.message };
+        throw err;
+      }
+    },
+  });
+
+  /**
+   * The owner's list of open work (ledger #132).
+   *
+   * Separate from `remind_me`, and the description says so, because the model
+   * will otherwise reach for whichever it saw last. A reminder is a moment; a
+   * thing to do is a commitment that outlives being missed.
+   *
+   * Tier 2: it writes to the owner's own record, and a wrong entry is visible
+   * and removable rather than irreversible.
+   */
+  registry.define({
+    name: 'compare_options',
+    description:
+      'Score several options against criteria the owner weighted, and say '
+      + 'whether the winner is a real one. Use this for any "which of these '
+      + 'should I pick" question instead of arguing it in prose. Set '
+      + 'lowerIsBetter for a criterion where a smaller number is better, like '
+      + 'price — without it the dearest option wins and the arithmetic looks '
+      + 'correct. Report the caveats it returns; they are the honest part.',
+    tier: 1,
+    input: z.object({
+      criteria: z.array(z.object({
+        key: z.string().max(60),
+        label: z.string().max(120),
+        weight: z.number().min(0).max(1000),
+        lowerIsBetter: z.boolean().optional(),
+      })).min(1).max(12),
+      options: z.array(z.object({
+        id: z.string().max(80),
+        label: z.string().max(200),
+        scores: z.record(z.string().max(60), z.number()),
+      })).min(1).max(20),
+    }),
+    run: async (input) => {
+      const verdict = decide(input.options, input.criteria);
+      const firm = fragility(input.options, input.criteria);
+      return {
+        ...verdict,
+        robust: firm.robust,
+        carriedBy: firm.carriedBy,
+        /**
+         * Said in the payload rather than left to the model to infer. The one
+         * output worth more than the ranking is whether the ranking survives
+         * the weights being slightly wrong.
+         */
+        note: firm.robust
+          ? 'The order holds when the weights are moved.'
+          : `The winner changes if ${firm.carriedBy.join(' or ')} is weighted differently.`,
+      };
+    },
+  });
+
+  registry.define({
+    name: 'add_todo',
+    description:
+      "Add something to the owner's to-do list — work that has to happen but is not " +
+      'tied to a moment. Use `remind_me` instead when the point is being told at a ' +
+      'particular time. Priority is must, should or could; should is the default and ' +
+      'is usually right.',
+    tier: 2,
+    input: z.object({
+      title: z.string().min(1).max(200),
+      notes: z.string().max(2000).optional(),
+      priority: z.enum(PRIORITIES).optional(),
+      /** ISO 8601. Omit when nothing is actually due. */
+      dueAt: z.string().max(40).optional(),
+      estimateMinutes: z.number().int().min(1).max(24 * 60).optional(),
+    }),
+    run: async (input, ctx) => {
+      const due = input.dueAt ? new Date(input.dueAt) : undefined;
+      if (due && Number.isNaN(due.getTime())) {
+        return { added: false, reason: `"${input.dueAt}" is not a date I can read. Use ISO 8601.` };
+      }
+      try {
+        const todo = todos.add({
+          title: input.title,
+          ...(input.notes ? { notes: input.notes } : {}),
+          ...(input.priority ? { priority: input.priority } : {}),
+          ...(due ? { dueAt: due } : {}),
+          ...(input.estimateMinutes ? { estimateMinutes: input.estimateMinutes } : {}),
+        });
+        store.appendAudit({ taskId: ctx.taskId, action: 'todo.added', detail: { id: todo.id } });
+        return { added: true, id: todo.id, priority: todo.priority };
+      } catch (err) {
+        if (err instanceof EmptyTodo) return { added: false, reason: err.message };
+        throw err;
+      }
+    },
+  });
+
+  registry.define({
+    name: 'list_todos',
+    description:
+      "What is still on the owner's list, in the order it should be done — highest " +
+      'priority first, then by due date. Use it before planning a day or answering ' +
+      '"what should I do next".',
+    tier: 1,
+    input: z.object({
+      /** Only what is past its due date. */
+      overdueOnly: z.boolean().optional(),
+    }),
+    run: async ({ overdueOnly }) => ({
+      todos: (overdueOnly ? todos.overdue() : todos.open()).slice(0, 50).map((t) => ({
+        id: t.id, title: t.title, priority: t.priority,
+        dueAt: t.dueAt?.toISOString() ?? null,
+        estimateMinutes: t.estimateMinutes,
+      })),
+    }),
+  });
+
+  registry.define({
+    name: 'close_todo',
+    description:
+      'Mark something on the list finished, or drop it. Dropping is not finishing — ' +
+      'use `done` only when the thing actually happened, because the two are counted ' +
+      'separately.',
+    tier: 2,
+    input: z.object({
+      id: z.string().min(1).max(80),
+      outcome: z.enum(['done', 'dropped']),
+    }),
+    run: async ({ id, outcome }, ctx) => {
+      const moved = outcome === 'done' ? todos.complete(id) : todos.drop(id);
+      if (!moved) return { closed: false, reason: 'No such open item — it may already be closed.' };
+      store.appendAudit({ taskId: ctx.taskId, action: `todo.${outcome}`, detail: { id } });
+      return { closed: true, title: moved.title, outcome };
+    },
+  });
+
+  /**
+   * Asking for one fact instead of guessing (ledger #128).
+   *
+   * The third way to stop and wait, and the one that was missing. An approval
+   * is permission; a shortlist is preference; this is a gap in what the run
+   * knows. Without it a run guesses, and a guess made halfway through
+   * unattended work is found at the end or never.
+   *
+   * Tier 1: it commits to nothing. Asking is how a run *stops* short of acting
+   * on an assumption.
+   */
+  registry.define({
+    name: 'ask_user',
+    description:
+      'Ask the owner one short question and stop. Use this when a fact you do not ' +
+      'have would change what you do — which file they meant, which account, which ' +
+      'of two people. Do not use it for permission (that is automatic for risky ' +
+      'actions) or to offer a choice between things you found (use offer_options). ' +
+      'Suggestions are hints, not the only allowed answers. Asking ends your turn.',
+    tier: 1,
+    input: z.object({
+      question: z.string().min(1).max(400),
+      suggestions: z.array(z.string().max(120)).max(5).optional(),
+    }),
+    run: async ({ question, suggestions }, ctx) => {
+      try {
+        const asked = questions.ask({
+          question,
+          ...(suggestions ? { suggestions } : {}),
+          taskId: ctx.taskId,
+        });
+        await notifyOwner(`A question before I carry on: ${asked.question}`);
+        store.appendAudit({
+          taskId: ctx.taskId, action: 'question.asked', detail: { id: asked.id },
+        });
+        return {
+          asked: true, id: asked.id,
+          note: 'The owner has the question. Stop here — they will answer.',
+        };
+      } catch (err) {
+        if (err instanceof NotAQuestion) return { asked: false, reason: err.message };
+        throw err;
+      }
+    },
+  });
+
+  /**
+   * Handing back a finished thing (ledger #124, #125, #126).
+   *
+   * `workspace_write` could always put text in a file. What was missing is the
+   * *shape*: a comparison is a table, a summary for Thursday is a deck, and a
+   * trend is a picture. Producing those by hand means the model emitting
+   * hundreds of lines of markup, which it does slowly and badly.
+   *
+   * Tier 2, like every other workspace write, and each lands in the Library as
+   * an ordinary artifact the owner opens in whatever they already use (D-58).
+   */
+  registry.define({
+    name: 'make_table',
+    description:
+      'Write a table into the Library as a spreadsheet the owner can open in Excel ' +
+      'or Sheets. Use this whenever the answer is a comparison or a list of things ' +
+      'with the same fields — it is far more useful than the same rows as prose.',
+    tier: 2,
+    input: z.object({
+      name: z.string().min(1).max(80),
+      headers: z.array(z.string().max(120)).min(1).max(30),
+      rows: z.array(z.array(z.string().max(500)).max(30)).max(2000),
+    }),
+    run: async ({ name, headers, rows }, ctx) => {
+      // Both formats: the CSV is what another program reads, the HTML is what
+      // a person opens. Writing one and not the other means converting later.
+      const csv = writeDeliverable(workspace, name, 'csv', toCsv(headers, rows));
+      const html = writeDeliverable(workspace, name, 'xls', toTableHtml(name, headers, rows));
+      store.appendAudit({
+        taskId: ctx.taskId, action: 'deliverable.table', detail: { name, rows: rows.length },
+      });
+      return { written: true, paths: [csv, html], rows: rows.length };
+    },
+  });
+
+  registry.define({
+    name: 'make_deck',
+    description:
+      'Write a slide deck into the Library as one self-contained page the owner can ' +
+      'open in a browser and print to PDF. Use it when asked to summarise something ' +
+      'for other people. Keep each slide to a title and a few short bullets.',
+    tier: 2,
+    input: z.object({
+      name: z.string().min(1).max(80),
+      slides: z.array(z.object({
+        title: z.string().min(1).max(200),
+        bullets: z.array(z.string().max(300)).max(8),
+      })).min(1).max(40),
+    }),
+    run: async ({ name, slides }, ctx) => {
+      const path = writeDeliverable(workspace, name, 'html', toDeck(name, slides));
+      store.appendAudit({
+        taskId: ctx.taskId, action: 'deliverable.deck', detail: { name, slides: slides.length },
+      });
+      return { written: true, path, slides: slides.length };
+    },
+  });
+
+  registry.define({
+    name: 'make_chart',
+    description:
+      'Draw a bar chart into the Library as an SVG. Use it for a count over time or ' +
+      'a comparison between a handful of things — a picture of a trend is read in a ' +
+      'second and a column of numbers is not.',
+    tier: 2,
+    input: z.object({
+      name: z.string().min(1).max(80),
+      points: z.array(z.object({
+        label: z.string().min(1).max(40),
+        value: z.number(),
+      })).min(1).max(60),
+    }),
+    run: async ({ name, points }, ctx) => {
+      const path = writeDeliverable(workspace, name, 'svg', toChart(name, points));
+      store.appendAudit({
+        taskId: ctx.taskId, action: 'deliverable.chart', detail: { name, points: points.length },
+      });
+      return { written: true, path };
+    },
+  });
+
+  /**
+   * Writing down how the day went (ledger #147, #148).
+   *
+   * The evening job asks in a channel, and the owner answers in words. This is
+   * what turns "long day, about a 2" into a row — without it the question is
+   * rhetorical and nothing accumulates, which is the state the product was
+   * already in.
+   *
+   * Host-work only. What the owner says about their own day is not something a
+   * page she is reading gets to write.
+   */
+  registry.define({
+    name: 'record_checkin',
+    description:
+      'Record how the owner says their day went, after they answer the evening ' +
+      'question. Mood and energy are 1-5 and both are optional — write down only ' +
+      'what they actually said, and put their own words in the note rather than ' +
+      'summarising them. One entry per day; answering again corrects it.',
+    tier: 2,
+    input: z.object({
+      mood: z.number().int().min(1).max(5).optional(),
+      energy: z.number().int().min(1).max(5).optional(),
+      note: z.string().max(2000).optional(),
+      /** ISO day. Omit for today, which is nearly always right. */
+      day: z.string().max(10).optional(),
+    }),
+    run: async ({ mood, energy, note, day }, ctx) => {
+      const today = day && /^\d{4}-\d{2}-\d{2}$/.test(day)
+        ? day : new Date().toISOString().slice(0, 10);
+      try {
+        const entry = checkins.record({
+          day: today,
+          ...(mood !== undefined ? { mood } : {}),
+          ...(energy !== undefined ? { energy } : {}),
+          ...(note !== undefined ? { note } : {}),
+        });
+        store.appendAudit({ taskId: ctx.taskId, action: 'checkin.recorded', detail: { day: entry.day } });
+        return { recorded: true, day: entry.day };
+      } catch (err) {
+        if (err instanceof BadCheckin) return { recorded: false, reason: err.message };
+        throw err;
+      }
+    },
+  });
+
+  /**
+   * Translating, as a capability rather than an accident (ledger #131).
+   *
+   * She could always be *asked* to translate in prose, and that is exactly the
+   * problem: the request competed with everything else in the turn, the output
+   * came back wrapped in commentary, and there was no way for another tool or
+   * an automation to translate something as a step.
+   *
+   * Tier 1 and no network: this is the model doing what it is already good at,
+   * with a prompt shaped to return the translation and nothing else.
+   */
+  registry.define({
+    name: 'translate',
+    description:
+      'Translate text into another language. Returns only the translation, with no ' +
+      'commentary — use it as a step in other work, not just when asked. Say the ' +
+      'target language in plain words ("Ukrainian", "pt-BR").',
+    tier: 1,
+    input: z.object({
+      text: z.string().min(1).max(20_000),
+      to: z.string().min(2).max(40),
+      /** Rarely needed: the model can tell. Say it when the text is ambiguous. */
+      from: z.string().max(40).optional(),
+    }),
+    run: async ({ text, to, from }) => {
+      const translated = await translateText({ text, to, ...(from ? { from } : {}) });
+      if (translated === null) {
+        return {
+          translated: false,
+          reason: 'No engine is available to translate with right now.',
+        };
+      }
+      return { translated: true, to, text: translated };
+    },
+  });
+
+  /**
+   * Showing the plan before spending the time (ledger #123).
+   *
+   * The fourth way to stop and wait, and distinct from all three: an approval
+   * is permission, a shortlist is preference, a question is a missing fact.
+   * This is *direction* — the work has not started, and changing it is still
+   * free.
+   *
+   * Tier 1: proposing commits to nothing. It is how a run that is about to
+   * spend twenty minutes checks it understood the request first.
+   */
+  registry.define({
+    name: 'propose_plan',
+    description:
+      'Before starting work that will take more than a few minutes, say how you ' +
+      `intend to do it — ${MIN_STEPS} to ${MAX_STEPS} short steps — and stop. The owner ` +
+      'can change a step or drop one before you spend the time. Use it for research, ' +
+      'anything touching several files, or a task where you had to guess what was ' +
+      'meant. Do not use it for quick answers.',
+    tier: 1,
+    input: z.object({
+      goal: z.string().min(1).max(300),
+      steps: z.array(z.string().min(1).max(200)).min(MIN_STEPS).max(MAX_STEPS),
+    }),
+    run: async ({ goal, steps }, ctx) => {
+      try {
+        const plan = plans.propose({ goal, steps, taskId: ctx.taskId });
+        await notifyOwner(`A plan before I start: ${plan.goal}`);
+        store.appendAudit({
+          taskId: ctx.taskId, action: 'plan.proposed', detail: { id: plan.id, steps: steps.length },
+        });
+        return {
+          proposed: true, id: plan.id,
+          note: 'The owner has the plan. Stop here — they will approve it or change it.',
+        };
+      } catch (err) {
+        if (err instanceof NotAPlan) return { proposed: false, reason: err.message };
+        throw err;
+      }
+    },
   });
 
   registry.define({

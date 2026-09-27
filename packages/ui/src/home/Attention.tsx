@@ -9,8 +9,8 @@ import { problemsFrom, type ProblemAction } from './problems.js';
  *
  * Everything here was already computed and had nowhere to be. `overdue` and
  * `lastError` are on every row `/api/jobs` returns and were drawn as a badge on
- * a screen you had to think to visit; a watch's health was visible only on the
- * Watches page. So the normal way to discover that the nightly backup had
+ * a screen you had to think to visit; a watch's health was visible nowhere at
+ * all. So the normal way to discover that the nightly backup had
  * failed four nights running was to go looking for it — and the normal way to
  * *not* discover it was to have no reason to look.
  *
@@ -33,7 +33,9 @@ export function Attention({ caps, onChanged }: {
   // and then reflows it is worse than one that arrives with it.
   if (!jobs.data || !watching.data) return null;
 
-  const problems = problemsFrom(jobs.data.jobs, watching.data.watches, jobs.data.paused, caps);
+  const problems = problemsFrom(
+    jobs.data.jobs, watching.data.watches, jobs.data.paused, caps, jobs.data.unreachable,
+  );
   if (problems.length === 0) return null;
 
   async function perform(action: ProblemAction): Promise<void> {

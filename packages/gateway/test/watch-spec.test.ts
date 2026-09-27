@@ -177,7 +177,9 @@ describe('reading a feed', () => {
 
   it('reads Atom entries', () => {
     const atom = `<feed><entry><id>x1</id><title>Hello</title></entry></feed>`;
-    expect(parseFeed(atom)).toEqual([{ id: 'x1', title: 'Hello' }]);
+    // `url` is carried now, for the inbox (ledger #120), and is null when the
+    // entry has no link.
+    expect(parseFeed(atom)).toEqual([{ id: 'x1', title: 'Hello', url: null }]);
   });
 
   it('reads CDATA titles', () => {
@@ -187,7 +189,19 @@ describe('reading a feed', () => {
 
   it('reads JSON Feed', () => {
     const json = JSON.stringify({ items: [{ id: 'j1', title: 'JSON post' }] });
-    expect(parseFeed(json)).toEqual([{ id: 'j1', title: 'JSON post' }]);
+    expect(parseFeed(json)).toEqual([{ id: 'j1', title: 'JSON post', url: null }]);
+  });
+
+  it('carries the entry link, for the inbox (ledger #120)', () => {
+    const rss = '<rss><item><guid>g</guid><title>Hi</title>'
+      + '<link>https://example.com/a</link></item></rss>';
+    expect(parseFeed(rss)[0]?.url).toBe('https://example.com/a');
+  });
+
+  it('refuses a link that is not http, so an inbox row cannot be a javascript: URL', () => {
+    const rss = '<rss><item><guid>g</guid><title>Hi</title>'
+      + '<link>javascript:alert(1)</link></item></rss>';
+    expect(parseFeed(rss)[0]?.url).toBeNull();
   });
 
   it('returns nothing for a page that is not a feed', () => {

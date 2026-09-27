@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Store } from '../src/store/store.js';
-import { SessionModel } from '../src/memory/sessions.js';
-import { timeContext } from '../src/memory/time.js';
+import { SessionModel } from '../src/agent/sessions.js';
+import { timeContext } from '../src/agent/time.js';
 
 let store: Store;
 let sessions: SessionModel;

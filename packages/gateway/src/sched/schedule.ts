@@ -17,7 +17,13 @@ export interface QuietHours {
   timezone: string;
 }
 
-function minutesInZone(date: Date, timezone: string): number {
+/**
+ * Minutes past midnight, in a named zone.
+ *
+ * Exported so the watch window resolves hours the same way quiet hours does
+ * (D-64). Two readers of "until six" that disagree is worse than either.
+ */
+export function minutesInZone(date: Date, timezone: string): number {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false,
   }).formatToParts(date);

@@ -111,19 +111,4 @@ describe('housekeeping', () => {
     expect(chats.pruneEmpty()).toBe(2);
     expect(chats.list().map((c) => c.id)).toEqual([kept.id]);
   });
-
-  it('belongs to a project when it was started from one', () => {
-    store.putProject({
-      id: 'p1', name: 'Novella', summary: '', state: 'active', createdAt: new Date().toISOString(),
-    });
-    const conversation = chats.open({ surface: 'web', projectId: 'p1' });
-    expect(chats.list({ projectId: 'p1' }).map((c) => c.id)).toEqual([conversation.id]);
-    expect(chats.list({ projectId: null })).toHaveLength(0);
-  });
-
-  it('refuses to file a conversation under a project that does not exist', () => {
-    // The foreign key is doing real work here: a typo'd project id would
-    // otherwise produce a conversation filed under nothing, visible nowhere.
-    expect(() => chats.open({ surface: 'web', projectId: 'not-a-project' })).toThrow();
-  });
 });

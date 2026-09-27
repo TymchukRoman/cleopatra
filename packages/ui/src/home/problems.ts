@@ -20,7 +20,7 @@ export interface Problem {
 
 export type ProblemAction =
   | { kind: 'run-job'; label: string; job: string }
-  | { kind: 'go'; label: string; to: 'tasks' | 'watches' | 'jobs' | 'settings' }
+  | { kind: 'go'; label: string; to: 'jobs' | 'settings' | 'links' }
   | { kind: 'resume'; label: string };
 
 export function problemsFrom(
@@ -28,6 +28,8 @@ export function problemsFrom(
   watches: Watch[],
   paused: boolean,
   caps: CapabilityReport[] = [],
+  /** Kept addresses that no longer answer (D-64). */
+  unreachable: { links: number; endpoints: number } = { links: 0, endpoints: 0 },
 ): Problem[] {
   /**
    * Paused is one problem with one fix.
@@ -85,7 +87,7 @@ export function problemsFrom(
         why: job.lastError,
         actions: [
           { kind: 'run-job', label: 'Run now', job: job.name },
-          { kind: 'go', label: 'See why', to: 'tasks' },
+          { kind: 'go', label: 'See why', to: 'jobs' },
         ],
       });
     } else if (job.overdue) {
@@ -107,13 +109,38 @@ export function problemsFrom(
    * is defined — re-deriving it from `consecutiveFailures` here would give the
    * dashboard a second opinion that drifts from the first.
    */
+  /**
+   * Addresses that stopped answering (D-64).
+   *
+   * Home raised a broken watch and said nothing about a dead link or endpoint,
+   * though the weekly sweep records both — an alarm built for one layer and
+   * not its neighbours, which is exactly the shape D-57 was written about.
+   *
+   * One row for the lot: forty dead bookmarks is a tidy-up, not forty alarms.
+   */
+  const dead = unreachable.links + unreachable.endpoints;
+  if (dead > 0) {
+    const parts: string[] = [];
+    if (unreachable.links) parts.push(`${unreachable.links} link${unreachable.links === 1 ? '' : 's'}`);
+    if (unreachable.endpoints) {
+      parts.push(`${unreachable.endpoints} endpoint${unreachable.endpoints === 1 ? '' : 's'}`);
+    }
+    problems.push({
+      key: 'unreachable',
+      // Agrees with the count: "1 endpoint no longer answers", not "answer".
+      what: `${parts.join(' and ')} no longer ${dead === 1 ? 'answers' : 'answer'}`,
+      why: 'checked weekly — they may have moved, or gone',
+      actions: [{ kind: 'go', label: 'Open links', to: 'links' }],
+    });
+  }
+
   for (const watch of watches) {
     if (watch.health !== 'broken') continue;
     problems.push({
       key: `watch-${watch.id}`,
       what: `Not watching ${watch.watchingFor}`,
       why: `${watch.consecutiveFailures} failed checks — ${watch.lastError ?? 'no reason recorded'}`,
-      actions: [{ kind: 'go', label: 'Open watches', to: 'watches' }],
+      actions: [{ kind: 'go', label: 'Open jobs', to: 'jobs' }],
     });
   }
 

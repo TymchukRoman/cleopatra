@@ -1,4 +1,4 @@
-import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, unlinkSync } from 'node:fs';
+import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, unlinkSync, readFileSync } from 'node:fs';
 import { join, extname, relative, sep } from 'node:path';
 
 import { confineToRoot } from '../fs/confine.js';
@@ -36,9 +36,12 @@ export interface Artifact {
   bytes: number;
   modifiedAt: string;
   /** Where it came from: her workspace, or a tool run. */
-  source: 'workspace' | 'tool-runs';
+  /** `vault` is a notes folder the owner already keeps (ledger #157). */
+  source: 'workspace' | 'tool-runs' | 'vault';
   /** One line about the contents. Absent when nothing useful could be said. */
   describes?: string;
+  /** The file's own text, for the plain formats only (D-68). */
+  text?: string;
 }
 
 const KINDS: Record<string, ArtifactKind> = {
@@ -159,6 +162,19 @@ function walk(root: string, dir: string, out: string[], limit: number): void {
 export interface LibraryRoots {
   workspace: string;
   toolRuns: string;
+  /**
+   * A notes folder the owner already keeps (ledger #157).
+   *
+   * Notes taken elsewhere and notes she holds were two piles, and the tool that
+   * solves this properly — a plugin inside the editor — is a second product.
+   * Pointing her at the vault merges them without one: an Obsidian or Logseq
+   * folder is markdown on disk, which is exactly what the Library already is.
+   *
+   * Read like every other root. Nothing writes here unless the owner asks:
+   * a sync that edits someone's vault behind their back is the thing that
+   * makes people delete a tool.
+   */
+  vault?: string | undefined;
 }
 
 /**
@@ -173,6 +189,8 @@ export function listArtifacts(roots: LibraryRoots, limit = 500): Artifact[] {
   for (const [source, root] of [
     ['workspace', roots.workspace],
     ['tool-runs', roots.toolRuns],
+    // Absent for everyone who has not pointed her at one (ledger #157).
+    ...(roots.vault ? [['vault', roots.vault] as const] : []),
   ] as const) {
     if (!existsSync(root)) continue;
 
@@ -243,13 +261,68 @@ export class NotAnArtifact extends Error {
  * read and wrong for a delete. An unrecognised source here means a caller has
  * lost track of which root it is addressing, and that is the moment to stop.
  */
+/**
+ * How much of a plain-text artifact search may read (D-68).
+ *
+ * Enough for a note or a summary, small enough that a hundred files do not
+ * become a hundred megabytes on one query. Anything longer is findable by its
+ * beginning, which is where a document says what it is.
+ */
+const SEARCHABLE_BYTES = 64_000;
+
+/** Extensions whose bytes are text and can simply be matched against. */
+const SEARCHABLE = new Set(['.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml']);
+
+/**
+ * The text of the plain artifacts, for search (D-68).
+ *
+ * **Only the formats that are already text.** A PDF or a .docx would need a
+ * parser, and `read_document` exists for that — behind a tool, in a profile,
+ * where the cost and the failure modes are visible. Search quietly parsing
+ * binaries on every keystroke is a different thing wearing the same name.
+ *
+ * Failures are skipped rather than thrown: a file deleted between the walk and
+ * the read must not take the whole query down.
+ */
+export function readSearchableText(roots: LibraryRoots, artifacts: Artifact[]): Artifact[] {
+  return artifacts.map((artifact) => {
+    if (!SEARCHABLE.has(artifact.extension ? `.${artifact.extension}` : '')) return artifact;
+    if (artifact.bytes > SEARCHABLE_BYTES * 4) return artifact;
+
+    try {
+      const full = resolveArtifact(roots, artifact.source, artifact.path);
+      return { ...artifact, text: readFileSync(full, 'utf8').slice(0, SEARCHABLE_BYTES) };
+    } catch {
+      return artifact;
+    }
+  });
+}
+
 export function removeArtifact(roots: LibraryRoots, source: string, path: string): void {
+  /**
+   * Deleting is *not* extended to the vault (ledger #157).
+   *
+   * Reading someone's notes folder is a convenience; deleting out of it is a
+   * tool that eats your work. She reads it and leaves it alone — the owner's
+   * own editor is where a note in it gets removed.
+   */
   if (source !== 'workspace' && source !== 'tool-runs') throw new NotAnArtifact(path);
   unlinkSync(resolveArtifact(roots, source, path));
 }
 
 export function resolveArtifact(roots: LibraryRoots, source: string, path: string): string {
-  const root = source === 'tool-runs' ? roots.toolRuns : roots.workspace;
+  /**
+   * Named explicitly rather than "tool-runs, else workspace" (ledger #157).
+   *
+   * The binary form silently resolved a vault file against the workspace root,
+   * where `confineToRoot` then refused it — safe, and the file was simply
+   * unopenable with nothing saying why.
+   */
+  const root = source === 'tool-runs' ? roots.toolRuns
+    : source === 'vault' ? roots.vault
+      : source === 'workspace' ? roots.workspace
+        : undefined;
+  if (!root) throw new NotAnArtifact(path);
 
   let full: string;
   try {
